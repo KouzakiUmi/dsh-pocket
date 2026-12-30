@@ -1456,6 +1456,8 @@ class AgentScreenTest {
         }
         compose.onNodeWithTag(AgentActivityTags.Retry).assertExists()
         compose.onNodeWithTag("agent-held").performClick()
+        compose.onNodeWithText(strings.chatRestoreDraftBusy).assertDoesNotExist()
+        compose.onNodeWithTag("agent-restore-0").assertDoesNotExist()
         compose.onNodeWithTag("agent-retry-0").performClick()
         compose.waitUntil(5_000) { host.controller.state.value.chat?.acceptedCount == 1 }
         compose.runOnIdle { assertEquals(2, host.requests.count { it.first == "submit" }) }
@@ -1477,7 +1479,8 @@ class AgentScreenTest {
         compose.onNodeWithTag(AgentActivityTags.Retry).assertDoesNotExist()
         compose.onNodeWithTag("agent-held").performClick()
         compose.onNodeWithTag("agent-retry-0").assertDoesNotExist()
-        compose.onNodeWithTag("agent-restore-0").assertIsNotEnabled()
+        compose.onNodeWithTag("agent-restore-0").assertDoesNotExist()
+        compose.onNodeWithText(strings.chatRestoreDraftBusy).assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, host.requests.count { it.first == "submit" }) }
     }
 
@@ -1660,7 +1663,11 @@ class AgentScreenTest {
         compose.onNodeWithTag("agent-pane-more").performClick()
         compose.onNodeWithTag("agent-pane-end-session").assertIsDisplayed()
         compose.onNodeWithTag("agent-pane-rename").performClick()
-        compose.onNodeWithTag("agent-pane-rename-input").assertIsDisplayed()
+        val title = compose.onNodeWithTag("agent-pane-rename-input").assertIsDisplayed()
+        compose.onNodeWithTag("agent-pane-rename-confirm").assertIsNotEnabled()
+        title.performTextInput("Fresh title")
+        title.assertTextContains("Fresh title")
+        compose.onNodeWithTag("agent-pane-rename-confirm").assertIsEnabled()
         compose.runOnIdle { state = state.copy(chat = active.copy(instanceId = "replacement")) }
         compose.onNodeWithTag("agent-pane-rename-input").assertDoesNotExist()
         assertTrue(recorded().isEmpty())

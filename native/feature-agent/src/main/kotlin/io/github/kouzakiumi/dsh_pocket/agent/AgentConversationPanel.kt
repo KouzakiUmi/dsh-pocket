@@ -163,7 +163,6 @@ private fun AgentPanelContent(
     var leaving by remember { mutableStateOf(false) }
     var more by remember(chat.id, chat.key, chat.instanceId) { mutableStateOf(false) }
     var renaming by remember(chat.id, chat.key, chat.instanceId) { mutableStateOf(false) }
-    var renameText by remember(chat.id, chat.key, chat.instanceId) { mutableStateOf("") }
     var confirmEnd by remember(chat.id, chat.key, chat.instanceId) { mutableStateOf(false) }
     fun leavePanel(action: () -> Unit) {
         if (leaving || !scope.isActive || !actions.ownsComposer(chat)) return
@@ -175,33 +174,9 @@ private fun AgentPanelContent(
         if (actions.activity.canRunCommand(chat)) leavePanel(action)
     }
     if (renaming && actions.onRenameChat != null) {
-        val valid = renameText.trim().isNotEmpty() && renameText.trim().length <= 200
-        AlertDialog(
-            onDismissRequest = { renaming = false },
-            title = { Text(strings.commonRename) },
-            text = {
-                OutlinedTextField(
-                    value = renameText,
-                    onValueChange = { renameText = it },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("agent-pane-rename-input"),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = valid,
-                    modifier = Modifier.testTag("agent-pane-rename-confirm"),
-                    onClick = {
-                        val next = renameText.trim()
-                        renaming = false
-                        if (next.isNotEmpty() && next.length <= 200 && actions.ownsComposer(chat)) {
-                            actions.onRenameChat.invoke(chat, next)
-                        }
-                    },
-                ) { Text(strings.commonRename) }
-            },
-            dismissButton = { TextButton({ renaming = false }) { Text(strings.commonCancel) } },
-        )
+        AgentRenameDialog(chat.title.orEmpty(), strings, "agent-pane-rename", { renaming = false }) { next ->
+            if (actions.ownsComposer(chat)) actions.onRenameChat.invoke(chat, next)
+        }
     }
     if (confirmEnd && actions.onCloseChat != null) {
         DshConfirmDialog(
@@ -246,7 +221,6 @@ private fun AgentPanelContent(
                         modifier = Modifier.testTag("agent-pane-rename"),
                         onClick = {
                             more = false
-                            renameText = chat.title.orEmpty()
                             renaming = true
                         },
                     )

@@ -14,19 +14,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -305,6 +312,51 @@ internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean
     return remember(source, page, allFolders) { AgentDrawerList(source, cache, agentDrawerRows(source, page?.history.orEmpty(), allFolders)) }
 }
 
+/** Shared by the conversation's actions and the drawer. A title is often
+ * generated automatically, so replacement should only take one keystroke. */
+@Composable
+fun AgentRenameDialog(
+    initial: String, strings: L10n, tag: String, onDismiss: () -> Unit, onRename: (String) -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    var title by remember { mutableStateOf(TextFieldValue(initial, selection = TextRange(0, initial.length))) }
+    val name = title.text.trim()
+    val tooLong = name.length > 200
+    val valid = name.isNotEmpty() && !tooLong && name != initial.trim()
+    var confirmed by remember { mutableStateOf(false) }
+    fun applyTitle() {
+        if (confirmed || !valid) return
+        confirmed = true
+        onDismiss()
+        onRename(name)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.commonRename) },
+        shape = DshThemeTokens.style.cardShape(),
+        text = {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("$tag-input").focusRequester(focus),
+                isError = tooLong,
+                supportingText = if (tooLong) ({ Text(strings.engineFieldMaxCharacters(200L)) }) else null,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { applyTitle() }),
+                shape = DshThemeTokens.style.cardShape(),
+            )
+            LaunchedEffect(focus) { focus.requestFocus() }
+        },
+        confirmButton = {
+            TextButton(::applyTitle, enabled = valid && !confirmed, modifier = Modifier.testTag("$tag-confirm")) {
+                Text(strings.commonRename)
+            }
+        },
+        dismissButton = { TextButton(onDismiss) { Text(strings.commonCancel) } },
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AgentSessionList(
@@ -316,7 +368,6 @@ internal fun AgentSessionList(
     val visit = source?.current?.id
     var confirmEndAll by remember(source?.owner, visit, cache?.allFolders) { mutableStateOf<List<AgentLiveSession>?>(null) }
     var renaming by remember(source?.owner, visit, cache?.allFolders) { mutableStateOf<AgentActionTarget?>(null) }
-    var renameText by remember(source?.owner) { mutableStateOf("") }
     var endingLive by remember(source?.owner, visit, cache?.allFolders) { mutableStateOf<AgentLiveSession?>(null) }
     var removing by remember(source?.owner, visit, cache?.allFolders) { mutableStateOf<AgentActionTarget?>(null) }
     // Keep original positions for duplicate titles and original row identities for resume.
@@ -399,35 +450,9 @@ internal fun AgentSessionList(
     }
     renaming?.let { target ->
         if (source != null && source.onRename != null) {
-            val valid = renameText.trim().isNotEmpty() && renameText.trim().length <= 200
-            AlertDialog(
-                onDismissRequest = { renaming = null },
-                title = { Text(source.strings.commonRename) },
-                text = {
-                    OutlinedTextField(
-                        value = renameText,
-                        onValueChange = { renameText = it },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("home-agent-rename-input"),
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = valid,
-                        modifier = Modifier.testTag("home-agent-rename-confirm"),
-                        onClick = {
-                            val next = renameText.trim()
-                            renaming = null
-                            if (next.isNotEmpty() && next.length <= 200) {
-                                source.onRename.invoke(target.row, target.live, next)
-                            }
-                        },
-                    ) { Text(source.strings.commonRename) }
-                },
-                dismissButton = {
-                    TextButton({ renaming = null }) { Text(source.strings.commonCancel) }
-                },
-            )
+            AgentRenameDialog(target.row.title, source.strings, "home-agent-rename", { renaming = null }) { next ->
+                source.onRename.invoke(target.row, target.live, next)
+            }
         }
     }
     val failure = if (source?.retryDetection != null && !source.detecting) source.strings.agentBackendHistoryFailed else cache?.error
@@ -512,7 +537,6 @@ internal fun AgentSessionList(
                         liveRow = liveRow,
                         onClick = { if (list.open(row)) closeDrawer() },
                         onRename = if (editable && list.source.canRename && list.source.onRename != null) ({
-                            renameText = row.session.title.ifBlank { list.titles[index] }
                             renaming = AgentActionTarget(row.session, liveRow)
                         }) else null,
                         onEndLive = if (available && liveRow != null && list.source.onCloseLive != null) ({

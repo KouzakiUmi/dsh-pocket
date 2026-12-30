@@ -334,6 +334,7 @@ private fun Header(
 
 /** Localize connection failures only. Tool output and messages may quote the same diagnostics. */
 internal fun agentFailureText(message: String, strings: L10n): String = when (message) {
+    "busy", "agent-backends/busy" -> strings.agentBackendBusy
     "agent watch exceeded its buffered byte limit; attach again to reconcile" -> when (strings.locale) {
         L10nLocale.Zh -> "会话接收缓冲区已满，请重试。若每次打开都失败，请确认主机端已更新。"
         L10nLocale.En -> "The session buffer filled up. Retry the connection. If this keeps happening, check for a host update."
@@ -362,7 +363,7 @@ private fun NoticeBar(
     if (notice == null) return
     val text = when (notice) {
         is AgentNotice.Failed -> agentFailureText(notice.message, strings)
-        AgentNotice.SubmitUnsure -> strings.agentSubmitUnsure
+        AgentNotice.SubmitUnsure -> strings.chatReceiptHint
         AgentNotice.HoldFull -> strings.chatHoldFull
         AgentNotice.AlreadyAccepted -> strings.hostCardAccepted
         AgentNotice.WithdrawFailed -> strings.chatWithdrawFailed

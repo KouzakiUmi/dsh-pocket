@@ -3,7 +3,9 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -156,7 +158,11 @@ private fun ActivitySheet(
         title = title,
         showDragHandle = false,
         closeContentDescription = strings.commonClose,
-        modifier = Modifier.testTag(AgentActivityTags.Panel),
+        // Keep the close target stationary as the quota and context arrive independently.
+        modifier = Modifier.testTag(AgentActivityTags.Panel).then(
+            if (panel == AgentPanel.Usage && (chat.canReadQuota || chat.capabilities.context))
+                Modifier.heightIn(max = 660.dp).fillMaxHeight(.76f) else Modifier
+        ),
         onDismissRequest = { actions.open(chat, null) },
     ) {
         val failure = chat.activity.failed
@@ -257,10 +263,7 @@ internal fun <T : Any> AgentRead(
         try {
             val loaded = if (onLoad != null) onLoad(attempt > 0) else load()
             if (loaded != null) value = loaded
-            else {
-                failed = true
-                if (value == null) value = null
-            }
+            else failed = true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -273,9 +276,9 @@ internal fun <T : Any> AgentRead(
         result == null && loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
         result == null -> AgentReadError(message, strings) { attempt++ }
         else -> Column {
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            // Background reads must not move existing controls out from under a finger.
+            content(result) { if (!loading) attempt++ }
             if (failed && !loading) AgentReadError(message, strings) { attempt++ }
-            content(result) { attempt++ }
         }
     }
 }

@@ -92,7 +92,10 @@ internal fun AgentSavedInputs(
             item {
                 Text(s.chatHeldLocalOnly, style = MaterialTheme.typography.bodySmall)
                 if (unknown) Text(s.chatReceiptHint)
-                if (hasDraft && rows.any { it.phase in listOf(DeliveryPhase.Saved, DeliveryPhase.Refused, DeliveryPhase.Withdrawn) }) Text(s.chatRestoreDraftBusy, style = MaterialTheme.typography.bodySmall)
+                if (hasDraft && rows.any {
+                        it.phase in listOf(DeliveryPhase.Saved, DeliveryPhase.Refused, DeliveryPhase.Withdrawn) &&
+                            !it.matchesEditor(editor, images)
+                    }) Text(s.chatRestoreDraftBusy, style = MaterialTheme.typography.bodySmall)
             }
             itemsIndexed(rows) { index, row ->
                 val ready = enabled && !row.checking && row.phase != DeliveryPhase.Sending
@@ -134,7 +137,9 @@ internal fun AgentSavedInputs(
                             ) { Text(s.commonRetry) }
                         }
                         TextButton({ removing = row }, enabled = ready) { Text(s.commonDelete) }
-                        if (!queued && row.phase != DeliveryPhase.Confirmed && !(row.phase == DeliveryPhase.Unknown && hasDraft)) TextButton(enabled = ready && !hasDraft, modifier = Modifier.testTag("agent-restore-$index"), onClick = {
+                        if (!queued && row.phase != DeliveryPhase.Confirmed && !row.matchesEditor(editor, images) &&
+                            !(row.phase == DeliveryPhase.Unknown && hasDraft)
+                        ) TextButton(enabled = ready && !hasDraft, modifier = Modifier.testTag("agent-restore-$index"), onClick = {
                             if (!current() || !box.has(row) || row.checking || editor.field.text.isNotEmpty() ||
                                 editor.quote.value != null || images.attachments.isNotEmpty() ||
                                 row.phase == DeliveryPhase.Queued) return@TextButton

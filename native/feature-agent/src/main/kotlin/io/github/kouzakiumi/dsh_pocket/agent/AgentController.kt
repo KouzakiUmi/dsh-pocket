@@ -1108,7 +1108,7 @@ class AgentController(
                 tried = true
                 val receipt = operations.submit(key, message, requestId, placement, pictures, current.instanceId)
                 if (!receipt.accepted || receipt.dropped) {
-                    val failure = AgentNotice.Failed(receipt.reason.orEmpty())
+                    val failure = AgentNotice.Failed(receipt.reason?.takeIf { it.isNotBlank() } ?: strings.stateSendFailed)
                     val guard = if (interrupt == null && (images.isEmpty() && files.isEmpty() || captured?.media != null))
                         AgentRejection(current, failure, selectedTurn, steer) else null
                     submissionRefused(dispatched, owner, currentSubmission(), failure, guard)

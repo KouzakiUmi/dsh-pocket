@@ -35,6 +35,50 @@ class AgentAccountQuotaScreenTest {
     private val strings = L10n.of(L10nLocale.Zh)
     @After fun closeHost() = host.close()
 
+    @Test fun quickUsageHasOneDestinationAndSlowQuotaDoesNotHideContextOrMoveTheSheet() {
+        val controller = host.controller
+        val pending = CompletableDeferred<String>()
+        host.replies["open"] = { """{"key":"claude/s","backendId":"claude","sessionId":"s","instanceId":"attached",
+            "capabilities":{"accountQuota":true,"context":true}}""" }
+        host.replies["account-quota"] = { pending.await() }
+        host.replies["context"] = { """{"used":12,"max":400}""" }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val state by controller.state.collectAsState()
+                state.chat?.let { chat ->
+                    if (chat.activity.panel == AgentPanel.Usage) AgentScreen(state, strings, controller.actions {})
+                    else AgentUsagePanel(chat, strings, controller.activity) { controller.activity.open(chat, AgentPanel.Usage) }
+                }
+            }
+        }
+        compose.runOnIdle { controller.startNew("claude") }
+        val details = compose.onNodeWithTag("agent-quota-open")
+        compose.onNodeWithTag("agent-usage-open-full").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(host.requests.none { it.first in setOf("account-quota", "context") }) }
+        details.performClick()
+        val panel = compose.onNodeWithTag(AgentActivityTags.Panel)
+        val context = compose.onNodeWithText("3% · 12 / 400")
+        context.assertExists()
+        val before = panel.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle {
+            pending.complete("""{"kind":"ok","buckets":[{"label":"Claude","windows":[
+                {"name":"five_hour","utilization":0.31},{"name":"seven_day","utilization":0.12}]}]}""")
+        }
+        compose.onNodeWithTag("agent-quota-updated").assertExists()
+        assertEquals(before, panel.fetchSemanticsNode().boundsInRoot)
+        context.assertExists()
+        compose.runOnIdle {
+            val chat = checkNotNull(controller.state.value.chat)
+            controller.activity.open(chat, null)
+        }
+        context.assertExists()
+        compose.onNodeWithTag("agent-quota-updated").assertExists()
+        compose.runOnIdle {
+            assertEquals(1, host.requests.count { it.first == "account-quota" })
+            assertEquals(1, host.requests.count { it.first == "context" })
+        }
+    }
+
     @Test fun claudeSdkIsExperimentalAndUnavailableSnapshotsDoNotHideTheOriginalEventLimits() {
         host.replies["open"] = { """{"key":"claude/s","backendId":"claude","sessionId":"s","instanceId":"attached",
             "capabilities":{"accountQuota":true},"events":[{"type":"rate-limit",

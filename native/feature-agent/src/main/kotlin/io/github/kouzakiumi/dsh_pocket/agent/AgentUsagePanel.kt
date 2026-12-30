@@ -2,10 +2,14 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -94,40 +99,63 @@ internal fun AgentUsagePanel(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (chat.canReadQuota) {
-            val source = when (chat.backendId) {
-                "claude" -> strings.activityQuotaClaudeSdk
-                "acp:agy" -> "Antigravity CLI"
-                else -> "Codex CLI"
+        val source = when (chat.backendId) {
+            "claude" -> strings.activityQuotaClaudeSdk
+            "acp:agy" -> "Antigravity CLI"
+            else -> "Codex CLI"
+        }
+        if (openDetails != null && (chat.canReadQuota || chat.capabilities.context || chat.capabilities.compact)) {
+            // Both actions open the same screen. Keep one stable, tappable row above any
+            // incoming snapshot and present context immediately without querying the CLI.
+            val topics = buildList {
+                if (chat.canReadQuota) add(strings.activityQuotaTitle)
+                if (chat.capabilities.context || chat.capabilities.compact) add(strings.activityUsageContext)
             }
-            DshSheetGroup(title = "$source · ${strings.activityQuotaTitle}") {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    key(actions, chat.activity.visit, chat.activity.attachment, chat.instanceId, chat.channelName,
-                        chat.quotaScope, usage.accountRevision) {
-                        if (openDetails != null) {
-                            // Disk only. Opening the quick panel must not start a CLI quota query.
-                            val revision by actions.quotaRevision.collectAsState()
-                            var cached by remember(revision) { mutableStateOf(actions.peekQuota(chat)) }
-                            LaunchedEffect(revision) {
-                                if (cached == null) cached = actions.loadCachedQuota(chat)
-                            }
-                            cached?.let { reading ->
+            DshSheetGroup {
+                DshSettingsRow(
+                    topics.joinToString(" · "),
+                    Modifier.testTag(if (chat.canReadQuota) "agent-quota-open" else "agent-usage-open-full"),
+                    subtitle = source.takeIf { chat.canReadQuota }, onClick = openDetails,
+                )
+            }
+        }
+        val savedContext = if (openDetails != null && chat.capabilities.context) actions.peekContext(chat) else null
+        val used = usage.used ?: savedContext?.used
+        val max = usage.max ?: savedContext?.max
+        if (chat.canReadQuota) {
+            key(actions, chat.activity.visit, chat.activity.attachment, chat.instanceId, chat.channelName,
+                chat.quotaScope, usage.accountRevision) {
+                if (openDetails != null) {
+                    val revision by actions.quotaRevision.collectAsState()
+                    var cached by remember(revision) { mutableStateOf(actions.peekQuota(chat)) }
+                    LaunchedEffect(revision) {
+                        if (cached == null) cached = actions.loadCachedQuota(chat)
+                    }
+                    cached?.let { reading ->
+                        DshSheetGroup {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(strings.chatTimelineUpdated(clock.format(reading.updatedAt)),
                                     Modifier.testTag("agent-quota-updated"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 QuotaBuckets(reading.value, strings, clock)
                             }
-                            TextButton(openDetails, Modifier.testTag("agent-quota-open")) { Text(strings.shellPanelOpenFull) }
-                        } else AccountQuota(chat, strings, actions, clock)
+                        }
+                    }
+                } else {
+                    DshSheetGroup(title = "$source · ${strings.activityQuotaTitle}") {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AccountQuota(chat, strings, actions, clock)
+                        }
                     }
                 }
             }
         }
-        if (chat.hasContextInfo) DshSheetGroup(title = strings.activityUsageContext) {
+        val showContext = chat.hasContextInfo && (openDetails == null || used != null || usage.compactionError != null)
+        if (showContext) DshSheetGroup(title = strings.activityUsageContext) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val live = agentContextFraction(usage.used, usage.max)
-                if (live != null) UsageMeter(live, "${usage.used} / ${usage.max}")
+                val live = agentContextFraction(used, max)
+                if (live != null) UsageMeter(live, "$used / $max")
                 if (openDetails == null && chat.capabilities.context) {
                     key(usage.revision, usage.accountRevision, chat.capabilities.model) {
                         AgentRead(
@@ -147,15 +175,13 @@ internal fun AgentUsagePanel(
                             TextButton(refresh) { Text(strings.pluginsRefresh) }
                         }
                     }
-                } else if (live == null && usage.used != null) {
-                    Text(strings.agentLaneTokens(usage.used))
+                } else if (live == null && used != null) {
+                    Text(strings.agentLaneTokens(used))
                 }
                 usage.compactionError?.let {
                     Text(it.ifBlank { strings.chatCommandCompactionFailed }, color = MaterialTheme.colorScheme.error)
                 }
-                if (openDetails != null && (chat.capabilities.context || chat.capabilities.compact)) {
-                    TextButton(openDetails, Modifier.testTag("agent-usage-open-full")) { Text(strings.shellPanelOpenFull) }
-                } else if (chat.capabilities.compact) {
+                if (openDetails == null && chat.capabilities.compact) {
                     TextButton(
                         { actions.ask(chat, AgentAction.Compact(usage.revision, chat.capabilities.model)) },
                         Modifier.testTag(AgentActivityTags.Compact),
@@ -258,16 +284,20 @@ private fun AccountQuota(chat: AgentChat, strings: L10n, actions: AgentActivityC
         AgentAccountQuota.Status.Unavailable -> strings.activityQuotaUnavailable
         AgentAccountQuota.Status.Reported -> null
     }
-    if (loading && reading == null) Text(strings.activityQuotaLoading, Modifier.testTag("agent-quota-loading"))
-    else if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-    else if (message != null) Text(message, Modifier.testTag("agent-quota-status"))
+    if (message != null && !loading) Text(message, Modifier.testTag("agent-quota-status"))
     reading?.takeIf { it.value.status == AgentAccountQuota.Status.Reported }?.updatedAt?.let {
         Text(strings.chatTimelineUpdated(clock.format(it)), Modifier.testTag("agent-quota-updated"),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (quota != null) QuotaBuckets(quota, strings, clock)
     if (quota?.status != AgentAccountQuota.Status.Api && quota?.status != AgentAccountQuota.Status.Unsupported) {
-        TextButton({ attempt++ }, Modifier.testTag("agent-quota-refresh"), enabled = !loading) { Text(strings.activityQuotaRefresh) }
+        TextButton({ attempt++ }, Modifier.testTag("agent-quota-refresh"), enabled = !loading) {
+            if (loading && (reading == null || attempt > 0)) {
+                CircularProgressIndicator(Modifier.size(16.dp).testTag("agent-quota-loading"), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(strings.activityQuotaRefresh)
+        }
     }
 }
 
