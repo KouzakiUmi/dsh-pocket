@@ -114,7 +114,7 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
     }
 
     LazyColumn(Modifier.fillMaxSize().testTag("agent-list"), state = list, contentPadding = PaddingValues(bottom = 20.dp)) {
-        if (state.loading) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (state.loading && backends.isEmpty() && live.isEmpty()) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (state.listFailed) item("error") { AgentReadError(strings.featuresLoadFailed, strings, actions.onRefresh) }
         if (live.isNotEmpty()) {
             val limit = maxOf(SESSION_PREVIEW, live.count { it.status == "requires-action" })
@@ -426,8 +426,6 @@ internal fun HistoryPage(
             if (filter == null) actions.onHistory(history.backendId) else filter(history, history.allFolders)
         }
     }
-    if (history.loading && hasRows) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if ((history.failed || ambiguous) && hasRows) AgentReadError(strings.agentBackendHistoryFailed, strings, retry)
     when {
         history.loading && !hasRows -> LinearProgressIndicator(Modifier.fillMaxWidth())
         (history.failed || ambiguous) && !hasRows -> AgentReadError(strings.agentBackendHistoryFailed, strings, retry)
@@ -498,6 +496,9 @@ internal fun HistoryPage(
                             icon = { ChatGlyph(0xe0b3, size = 24, color = MaterialTheme.colorScheme.primary) },
                             trailing = { ChatGlyph(0xe006, size = 16, color = DshThemeTokens.colors.textTertiary) })
                     }
+                }
+                if (history.failed) item("history-read-error") {
+                    AgentReadError(strings.agentBackendHistoryFailed, strings, retry)
                 }
             }
         }

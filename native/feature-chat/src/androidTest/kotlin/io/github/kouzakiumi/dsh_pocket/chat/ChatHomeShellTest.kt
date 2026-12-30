@@ -511,6 +511,33 @@ class ChatHomeShellTest {
         assertEquals(listOf("resume:same"), recorded())
     }
 
+    @Test fun returningFromManagementReusesTheNewLocalSnapshotWhileTheAgentIsBusy() {
+        val delayed = CompletableDeferred<Unit>()
+        var stored: List<AgentSessionSummary>? = null
+        var reads = 0
+        var agent by mutableStateOf(agentSource {
+            reads++
+            delayed.await()
+            throw DshRemoteException("agent-backends/busy", "serialized")
+        }.copy(readSnapshot = { stored }, onAttachOnly = {}))
+        compose.setContent { Shell(host = true, agent = agent) }
+        compose.runOnIdle {
+            assertEquals(0, reads)
+            stored = listOf(AgentSessionSummary("saved", "Read in management", ""))
+            agent = agent.copy(current = AgentSessionSummary("here", "Now", ""), running = true,
+                live = listOf(AgentLiveSession("claude/live", "claude", "live", "/work", "running", instanceId = "i")))
+        }
+        openDrawer()
+        val saved = tag("home-agent-session-saved")
+        val top = saved.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        tag("home-agent-session-here").assertIsSelected()
+        tag("home-agent-session-live").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, reads); delayed.complete(Unit) }
+        tag("home-agent-retry").assertDoesNotExist()
+        assertEquals(top, saved.fetchSemanticsNode().boundsInRoot.top, 1f)
+        assertTrue(recorded().isEmpty())
+    }
+
     @Test fun busyHistoryKeepsItsSnapshotAndRefreshesOnceWhenThePromptEnds() {
         var reads = 0
         var agent by mutableStateOf(agentSource {

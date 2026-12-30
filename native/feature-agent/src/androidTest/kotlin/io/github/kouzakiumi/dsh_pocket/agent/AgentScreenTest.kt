@@ -1244,7 +1244,15 @@ class AgentScreenTest {
         show(AgentUiState(history = AgentHistory("claude", workspace = "/work", allFolders = false),
             live = listOf(running, elsewhere)))
         compose.onNodeWithTag(AgentTags.saved("two")).assertDoesNotExist()
-        compose.onNodeWithTag(AgentTags.saved("one")).assertIsDisplayed().performClick()
+        val early = compose.onNodeWithTag(AgentTags.saved("one")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        compose.runOnIdle {
+            state = state.copy(history = state.history!!.copy(loading = false,
+                sessions = listOf(AgentSessionSummary("saved", "Later", "/work"))))
+        }
+        compose.onNodeWithTag(AgentTags.saved("saved")).assertIsDisplayed()
+        val row = compose.onNodeWithTag(AgentTags.saved("one")).assertIsDisplayed()
+        assertEquals(early, row.fetchSemanticsNode().boundsInRoot.top, 1f)
+        row.performClick()
         assertEquals(listOf("attach:i"), recorded())
     }
 

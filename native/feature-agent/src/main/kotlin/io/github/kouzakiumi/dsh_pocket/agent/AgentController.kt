@@ -616,7 +616,12 @@ class AgentController(
             mutable.update { it.copy(history = query.copy(loading = false, sessions = memRows)) }
             return
         }
-        val initial = if (memRows != null) query.copy(loading = true, sessions = memRows) else query
+        val retained = memRows ?: mutable.value.history?.takeIf {
+            it.backendId == query.backendId && it.workspace == query.workspace && it.allFolders == query.allFolders &&
+                it.catalog === store
+        }?.sessions
+        var answered = false
+        val initial = if (retained != null) query.copy(loading = true, sessions = retained) else query
         mutable.update { it.copy(history = initial) }
         if (memRows == null && store != null) {
             scope.launch {
@@ -628,7 +633,10 @@ class AgentController(
                 if (current()) {
                     mutable.update { state ->
                         val current = state.history
-                        if (current != null && current.loading && current.sessions.isEmpty() && current.backendId == query.backendId) {
+                        // A busy reply may precede the first disk read. A successful
+                        // reply, including an empty one, always wins over that read.
+                        if (!answered && current != null && !current.unsupported && current.catalog === store &&
+                            current.sessions.isEmpty() && current.backendId == query.backendId) {
                             state.copy(history = current.copy(sessions = diskRows))
                         } else state
                     }
@@ -642,12 +650,15 @@ class AgentController(
                 val filtered = if (cwd == null) rows else rows.filter {
                     it.cwd.isNotBlank() && it.cwd.trimEnd('/', '\\') == cwd.trimEnd('/', '\\')
                 }
+                answered = true
                 confirmSaved(query.backendId, filtered)
-                store?.save(query.backendId, cwd, filtered)
-                if (!current() || !isActive) return@launch
                 historyFreshKey = freshKey
                 historyFreshAt = System.currentTimeMillis()
-                query.copy(loading = false, sessions = filtered)
+                // Saving Preferences must never delay the network result on screen.
+                val resolved = query.copy(loading = false, sessions = filtered, failed = false, unsupported = false)
+                mutable.update { it.copy(history = resolved) }
+                store?.save(query.backendId, cwd, filtered)
+                return@launch
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -662,7 +673,14 @@ class AgentController(
                 val kept = mutable.value.history?.takeIf {
                     !unsupported && it.backendId == query.backendId && it.workspace == query.workspace && it.allFolders == query.allFolders
                 }?.sessions.orEmpty()
-                query.copy(loading = false, sessions = kept, failed = !unsupported, unsupported = unsupported)
+                val working = (store?.live ?: mutable.value.live).any { item ->
+                    item.backendId == query.backendId && (item.status == "running" || item.status == "requires-action") &&
+                        (cwd == null || sameDirectory(cwd, item.cwd))
+                }
+                val serialized = working && (error as? DshRemoteException)?.code in setOf(
+                    "agent-backends/busy", "agent-backends/failed", "agent-backends/catalog-unavailable",
+                )
+                query.copy(loading = false, sessions = kept, failed = !unsupported && !serialized, unsupported = unsupported)
             }
             if (current()) {
                 mutable.update { state ->
@@ -1916,7 +1934,13 @@ class AgentController(
         if (previous != null && previous != chat.key) detach(previous)
         val grant = commandGrant
         fun invalidRecovery(session: AgentLiveSession): Boolean {
-            if (!sameDirectory(chat.cwd, session.cwd) || session.status == "disposed" || session.backendId != chat.backendId) return true
+            if (!sameDirectory(chat.cwd, session.cwd) || session.status == "disposed") return true
+            // Some older create replies contain only the complete key. An
+            // explicit backend or id must agree with it whenever supplied.
+            val prefix = chat.backendId + "/"
+            if (!session.key.startsWith(prefix) || session.key.length <= prefix.length ||
+                (session.backendId.isNotEmpty() && session.backendId != chat.backendId) ||
+                (session.sessionId.isNotEmpty() && session.key != prefix + session.sessionId)) return true
             if (chat.catalogScope != null && chat.catalogScope != session.catalogScope) return true
             if (!copied && retiredInstance == null) return false
             if (grant != commandGrant || entry?.current?.invoke() == false || session.cwd != chat.cwd ||

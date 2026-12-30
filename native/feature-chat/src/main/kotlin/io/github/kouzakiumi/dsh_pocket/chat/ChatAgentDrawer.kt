@@ -196,6 +196,8 @@ internal class AgentDrawerCache {
     var page by mutableStateOf<AgentDrawerPage?>(null)
     var error by mutableStateOf<String?>(null)
     var loading by mutableStateOf(false)
+    var pulled by mutableStateOf(false)
+        private set
     var request by mutableIntStateOf(0)
     var active = true
     var running = false
@@ -208,13 +210,15 @@ internal class AgentDrawerCache {
     fun selectFolderScope(all: Boolean) {
         if (allFolders == all) return
         allFolders = all
+        pulled = false
         page = null
         error = null
         lastSuccess = null
         request++
     }
 
-    fun refresh() {
+    fun refresh(manual: Boolean = false) {
+        if (manual && active) pulled = true
         if (active && !loading) {
             lastSuccess = null
             request++
@@ -256,6 +260,7 @@ internal class AgentDrawerCache {
                 else -> source.strings.agentBackendHistoryFailed
             }
         } finally {
+            pulled = false
             loading = false
             // If a turn ended during a long request the one-second refresh may already
             // have fired. Coalesce that change into a single follow-up, never a poll.
@@ -294,8 +299,8 @@ internal class AgentDrawerList(
         return true
     }
 
-    fun retry() {
-        if (cache.active && source.active()) source.retryDetection?.invoke() ?: cache.refresh()
+    fun retry(manual: Boolean = false) {
+        if (cache.active && source.active()) source.retryDetection?.invoke() ?: cache.refresh(manual)
     }
 }
 
@@ -309,13 +314,17 @@ internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean
     val shown by rememberUpdatedState(visible)
     DisposableEffect(cache) { onDispose { cache.active = false } }
     val allFolders = cache.allFolders && source.loadAll != null
-    LaunchedEffect(source.owner, source.backendId, source.workspace, allFolders, source.catalogRevision) {
+    // Management can read and persist history while this drawer is hidden.
+    // Revisit the same login's local store independently of the network and its freshness timer.
+    LaunchedEffect(visible, source.owner, source.backendId, source.workspace, allFolders, source.catalogRevision,
+        source.current?.id, if (allFolders) null else source.snapshot) {
+        if (!visible || !cache.active || !source.active()) return@LaunchedEffect
         val page = cache.page
-        if (page == null || cache.revision != source.catalogRevision) {
-            val stored = if (allFolders) source.readAllSnapshot?.invoke() else source.readSnapshot?.invoke()
-            if (stored != null && cache.active && source.active() && cache.page === page) {
-                cache.page = AgentDrawerPage(stored)
-            }
+        val stored = if (allFolders) source.readAllSnapshot?.invoke() else source.readSnapshot?.invoke()
+        currentCoroutineContext().ensureActive()
+        if (stored != null && cache.active && source.active() && cache.page === page &&
+            cache.allFolders == allFolders && stored != page?.history) {
+            cache.page = AgentDrawerPage(stored)
         }
     }
     LaunchedEffect(visible, cache.request, source.detecting, source.retryDetection == null, source.catalogRevision,
@@ -485,9 +494,8 @@ internal fun AgentSessionList(
         }
     }
     val failure = if (source?.retryDetection != null && !source.detecting) source.strings.agentBackendHistoryFailed else cache?.error
-    val refreshing = (cache?.loading == true || source?.detecting == true) && cache?.page != null
-    PullToRefreshBox(isRefreshing = refreshing,
-        onRefresh = { list?.retry() }, modifier = modifier) {
+    PullToRefreshBox(isRefreshing = cache?.pulled == true && cache.loading,
+        onRefresh = { list?.retry(manual = true) }, modifier = modifier) {
         LazyColumn(Modifier.fillMaxSize().testTag(ChatHomeTags.SessionList), state = cache?.scroll ?: remember { LazyListState() },
             contentPadding = PaddingValues(bottom = 16.dp)) {
             if (header != null) item(key = "home-controls") { Column { header() } }
