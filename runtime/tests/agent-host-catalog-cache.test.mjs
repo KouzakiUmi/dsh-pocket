@@ -539,6 +539,35 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
     assert.deepEqual(f.hub.liveSessions(), []);
   });
 
+  test(`${name}: Pi all-folders listing ignores the idle session cwd without opening a chat`, { timeout: 10000 }, async t => {
+    // pi-acp falls back to lastSessionCwd when cwd is absent on session/list.
+    const peer = `
+      let lastSessionCwd;
+      const here = process.cwd();
+      const rows = [{sessionId:'one',cwd:here},{sessionId:'two',cwd:require('node:path').join(here,'other')}];
+      require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+        const {method,id,params} = JSON.parse(line);
+        const answer = result => console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+        if (method === 'initialize') return answer({protocolVersion:1,
+          agentCapabilities:{loadSession:true,sessionCapabilities:{list:{}}}});
+        if (method === 'session/load') { lastSessionCwd = params.cwd; return answer({}); }
+        if (method !== 'session/list') process.exit(3);
+        const cwd = params.cwd ?? lastSessionCwd;
+        answer({sessions:rows.filter(row => !cwd || row.cwd === cwd)
+          .map(row => ({...row,title:lastSessionCwd ? 'idle' : 'reader'}))});
+      });`;
+    const backend = 'acp:pi';
+    const f = fixture(t, { presets: [{ key: 'pi', label: 'Pi', command: process.execPath, args: ['-e', peer] }],
+      createAcpBackend: vendor.createAcpBackend });
+    const socket = f.connect();
+    const key = await f.hub.start({ backendId: backend, target: { kind: 'resume', sessionId: 'one', cwd: f.root } });
+    const scoped = await request(socket, { backend, cwd: join(f.root, 'other') });
+    assert.deepEqual(ids(scoped), ['two']);
+    assert.equal(scoped.result.sessions[0].title, 'idle');
+    assert.deepEqual(ids(await request(socket, { backend })), ['one', 'two']);
+    assert.deepEqual(f.hub.liveSessions().map(item => item.key), [key]);
+  });
+
   test(`${name}: same-env ACP login retires the old listing connection and shares the next probe`, async t => {
     const peer = `
       let loaded = false;

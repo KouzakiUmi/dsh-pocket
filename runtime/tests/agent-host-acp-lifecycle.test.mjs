@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { createAgentCommands, runAgentCommand } from '../agent-host/lib/agents/commands.js';
 
 function directory() {
   const root = mkdtempSync(join(tmpdir(), 'dsh-acp-lifecycle-'));
@@ -110,6 +111,78 @@ test('ignored ACP session/cancel times out, ends the turn, terminates the stuck 
 });
 
 // Real JSON-RPC stdio; only the CLI is replaced. Keep all provider calls offline.
+// Pi extension.select often has multiple "allow_once" or "reject_once"
+// choices. Exercise the two wire entry points through the real ACP pipe.
+function permissionCli() {
+  const send = body => console.log(JSON.stringify({ jsonrpc: '2.0', ...body }));
+  const sessionId = 'choices', answers = [];
+  let prompt;
+  const ask = () => {
+    const index = answers.length;
+    if (index === 10) {
+      send({ method: 'session/update', params: { sessionId, update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify(answers) },
+      } } });
+      return send({ id: prompt, result: { stopReason: 'end_turn' } });
+    }
+    const options = ['allow_once', 'allow_once', 'reject_once', 'reject_once', 'allow_always']
+      .map((kind, n) => ({ kind, name: 'Choice ' + n, optionId: 'choice-' + n }));
+    if (index === 8) options[2].optionId = 'choice-1'; // duplicate across kinds
+    if (index === 9) options.splice(1, 1); // legacy: unambiguous allow-once
+    send({ id: 'ask-' + index, method: 'session/request_permission', params: { sessionId, options,
+      toolCall: { toolCallId: 'pi-ui-' + index, title: 'Select', kind: 'other', rawInput: { method: 'select' } },
+    } });
+  };
+  require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+    const { id, method, result } = JSON.parse(line);
+    if (method === 'initialize') return send({ id, result: { protocolVersion: 1 } });
+    if (method === 'session/new') return send({ id, result: { sessionId } });
+    if (method === 'session/prompt') prompt = id;
+    else if (id === 'ask-' + answers.length) answers.push(result.outcome.optionId ?? result.outcome.outcome);
+    else process.exit(2);
+    ask();
+  });
+}
+
+test('ACP chat and Hive preserve exact permission choices and never guess ambiguous grants', { timeout: 10000 }, async t => {
+  const { root, remove } = directory();
+  const hub = new AgentHub({ dataRoot: root, load: async () => ({
+    claudeBackend: { id: 'claude' }, codexBackend: { id: 'codex' },
+    ACP_PRESETS: [{ key: 'pi', label: 'Pi', command: process.execPath, args: ['-e', '(' + permissionCli.toString() + ')()'] }],
+    createAcpBackend: vendor.createAcpBackend,
+  }) });
+  t.after(async () => { await hub.dispose(); await remove(); });
+  const key = await hub.start({ backendId: 'acp:pi', target: { kind: 'create', cwd: root } });
+  const events = [], commands = createAgentCommands(hub);
+  const view = hub.attach(key, message => events.push(...message.events ?? []));
+  const of = type => events.filter(e => e.type === type);
+  await hub.submit(key, { text: 'select', clientMessageId: 'test' }, 'turn', view.instanceId);
+  const answers = [
+    { kind: 'allow-once', optionId: 'choice-1' }, { kind: 'reject', optionId: 'choice-3' },
+    'choice-1', 'choice-3', { kind: 'allow-always', optionId: 'choice-4' },
+    { kind: 'allow-once' }, { kind: 'allow-always', optionId: 'choice-0' },
+    { kind: 'allow-once', optionId: 'missing' }, 'choice-1', { kind: 'allow-once' },
+  ];
+  for (const [index, decision] of answers.entries()) {
+    await until(() => of('permission.request').length > index);
+    const { requestId } = of('permission.request')[index].request;
+    if (index === 9) {
+      const invalid = { kind: 'allow-once', optionId: '' };
+      const reply = await runAgentCommand(commands, { op: 'permission', key, requestId, decision: invalid });
+      assert.equal(reply.error?.code, 'bad-request');
+    }
+    const action = typeof decision === 'string' ? { op: 'ask-answer', key, ask: requestId, option: decision } :
+      { op: 'permission', key, requestId, decision };
+    assert.equal((await runAgentCommand(commands, action)).ok, true);
+  }
+  await until(() => of('turn.end').length > 0);
+  assert.deepEqual(JSON.parse(of('assistant.message')[0].blocks[0].text), [
+    'choice-1', 'choice-3', 'choice-1', 'choice-3', 'choice-4',
+    'cancelled', 'cancelled', 'cancelled', 'cancelled', 'choice-0',
+  ]);
+  view.detach();
+});
+
 function coldCli() {
   const kind = process.argv[1];
   let prompts = 0;

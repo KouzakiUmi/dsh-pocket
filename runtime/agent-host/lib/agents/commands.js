@@ -52,9 +52,12 @@ function codexForkTarget(message) {
 
 function decisionOf(raw) {
   if (!raw || !DECISIONS.has(raw.kind)) throw bad('decision.kind must be allow-once, allow-always or reject');
-  if (raw.kind === 'reject') return { kind: 'reject', ...(str(raw.message) ? { message: raw.message } : {}) };
-  if (raw.kind === 'allow-always') return { kind: 'allow-always', ...(str(raw.optionId, 512) ? { optionId: raw.optionId } : {}) };
-  return { kind: 'allow-once' };
+  if (raw.optionId !== undefined && !str(raw.optionId, 512)?.trim()) throw bad('invalid decision.optionId');
+  return {
+    kind: raw.kind,
+    ...(raw.optionId === undefined ? {} : { optionId: raw.optionId }),
+    ...(raw.kind === 'reject' && str(raw.message) ? { message: raw.message } : {}),
+  };
 }
 
 function taskIdOf(message) {

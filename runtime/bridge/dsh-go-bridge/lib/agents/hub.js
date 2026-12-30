@@ -2176,7 +2176,6 @@ export class AgentHub {
       throw new AgentError('cancel-target-required', 'cancel needs the instanceId and turnToken of the turn it stops');
     }
     const current = this.#targets(live, target);
-    if (cause === 'interrupt') this.#discardQueue(live);
     if (current && live.cancellation) {
       const previous = live.cancellation;
       if (previous.target.turnToken !== target.turnToken) throw new AgentError('cancel-pending', 'a previous cancellation is still unsettled');
@@ -2204,6 +2203,8 @@ export class AgentHub {
     });
     live.cancellation = record;
     live.stoppedTurn = record.turn;
+    // Discard only for an accepted interrupt. Queue observers may cancel again synchronously.
+    if (cause === 'interrupt') this.#discardQueue(live);
     this.#publish(live, [request]);
     return record.promise;
   }
@@ -2213,7 +2214,11 @@ export class AgentHub {
     const permissions = this.#capability(key, 'permissions', 'has no permission prompts'), live = this.#require(key);
     if (live.settled.has(requestId)) return { already: live.settled.get(requestId) };
     live.pendingPermissions.delete(requestId);
-    permissions.respond(requestId, decision);
+    // Only ACP addresses every option by id. Keep native rejection messages
+    // and the existing native allow-always scope without adding new fields.
+    const { optionId, ...action } = decision;
+    if (optionId !== undefined && (kindOf(live.backendId) === 'acp' || action.kind === 'allow-always')) action.optionId = optionId;
+    permissions.respond(requestId, action);
     return {};
   }
 
@@ -2234,7 +2239,7 @@ export class AgentHub {
     if (!taken) return { already: true };
     if (taken.option) {
       const { kind, id } = taken.option;
-      this.respondPermission(key, taken.id, kind === 'reject' ? { kind, ...(taken.text ? { message: taken.text } : {}) } : kind === 'allow-always' ? { kind, optionId: id } : { kind });
+      this.respondPermission(key, taken.id, { kind, optionId: id, ...(kind === 'reject' && taken.text ? { message: taken.text } : {}) });
     } else if (taken.answers) this.answerQuestion(key, taken.id, { answers: taken.answers });
     return {};
   }

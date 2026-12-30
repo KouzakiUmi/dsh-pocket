@@ -18,6 +18,8 @@ import { patchAgentIdentity, patchAgentLaunchIdentity } from './pocket-agent-ide
 import { patchAcpTimeout } from './pocket-acp-timeout.mjs';
 import { patchAcpLifecycle } from './pocket-acp-lifecycle.mjs';
 import { patchPiTerminal } from './pocket-pi-terminal.mjs';
+import { patchAcpPermissions } from './pocket-acp-permissions.mjs';
+import { patchPiCatalog } from './pocket-pi-catalog.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -66,11 +68,12 @@ const result = await esbuild.build({
 });
 const patched = patchAgentIdentity(patchAcpTimeout(patchCodexContext(result.outputFiles[0].text)));
 const launch = patchCliQuota(patchCodexFork(patchCodexLaunch(patchCodexQuota(patchAgentLaunchIdentity(patched)))));
-const bytes = Buffer.from(patchPiTerminal(patchAcpLifecycle(launch)));
+const acp = patchAcpPermissions(patchPiTerminal(patchAcpLifecycle(launch)));
+const bytes = Buffer.from(patchPiCatalog(acp));
 const manifest = {
   scope: 'dsh-TUI src/agent-backends.ts bundled with esbuild (ws, yaml inlined; the Claude Agent SDK stays a dynamic import resolved at run time)',
   source: 'https://github.com/ccch1mneyyy/dsh-TUI',
-  patches: ['pocket-codex-context', 'pocket-agent-identity', 'pocket-agent-launch-identity', 'pocket-acp-timeout', 'pocket-codex-quota', 'pocket-codex-launch', 'pocket-codex-fork', 'pocket-cli-quota', 'pocket-acp-lifecycle', 'pocket-pi-terminal'],
+  patches: ['pocket-codex-context', 'pocket-agent-identity', 'pocket-agent-launch-identity', 'pocket-acp-timeout', 'pocket-codex-quota', 'pocket-codex-launch', 'pocket-codex-fork', 'pocket-cli-quota', 'pocket-acp-lifecycle', 'pocket-pi-terminal', 'pocket-acp-permissions', 'pocket-pi-catalog'],
   version,
   commit,
   files: { [BUNDLE]: { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } },
