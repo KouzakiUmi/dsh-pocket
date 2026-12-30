@@ -266,7 +266,8 @@ private fun pluginHostCatalog(
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            if (host.live()) {
+            if (host.live() && revision == pluginSurfaceRevision.longValue) {
+                if (failure.revokesPluginAccess()) web?.clearPanelAccess()
                 val previous = value?.catalog?.takeIf { reuse && !failure.revokesPluginAccess() }
                 publish((previous ?: PluginHostCatalog()).copy(failure = failure.pluginLoadFailure()))
             }

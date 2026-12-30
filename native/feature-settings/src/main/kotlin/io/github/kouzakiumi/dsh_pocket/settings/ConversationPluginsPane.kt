@@ -301,7 +301,10 @@ fun ConversationPluginsPane(
                     opened = if (page.webOnly) OpenPane(null, sidebar = page.global) else OpenPane(null, page)
                 }
             }
-            val shared = extensions?.runtime?.takeIf { it.scope == scope && it.web === web && it.host.live() }
+            val shared = extensions?.runtime?.takeIf { runtime ->
+                runtime.scope == scope && runtime.web === web && runtime.host.live() &&
+                    panes?.panels?.all(runtime::declares) == true
+            }
             val recheck: () -> Unit = { if (host.live()) retry++ }
             val runtime = shared ?: rememberPluginRuntime(host, scope, web, strings, panes, recheckPanels = recheck)
             val body: @Composable (ConversationPanelEntry) -> Unit = { panel ->
@@ -604,6 +607,11 @@ internal fun PluginPanelHeader(
     }
 }
 
+private class PanelContent(
+    val document: PluginDocument, val tree: ControlNode,
+    val publish: ((PluginDocument?) -> Unit)? = null,
+)
+
 @Composable
 internal fun NativeConversationPanel(
     panel: ConversationPanelEntry, runtime: PluginRuntime, inline: Boolean = false, recheckPanels: (() -> Unit)? = null,
@@ -618,40 +626,48 @@ internal fun NativeConversationPanel(
         val cached = remember(runtime, panel.key, scope, revision) {
             runtime.web.cachedPanel(scope, panel, revision)
         }
-        var model by remember {
-            mutableStateOf<Pair<PluginDocument, ControlNode>?>(
-                cached?.let { it to pluginTree(it.view, s) },
-                neverEqualPolicy(),
-            )
-        }
+        var model by remember { mutableStateOf(cached?.let { PanelContent(it, pluginTree(it.view, s)) }) }
         var requestedLive by remember { mutableStateOf(false) }
         fun refresh() { if (runtime.host.live()) state.refresh() }
         fun current() = runtime.host.live() && read == state.generation
+        fun failed(reason: String) {
+            if (!current()) return
+            if (pluginAccessFailure(reason) != PluginLoadFailure.Other) {
+                runtime.web.clearPanelAccess()
+                model = null
+            } else if (reason in setOf("not-found", "not-native", "undeclared", "no-handler")) {
+                model?.publish?.invoke(null)
+                model = null
+            }
+            state.fail(read, reason)
+        }
         DisposableEffect(runtime, panel) {
             val remove = runtime.observe(panel) { if (it.type == "refresh") refresh() }
             onDispose { remove() }
         }
         LaunchedEffect(read) {
-            if (state.failure != null) return@LaunchedEffect
+            if (!isActive || state.failure != null || !current()) return@LaunchedEffect
+            val publish = runtime.web.beginPanelRead(scope, panel, revision)
             try {
-                runtime.host.verify()
                 val declaredLive = panel.live
                 val doc = runtime.web.pluginView(scope, panel, ::current)
                 val tree = withContext(Dispatchers.Default) { pluginTree(doc.view, s) }
                 runtime.host.verify()
                 if (state.loaded(read)) {
-                    runtime.web.cachePanel(scope, panel, revision, doc)
+                    publish(doc)
                     requestedLive = declaredLive
-                    model = doc to tree
+                    model = PanelContent(doc, tree, publish)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {
-                if (runtime.host.live()) state.fail(read, (failure as? PluginFailure)?.code ?: "offline")
+                val reason = failure.panelFailureCode()
+                failed(reason)
+                if (model == null && state.failure == reason) publish(null)
             }
         }
         val content = model
-        val feed = content?.first?.panelFeed(panel.live, requestedLive)
+        val feed = content?.document?.panelFeed(panel.live, requestedLive)
         if (feed != null && recheckPanels != null && state.failure == null) {
             ObserveStaticPanel(runtime, feed, recheckPanels)
         }
@@ -661,20 +677,25 @@ internal fun NativeConversationPanel(
                 val failure = state.failure
                 PluginPanelHeader(panel, state, content != null, s, ::refresh)
                 if (failure != null && (failure != "offline" || content == null)) PluginReadFailure(
-                    if (failure == "offline") s.plugslotsPanelOffline else s.pluginIssue(failure), s, ::refresh)
+                    if (failure == "offline") s.plugslotsPanelOffline else
+                        pluginAccessFailure(failure).description(s, s.pluginIssue(failure)), s, ::refresh)
                 else if (!state.ready && content == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 16.dp))
-                if (content != null) key(content.first.view) {
+                if (content != null) key(content.document.view) {
                     val jobs = rememberCoroutineScope()
                     val target = scope.target(panel)
-                    val doc = content.first
+                    val doc = content.document
+                    val reportFailure by rememberUpdatedState<(String) -> Unit>(::failed)
                     val drafts = remember {
                         val assets = runtime.web.pluginAssets(scope.local, panel.pkg) { jobs.isActive && runtime.host.live() }
-                        PluginDrafts(content.first.data, s, jobs, assets, state) { action, gesture ->
+                        PluginDrafts(doc.data, s, jobs, assets, state) { action, gesture ->
                             val call = PluginInvocation(panel.pkg, panel.id, "panel", target, scope.locale, action.id, action.args)
                             val guard = PluginPanelGuard(state)
-                            fun valid() = jobs.isActive && runtime.host.live() && guard.current()
+                            fun valid() = jobs.isActive && runtime.permits(panel) && guard.current()
                             try {
                                 runtime.invoke(call, gesture, panel, guard, ::valid)
+                            } catch (failure: Exception) {
+                                if (valid() && failure.revokesPluginAccess()) reportFailure(failure.panelFailureCode())
+                                throw failure
                             } finally {
                                 if (!valid()) throw CancellationException()
                             }
@@ -698,16 +719,21 @@ internal fun NativeConversationPanel(
                         if (feed == PanelFeed.Live) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                             if (!current()) return@repeatOnLifecycle
                             runtime.stream.watch(updates, ::current,
-                                onData = { state.synced(read); drafts.receive(it) },
+                                onData = { data ->
+                                    state.synced(read)
+                                    // Only the validated remote baseline belongs in the cache, never local edits.
+                                    content.publish?.invoke(doc.copy(data = data, rev = updates.rev))
+                                    drafts.receive(data)
+                                },
                                 onSynced = { state.synced(read) },
                                 onStale = { refresh() }, onChanged = ::refresh,
                                 onLost = { if (current()) state.lost(read) },
-                                onEnd = { reason -> state.fail(read, reason) })
+                                onEnd = ::failed)
                         }
                     }
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)) {
-                        for (code in content.first.issues) Text(s.pluginIssue(code), style = MaterialTheme.typography.bodySmall)
-                        PluginControl(content.second, drafts)
+                        for (code in doc.issues) Text(s.pluginIssue(code), style = MaterialTheme.typography.bodySmall)
+                        PluginControl(content.tree, drafts)
                         val channel = panel.micro
                         val opened = runtime.openPanel
                         if (channel != null && (opened == null || opened.copy(live = panel.live) == panel)) {

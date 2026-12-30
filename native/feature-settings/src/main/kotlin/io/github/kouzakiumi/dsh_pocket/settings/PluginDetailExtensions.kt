@@ -114,6 +114,7 @@ internal fun rememberPluginDetailCatalog(
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (host.live() && revision == pluginSurfaceRevision.longValue) {
+                    if (error.revokesPluginAccess()) web.clearPanelAccess()
                     if (error.revokesPluginAccess() || catalog.plugins?.revision != revision) catalog.plugins = null
                     catalog.failed = true
                 }

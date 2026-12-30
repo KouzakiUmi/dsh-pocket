@@ -12,6 +12,13 @@ internal const val TURN_NOTE = "turn.note"
 /** Keep protocol codes, never render arbitrary bridge exception messages or request data. */
 internal class PluginFailure(val code: String) : Exception()
 
+internal fun Throwable.panelFailureCode() = when (pluginLoadFailure()) {
+    PluginLoadFailure.SignIn -> "unauthorized"
+    PluginLoadFailure.Forbidden -> "forbidden"
+    PluginLoadFailure.Unverified -> "unverified"
+    PluginLoadFailure.Other -> if (revokesPluginAccess()) "unverified" else (this as? PluginFailure)?.code ?: "offline"
+}
+
 internal fun JsonObject.pluginIssues() = rows("issues").mapNotNull { it.field("code")?.take(64) }.distinct().take(8)
 
 internal fun L10n.pluginIssue(code: String) = when (code) {

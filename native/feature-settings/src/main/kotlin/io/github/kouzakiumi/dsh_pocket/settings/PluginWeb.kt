@@ -127,6 +127,7 @@ internal fun Throwable.pluginLoadFailure() = when (this) {
 internal fun pluginAccessFailure(code: String) = when (code.substringAfterLast('/')) {
     "unauthorized", "unauthenticated" -> PluginLoadFailure.SignIn
     "forbidden", "owner-required", "access-denied", "permission-denied" -> PluginLoadFailure.Forbidden
+    "unverified" -> PluginLoadFailure.Unverified
     else -> PluginLoadFailure.Other
 }
 
@@ -270,8 +271,9 @@ class PluginWebHost(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CatalogCacheKey, CachedCatalog>?) = size > 16
     }
 
-    private val panelCache = object : LinkedHashMap<PanelCacheKey, PluginDocument>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PanelCacheKey, PluginDocument>?) = size > 16
+    private class CachedPanel(var document: PluginDocument?)
+    private val panelCache = object : LinkedHashMap<PanelCacheKey, CachedPanel>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PanelCacheKey, CachedPanel>?) = size > 16
     }
 
     internal fun cachedPanes(
@@ -307,15 +309,29 @@ class PluginWebHost(
         synchronized(cacheLock) {
             val session = scope.session.takeIf { panel.sessionScoped }.orEmpty()
             val key = PanelCacheKey(scope.owner, session, scope.backend, scope.locale, panel.key, revision)
-            panelCache[key]
+            panelCache[key]?.document
         }
 
-    internal fun cachePanel(scope: PaneScope, panel: ConversationPanelEntry, revision: Long, doc: PluginDocument) {
-        synchronized(cacheLock) {
+    /** Allocate before the GET. Revisions are opaque: an older GET or subscription can
+     * only write to its own displaced slot, even after a retry or access revocation. */
+    internal fun beginPanelRead(
+        scope: PaneScope, panel: ConversationPanelEntry, revision: Long,
+    ): (PluginDocument?) -> Unit {
+        val slot = synchronized(cacheLock) {
             val session = scope.session.takeIf { panel.sessionScoped }.orEmpty()
             val key = PanelCacheKey(scope.owner, session, scope.backend, scope.locale, panel.key, revision)
-            panelCache[key] = doc
+            CachedPanel(panelCache[key]?.document).also { panelCache[key] = it }
         }
+        return { document -> synchronized(cacheLock) { slot.document = document } }
+    }
+
+    internal fun clearPanelAccess() {
+        synchronized(cacheLock) {
+            catalogCache.clear()
+            panelCache.clear()
+        }
+        visiblePanes = null
+        selectedPane = null
     }
 
     /** Retry a read-only GET once after evicting stale pooled connections.
@@ -454,6 +470,7 @@ class PluginWebHost(
 
         private fun requireSuccess(response: okhttp3.Response) {
             if (response.code == 200) return
+            if (response.code == 401 || response.code == 403) throw DshHttpException(response.code, "Plugin access denied")
             val code = errorCode(response)
             if (code != null) throw PluginFailure(code)
             if (response.code == 504) throw PluginFailure("timeout")
