@@ -807,26 +807,20 @@ class HiveWatchClient internal constructor(
 
     private fun onFrame(gen: Int, raw: JsonElement) {
         val frame = raw as? JsonArray ?: return
-        if (frame.isEmpty()) return
+        val type = frame.getOrNull(0)?.strOrNull() ?: return
+        if (type == "node") return handleNodeCard(gen, frame)
         synchronized(lock) {
             if (closed || gen != generation) return
             val link = activeLink
-            if (link == null && mesh != null) {
-                when (frame[0].strOrNull()) {
-                    "open", "close", "ack" -> {
-                        incomingRequests.add(frame)
-                        return
-                    }
-                }
+            if (link == null && mesh != null && (type == "open" || type == "close" || type == "ack")) {
+                incomingRequests.add(frame)
+                return
             }
             if (link != null && mesh?.receive(link, frame) == true) return
         }
         // "close" retires a channel served to the peer. It must never retire an
         // unrelated reader that happened to use the same numeric channel.
-        when (frame[0].strOrNull()) {
-            "node" -> handleNodeCard(gen, frame)
-            "data" -> handleDataFrame(gen, frame)
-        }
+        if (type == "data") handleDataFrame(gen, frame)
     }
 
     private fun handleNodeCard(gen: Int, frame: JsonArray) {
@@ -838,14 +832,17 @@ class HiveWatchClient internal constructor(
         if (id == selfNodeId || id.isBlank() || '/' in id) return
         synchronized(lock) {
             if (closed || gen != generation) return
-            if (activeLink == null) {
+            // A link can finish joining while we decode the first card. Choose between
+            // queuing it for join and forwarding it to the mesh under the same lock.
+            val link = activeLink
+            if (link == null) {
                 if (seq > (incomingCards[id]?.seq ?: -1L)) incomingCards[id] = NodeCard(seq, links, boot)
                 return
             }
+            if (mesh?.receive(link, frame) == true) return
             val existing = nodeCards[id]
             if (existing != null && seq <= existing.seq) return
             nodeCards[id] = NodeCard(seq, links, boot)
-            val link = activeLink ?: return
             if (existing != null && boot != existing.boot) dropNeighbour(link, id)
             syncNeighbours(link)
         }
