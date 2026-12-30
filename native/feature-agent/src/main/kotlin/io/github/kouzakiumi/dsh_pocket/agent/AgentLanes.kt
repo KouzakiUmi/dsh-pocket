@@ -78,7 +78,7 @@ internal fun AgentLanes(
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (tree.isEmpty() && relays.isEmpty()) item { FeatureEmptyView(FeatureKind.subagents, strings.botsNoSubagents, compact = true) }
         items(tree, key = { it.first.callId }) { (lane, indent) ->
-            DshSheetGroup(Modifier.padding(start = (indent * 10).dp)) {
+            DshSheetGroup(Modifier.padding(start = (indent.coerceAtMost(4) * 10).dp)) {
                 Column(
                     Modifier.fillMaxWidth().testTag(AgentActivityTags.lane(lane.callId))
                         .clickable(role = Role.Button) {
@@ -88,7 +88,7 @@ internal fun AgentLanes(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(lane.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    LaneDetails(lane, strings, preview = true)
+                    LaneDetails(chat, lane, strings, preview = true)
                 }
             }
         }
@@ -117,7 +117,7 @@ internal fun AgentLanes(
 }
 
 @Composable
-private fun LaneDetails(lane: AgentLane, strings: L10n, preview: Boolean) {
+private fun LaneDetails(chat: AgentChat, lane: AgentLane, strings: L10n, preview: Boolean) {
     val status = when (lane.status) {
         "running" -> strings.agentLaneRunning
         "completed" -> strings.agentLaneDone
@@ -126,7 +126,8 @@ private fun LaneDetails(lane: AgentLane, strings: L10n, preview: Boolean) {
         else -> strings.agentLaneUnknown
     }
     val facts = listOfNotNull(
-        status, lane.model, lane.lastTool, lane.toolUses?.let { strings.agentLaneTools(it) },
+        status, chat.modelRoute(lane.model, LocalAgentModelChannel.current, lane.provider),
+        lane.lastTool, lane.toolUses?.let { strings.agentLaneTools(it) },
         lane.tokens?.let { strings.agentLaneTokens(it) }, lane.durationMs?.let(::agentDuration),
     )
     Text(
@@ -247,7 +248,7 @@ internal fun AgentLanePanel(
         }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = DshSheetGutter).heightIn(max = 100.dp).verticalScroll(rememberScrollState())) {
-        LaneDetails(lane, strings, preview = false)
+        LaneDetails(chat, lane, strings, preview = false)
     }
     when {
         loading -> LinearProgressIndicator(Modifier.fillMaxWidth())

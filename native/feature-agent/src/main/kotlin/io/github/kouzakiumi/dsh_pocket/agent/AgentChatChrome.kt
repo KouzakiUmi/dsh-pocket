@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -58,6 +59,32 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeEmptyLayout
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
+
+/** Only the route bound to this process can describe a running conversation. The next-chat
+ * default may be a different account, while a live gateway can have changed since attach. */
+internal fun AgentChat.modelChannel(live: List<AgentLiveSession>): String? {
+    val row = live.singleOrNull {
+        it.key == key && it.backendId == backendId && it.sessionId == sessionId &&
+            it.instanceId == instanceId && it.catalogScope == catalogScope
+    } ?: return channelName
+    return row.activeChannel?.text("name")
+}
+
+internal val LocalAgentModelChannel = compositionLocalOf<String?> { null }
+
+internal fun AgentChat.modelRoute(id: String?, channel: String?, provider: String? = null): String? {
+    if (id.isNullOrBlank()) return null
+    val option = capabilities.models.singleOrNull { it.id == id && (provider == null || it.provider == provider) }
+    // Pi and the DSH peer use provider/model. A slash in an arbitrary ACP ID may just be part of its name.
+    val qualified = if (backendId == "acp:pi" || backendId == "acp:dsh")
+        id.substringBefore('/', "").takeIf(String::isNotBlank) else null
+    val route = provider ?: option?.provider ?: qualified ?: channel
+    val label = option?.label?.takeIf(String::isNotBlank) ?: id
+    if (route.isNullOrBlank()) return label
+    val model = label.removePrefix("$route/").ifBlank { id }
+    return "$route · $model"
+}
 
 internal val AgentChat.folder: String?
     get() = cwd.trim().trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { null }
@@ -108,7 +135,7 @@ internal fun AgentOverviewRows(
     val connected = chat.connection == AgentConnection.Connected
     val caps = chat.capabilities
     val model = listOfNotNull(
-        caps.models.firstOrNull { it.id == caps.model }?.label ?: caps.model,
+        chat.modelRoute(caps.model, LocalAgentModelChannel.current),
         caps.efforts.firstOrNull { it.id == caps.effort }?.label ?: caps.effort,
     ).joinToString(" · ")
     val transfer = connected && chat.key != null && onHandoff != null

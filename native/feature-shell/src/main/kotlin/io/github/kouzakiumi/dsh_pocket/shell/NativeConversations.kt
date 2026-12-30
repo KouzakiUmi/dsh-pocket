@@ -152,15 +152,15 @@ private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path
 @Serializable internal data class SubagentVisitRoute(
     val rootId: String, val parent: String, val id: String, val label: String? = null,
     val title: String? = null, val mode: String, val depth: Int, val running: Boolean = false,
-    val model: String? = null, val teamMember: Boolean = false,
+    val model: String? = null, val teamMember: Boolean = false, val provider: String? = null,
 )
 
 internal fun subagentRouteOf(rootId: String, node: io.github.kouzakiumi.dsh_pocket.agent.SubagentNode) =
     SubagentVisitRoute(rootId, node.parent, node.id, node.label, node.title, node.mode, node.depth,
-        node.running, node.model, node.teamMember)
+        node.running, node.model, node.teamMember, node.provider)
 
 internal fun SubagentVisitRoute.subagentAddress() = io.github.kouzakiumi.dsh_pocket.agent.SubagentNode(
-    parent, id, label, title, mode, depth, running, model, teamMember,
+    parent, id, label, title, mode, depth, running, model, teamMember, provider,
 )
 @Serializable internal object MediaSettingsPage
 @Serializable internal object AgentRoutePage
@@ -1032,15 +1032,18 @@ private fun HostDestinations(
             val selected = remember(entry) { model.selection }
             if (selected === model.selection && model.owns(carrier)) {
                 fun active() = model.selection === selected && model.owns(carrier) && nav.currentBackStackEntry === entry
-                io.github.kouzakiumi.dsh_pocket.agent.AgentTeamPage(carrier, selected?.id.orEmpty(), strings, back,
-                    current = ::active, workOnly = model.workOnly, drafts = model.childDrafts,
-                    unavailable = { failed, refresh ->
-                        io.github.kouzakiumi.dsh_pocket.settings.TeamPlugin(
-                            carrier, strings, model.managedLocal, model.safeMode, failed, ::active, refresh)
-                    },
-                    onOpenSubagent = { node ->
-                        if (active() && selected != null) nav.navigate(subagentRouteOf(selected.id, node))
-                    })
+                val catalog = model.chatCatalog?.state?.collectAsStateWithLifecycle()?.value?.catalog
+                CompositionLocalProvider(LocalHeaderCatalog provides catalog) {
+                    io.github.kouzakiumi.dsh_pocket.agent.AgentTeamPage(carrier, selected?.id.orEmpty(), strings, back,
+                        current = ::active, workOnly = model.workOnly, drafts = model.childDrafts,
+                        unavailable = { failed, refresh ->
+                            io.github.kouzakiumi.dsh_pocket.settings.TeamPlugin(
+                                carrier, strings, model.managedLocal, model.safeMode, failed, ::active, refresh)
+                        },
+                        onOpenSubagent = { node ->
+                            if (active() && selected != null) nav.navigate(subagentRouteOf(selected.id, node))
+                        })
+                }
             } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
         }
         composable<SubagentVisitRoute> { entry ->
@@ -1059,6 +1062,7 @@ private fun HostDestinations(
                         ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
                     }
                     CompositionLocalProvider(
+                        LocalHeaderCatalog provides model.chatCatalog?.state?.collectAsStateWithLifecycle()?.value?.catalog,
                         LocalChatPreferences provides options.chat.copy(
                             wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
                         ),
@@ -2096,7 +2100,8 @@ private fun ChatListContent(
                 if (catalogueOpen) Modifier.clearAndSetSemantics { } else Modifier,
             ),
         ) { drawer ->
-            if (expanded) ChatSidePanel(chat, strings, onClose = { expanded = false }) {
+            if (expanded) ChatSidePanel(chat, strings, onClose = { expanded = false },
+                row = model.sessions.firstOrNull { it.sessionId == chat?.id }) {
                 DropdownMenuItem(text = { Text(strings.hubSettingsAllFeatures) },
                     onClick = ::showFeatures, modifier = Modifier.testTag("open-features"))
                 DropdownMenuItem(text = { Text(strings.webRefresh) }, enabled = model.status != ChatHomeStatus.Loading,

@@ -209,12 +209,13 @@ data class AgentSessionSummary(
 }
 
 /** A selectable model, mode or effort level. */
-data class AgentOption(val id: String, val label: String, val description: String? = null) {
+data class AgentOption(val id: String, val label: String, val description: String? = null, val provider: String? = null) {
     companion object {
         fun fromJson(json: JsonElement?): AgentOption {
             val map = json.agentObjectOrEmpty()
             val id = map.agentString("id").orEmpty()
-            return AgentOption(id, map.agentString("label") ?: id, map.agentString("description"))
+            return AgentOption(id, map.agentString("label") ?: id, map.agentString("description"),
+                map.agentString("provider")?.takeIf(String::isNotBlank))
         }
     }
 }

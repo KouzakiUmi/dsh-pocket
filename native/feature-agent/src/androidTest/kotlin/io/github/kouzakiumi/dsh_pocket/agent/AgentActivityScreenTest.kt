@@ -230,7 +230,7 @@ class AgentActivityScreenTest {
     }
 
     @Test fun treeAndDelegationsAreSeparateCardsAndAStaleTapCannotOpenAnotherChild() {
-        val child = SubagentNode("root", "child", "Review", null, "continuable", 0, false, "test")
+        val child = SubagentNode("root", "child", "Review", null, "continuable", 0, false, "test", provider = "Work")
         var rows by mutableStateOf(listOf(child))
         val opened = mutableListOf<SubagentNode>()
         compose.setContent {
@@ -239,6 +239,7 @@ class AgentActivityScreenTest {
             }
         }
         node("subagent-tree").assertExists()
+        compose.onNodeWithText("Work · test", substring = true).assertExists()
         node("subagent-delegations").assertExists()
         compose.onNodeWithText(strings.hubSessionDelegations).assertExists()
         val stale = checkNotNull(node("subagent-child").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
@@ -655,11 +656,14 @@ class AgentActivityScreenTest {
                 {"type":"turn.start","turn":1,"parentCallId":"call"},
                 {"type":"tool.call","name":"read","callId":"check","parentCallId":"call"},
                 {"type":"tool.result","callId":"check","text":"done","parentCallId":"call"},
-                {"type":"assistant.message","attemptId":"end","parentCallId":"call","blocks":[{"type":"text","text":"child answer"}]}""",
+                {"type":"assistant.message","attemptId":"end","parentCallId":"call","provider":"Worker","model":"Lite",
+                 "blocks":[{"type":"text","text":"child answer"}]}""",
             """"subagents":true,"subagentHistory":true""",
         )
         click(AgentActivityTags.Lanes)
+        compose.onNodeWithText("Worker · Lite", substring = true).assertExists()
         click(AgentActivityTags.lane("call"))
+        compose.onNodeWithText("Worker · Lite", substring = true).assertExists()
         node("chat_item-tcheck-tool").assertExists()
         compose.runOnIdle { host.emit("""{"type":"turn.end","turn":1,"parentCallId":"call"}""") }
         val process = node("chat-disclosure-fold:turn:1:tcheck")

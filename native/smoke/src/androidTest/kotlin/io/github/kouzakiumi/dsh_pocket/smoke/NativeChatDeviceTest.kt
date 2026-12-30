@@ -466,7 +466,11 @@ class NativeChatDeviceTest {
                                 models?.takeIf { it.staleList }?.let { put("projections", it.entry(live = false)) }
                             })
                             .put(JSONObject().put("sessionId", "child").put("origin", "subagent").apply {
-                                if (childLineage) put("parentSessionId", "main")
+                                if (childLineage) {
+                                    put("parentSessionId", "main")
+                                    put("projections", JSONObject("""{"asOfSeq":1,"values":{"modelSelection":{
+                                        "lastUsed":{"provider":"child-route","model":"private-model"}}}}"""))
+                                }
                             })
                             .apply {
                                 if (childLineage) put(JSONObject().put("sessionId", "unrelated")
@@ -884,7 +888,7 @@ class NativeChatDeviceTest {
             }
             expectComposerLabel("Twins (t1) · ", partial = true)
             node("chat_timeline").performTouchInput { swipeLeft() }
-            node("overview-model").performScrollTo().assert(hasText("Twins (t1) · ", substring = true))
+            node("overview-model").performScrollTo().assert(hasText("Test One · Twins (t1) · ", substring = true))
             node("overview-model").performClick()
             compose.waitUntil(10_000) {
                 compose.onAllNodes(hasTestTag("chat-model-row:fixture/t1") and isSelected())
@@ -892,7 +896,7 @@ class NativeChatDeviceTest {
             }
             UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
             compose.waitUntil(10_000) { gone("chat-model-sheet") }
-            node("overview-model").performScrollTo().assert(hasText("Twins (t1)"))
+            node("overview-model").performScrollTo().assert(hasText("Test One · Twins (t1)"))
             node("quick-panel").performTouchInput { swipeRight() }
             compose.waitUntil(10_000) { gone("quick-panel") }
             expectComposerLabel("Twins (t1)", partial = false)
@@ -933,14 +937,14 @@ class NativeChatDeviceTest {
             node("chat_timeline").performTouchInput { swipeLeft() }
             node("overview-model").performScrollTo()
             compose.waitUntil(10_000) {
-                compose.onAllNodes(hasTestTag("overview-model") and hasText("First")).fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodes(hasTestTag("overview-model") and hasText("fixture · First")).fetchSemanticsNodes().isNotEmpty()
             }
             assertTrue(host.writes.isEmpty())
             node("overview-model").performClick()
             node("chat-model-row:fixture/alt").performClick()
             assertEquals("alt", take(host.writes).getString("model"))
             compose.waitUntil(10_000) { gone("chat-model-sheet") }
-            node("overview-model").assert(hasText("Alternate 2"))
+            node("overview-model").assert(hasText("fixture · Alternate 2"))
             node("quick-panel").performTouchInput { swipeRight() }
             compose.waitUntil(10_000) { gone("quick-panel") }
             node("composer-field").assertIsDisplayed()
@@ -1121,7 +1125,7 @@ class NativeChatDeviceTest {
                 up()
             }
             node("panel-overview").assertIsSelected()
-            node("overview-subagent|child").assertExists()
+            node("overview-subagent|child").assert(hasText("child-route · private-model", substring = true))
             raw("overview-subagent|unrelated").assertDoesNotExist()
             assertEquals("With the overview open", before, layout(covered = true))
             node("quick-panel").performTouchInput { swipeRight() }

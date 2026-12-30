@@ -158,6 +158,19 @@ fun modelSelectionLabel(group: ProviderGroup?, selection: ModelSelection): Strin
 
 private fun ModelInfo.pickerLabel() = shortModelName(name).trim().ifBlank { id }
 
+/** In an overview a model can belong to several providers. Only resolve names in its own group. */
+fun modelRouteLabel(selection: ModelSelection, catalog: ModelCatalog?): String {
+    val groups = catalog?.groups.orEmpty()
+    val group = groups.singleOrNull { it.id == selection.provider }
+    val provider = group?.name?.trim()?.takeIf(String::isNotBlank)?.let { name ->
+        if (groups.any { it.id != selection.provider && it.name.trim() == name })
+            "$name (${selection.provider})" else name
+    } ?: selection.provider
+    val model = if (group?.models?.any { isSameModel(selection, it) } == true)
+        modelSelectionLabel(group, selection) else selection.model
+    return listOf(provider, model).filter(String::isNotBlank).joinToString(" · ")
+}
+
 /** Match the two visible fields, never another channel, hidden provider keys or raw IDs. */
 internal class PickerModelIndex(group: ProviderGroup) {
     class Entry(val model: ModelInfo) {

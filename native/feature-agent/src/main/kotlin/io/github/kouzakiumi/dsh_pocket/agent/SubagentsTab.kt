@@ -9,12 +9,16 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelSlide
+import io.github.kouzakiumi.dsh_pocket.chat.LocalHeaderCatalog
+import io.github.kouzakiumi.dsh_pocket.chat.modelRouteLabel
 import io.github.kouzakiumi.dsh_pocket.chat.rememberDelegationRows
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import kotlinx.serialization.json.JsonArray
@@ -24,7 +28,13 @@ data class SubagentNode(
     val parent: String, val id: String, val label: String?, val title: String?,
     val mode: String, val depth: Int, val running: Boolean, val model: String?,
     val teamMember: Boolean = false,
-)
+    val provider: String? = null,
+) {
+    fun modelLabel(catalog: ModelCatalog?): String? {
+        if (model.isNullOrBlank() || provider.isNullOrBlank()) return model
+        return modelRouteLabel(ModelSelection(provider, model), catalog)
+    }
+}
 
 /** agents_state.dart buildLineage. Catalog order first, then unlisted children by update time.
  * A stale catalog cannot turn a main conversation or somebody else's child into a preview. */
@@ -56,9 +66,12 @@ fun subagentLineage(root: String, rows: List<SessionSummary>): List<SubagentNode
             val title = child?.title?.trim()?.ifEmpty { null }
             val label = entry?.text("label")?.trim()?.ifEmpty { null }
                 ?: identity?.text("label")?.trim()?.ifEmpty { null } ?: title
+            val selected = child?.projections?.let {
+                if (mode == "continuable" && child?.running == false) it.nextModel else it.lastUsedModel ?: it.nextModel
+            }
             result.add(SubagentNode(parent, id, label, title?.takeUnless { it == label }, mode, depth,
                 child?.running == true && mode != "external",
-                (child?.projections?.lastUsedModel ?: child?.projections?.nextModel)?.model))
+                selected?.model, provider = selected?.provider))
             if (mode != "external") visit(id, depth + 1)
         }
     }
@@ -70,12 +83,12 @@ fun subagentLineage(root: String, rows: List<SessionSummary>): List<SubagentNode
 fun SubagentRow(
     node: SubagentNode, strings: L10n, modifier: Modifier = Modifier, enabled: Boolean = true, open: () -> Unit,
 ) {
-    val subtitle = listOfNotNull(node.title, node.model, when {
+    val subtitle = listOfNotNull(node.modelLabel(LocalHeaderCatalog.current), when {
         node.mode == "external" -> null
         node.running -> strings.commonRunning
         node.mode == "one-shot" -> strings.chatReadOnlySubagent
         else -> strings.agentLiveIdle
-    }).joinToString(" · ")
+    }, node.title).joinToString(" · ")
     DshSettingsRow(node.label ?: strings.stateSubagent, modifier,
         subtitle = subtitle.takeIf { it.isNotBlank() }, enabled = enabled && node.mode != "external",
         onClick = if (node.mode == "external") null else open)
@@ -171,7 +184,8 @@ internal fun SubagentSections(
                     key(node.id, node.parent, node.mode) {
                         var rowLive by remember { mutableStateOf(true) }
                         DisposableEffect(Unit) { onDispose { rowLive = false } }
-                        SubagentRow(node, strings, Modifier.padding(start = (node.depth * 14).dp).testTag("subagent-" + node.id),
+                        SubagentRow(node, strings, Modifier.padding(start = (node.depth.coerceAtMost(4) * 10).dp)
+                            .testTag("subagent-" + node.id),
                             enabled = onOpenSubagent != null) {
                             if (rowLive && live && current()) latest.visited(node)?.let { onOpenSubagent?.invoke(it) }
                         }

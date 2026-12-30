@@ -77,8 +77,6 @@ internal fun Conversation.observeModelDisplay(actions: SessionActions?, row: Ses
 internal fun Conversation.observeModel(actions: SessionActions?, row: SessionSummary? = null): ModelSelection? =
     observeModelDisplay(actions, row).current
 
-internal val LocalHeaderCatalog = compositionLocalOf<ModelCatalog?> { null }
-
 /** Shared by the title and keyboard. Never pin the host's displayed default as the user's choice. */
 @Composable
 internal fun rememberHeaderCatalog(model: ChatHostModel): ChatModelCatalog? {

@@ -49,6 +49,8 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelSlide
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenState
 import io.github.kouzakiumi.dsh_pocket.chat.chatBackdrop
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTopBar
+import io.github.kouzakiumi.dsh_pocket.chat.LocalHeaderCatalog
+import io.github.kouzakiumi.dsh_pocket.chat.modelRouteLabel
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatPanelSlide
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
@@ -354,7 +356,9 @@ internal fun ChildConversation(
     if (slide != null && quickPanel != null) {
         Box(Modifier.fillMaxSize()) {
             content()
-            quickPanel(slide)
+            androidx.compose.runtime.CompositionLocalProvider(LocalChildPanelModel provides member.selectedModel) {
+                quickPanel(slide)
+            }
         }
     } else {
         content()
@@ -371,8 +375,9 @@ private fun TeamRoster(board: TeamBoard, strings: L10n, canOpen: Boolean, onMemb
                 member.running -> strings.commonRunning
                 else -> strings.stateNotRunning
             }
-            val detail = listOfNotNull(strings.botsCurrent.takeIf { member.lead }, status, member.error,
-                if (member.lead) strings.botsOwner else member.duty?.takeUnless { it == member.name }, member.model)
+            val model = member.selectedModel?.let { modelRouteLabel(it, LocalHeaderCatalog.current) } ?: member.model
+            val detail = listOfNotNull(strings.botsCurrent.takeIf { member.lead }, status, member.error, model,
+                if (member.lead) strings.botsOwner else member.duty?.takeUnless { it == member.name })
             DshSettingsRow(member.name, Modifier.testTag("agent-team-member-" + member.id),
                 subtitle = detail.joinToString(" · "),
                 onClick = if (member.lead || canOpen && board.address(member) != null) ({ onMember(member) }) else null)

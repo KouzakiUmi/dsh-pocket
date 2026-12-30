@@ -58,6 +58,7 @@ data class AgentLane(
     val ref: AgentWorkId = AgentWorkId(),
     val control: AgentWorkId = ref,
     val turns: List<AgentTurnBoundary> = emptyList(),
+    val provider: String? = null,
 ) {
     val live get() = status == "running"
     val name get() = description.trim().ifEmpty { kind ?: agentId ?: callId }
@@ -181,6 +182,14 @@ internal class AgentActivityLog {
     fun child(callId: String, event: JsonObject) {
         if (callId.isBlank()) return
         val child = children.getOrPut(callId) { Child(callId) }
+        if (event.text("type") == "assistant.message") {
+            val model = event.id("model")?.takeUnless { it == "<synthetic>" }
+            if (model != null) {
+                val before = child.lane
+                child.lane = before.copy(model = model,
+                    provider = event.id("provider") ?: before.provider.takeIf { before.model == model })
+            }
+        }
         child.timeline.applyOne(event)
         child.dirty = true
         laneView = null
@@ -365,10 +374,12 @@ internal class AgentActivityLog {
             val child = children.getOrPut(call) { Child(call) }
             val before = child.lane
             val description = event.id("description") ?: before.description
+            val model = event.id("model") ?: before.model
             child.lane = before.copy(
                 agentId = id,
                 parentAgentId = event.id("parentAgentId") ?: before.parentAgentId,
-                model = event.id("model") ?: before.model,
+                model = model,
+                provider = event.id("provider") ?: before.provider.takeIf { before.model == model },
                 kind = event.id("kind") ?: before.kind,
                 description = description,
                 background = event.flag("background") ?: before.background,

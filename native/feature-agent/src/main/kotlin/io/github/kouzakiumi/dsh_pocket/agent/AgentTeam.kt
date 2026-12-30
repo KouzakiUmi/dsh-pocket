@@ -83,8 +83,9 @@ internal fun teamBoard(lead: String, values: JsonObject, sessions: Map<String, S
             val entry = catalog?.rows("subagentCatalog")?.singleOrNull { it.text("id") == id }
             val mode = if (row?.isSubagent == true && row.parentSessionId == lead)
                 childModelMode(entry, identity) else "unknown"
+            val selected = row?.projections?.nextModel
             add(TeamMember(id, name, id == lead, phase, error, row?.running == true,
-                row?.projections?.nextModel?.model, identity?.text("label"), mode, row?.updatedAt, row?.projections?.nextModel))
+                selected?.model, identity?.text("label"), mode, row?.updatedAt, selected))
         }
         if (roster.isNotEmpty() || enabled != true) {
             for (row in roster) {
@@ -116,7 +117,7 @@ internal fun TeamBoard.address(member: TeamMember): SubagentNode? {
     if (enabled == false || member.lead || member.id == lead || member.phase != "active" ||
         member.mode == "external" || members.singleOrNull { it.id == member.id } !== member) return null
     return SubagentNode(lead, member.id, member.name, member.duty, member.mode, 0, member.running, member.model,
-        teamMember = true)
+        teamMember = true, provider = member.selectedModel?.provider)
 }
 
 internal fun TeamBoard.visited(node: SubagentNode): TeamMember? {

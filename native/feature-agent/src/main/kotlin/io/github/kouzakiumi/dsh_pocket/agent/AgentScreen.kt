@@ -805,11 +805,10 @@ private fun BoxWithConstraintsScope.ChatPage(
             }
         }))
     }
+    val modelChannel = chat.modelChannel(page.live)
     if (controls) {
-        val live = page.live.singleOrNull { it.backendId == chat.backendId && it.key == chat.key }
-        val name = if (live != null) live.activeChannel?.text("name")
-            else chat.channelName ?: info?.activeChannel?.text("name")
-        ControlsDialog(chat, strings, actions.controls, channel = name ?: routeLabel, backend = backend,
+        val name = modelChannel ?: if (chat.key == null) info?.activeChannel?.text("name") ?: routeLabel else null
+        ControlsDialog(chat, strings, actions.controls, channel = name, backend = backend,
             permissionsFirst = permissionsFirst,
             busySendChoice = actions.busySendChoice, onBusySend = actions.onBusySend,
             feedback = {
@@ -1243,15 +1242,17 @@ private fun BoxWithConstraintsScope.ChatPage(
         },
     )
     val transfer: (() -> Unit)? = if (actions.onHandoff == null) null else ({ handoff = AgentWorkId() })
-    AgentActivityHost(chat, strings, actions.activity, actions.loadImage)
-    AgentConversationPanel(slide, chat, backend, strings, actions, ::openControls, transfer, pane, requestRename)
-    if (details) {
-        // A lane or usage action opens the activity surface hosted by the composer.
-        if (chat.activity.panel != null || page.history != null) {
-            LaunchedEffect(chat.activity.panel, page.history) { details = false }
-        } else {
-            AgentDetails(presentation, Modifier.align(Alignment.CenterEnd).width(detailWidth),
-                chat, backend, strings, actions, ::openControls, transfer, pane, requestRename) { details = false }
+    CompositionLocalProvider(LocalAgentModelChannel provides modelChannel) {
+        AgentActivityHost(chat, strings, actions.activity, actions.loadImage)
+        AgentConversationPanel(slide, chat, backend, strings, actions, ::openControls, transfer, pane, requestRename)
+        if (details) {
+            // A lane or usage action opens the activity surface hosted by the composer.
+            if (chat.activity.panel != null || page.history != null) {
+                LaunchedEffect(chat.activity.panel, page.history) { details = false }
+            } else {
+                AgentDetails(presentation, Modifier.align(Alignment.CenterEnd).width(detailWidth),
+                    chat, backend, strings, actions, ::openControls, transfer, pane, requestRename) { details = false }
+            }
         }
     }
     if (renaming) {

@@ -1090,8 +1090,16 @@ class AgentScreenTest {
 
     @Test fun overviewKeepsTheFullHostPathBehindItsFolderSummary() {
         val directory = "/work/my-project"
-        show(AgentUiState(chat = chat().copy(cwd = directory)))
+        val session = chat().copy(cwd = directory, instanceId = "attached", sessionId = "s1",
+            channelName = "Pinned", capabilities = AgentSessionCapabilities(model = "model-id",
+                models = listOf(AgentOption("model-id", "Medium"))))
+        val live = AgentLiveSession("claude/s1", "claude", "s1", directory, "idle", instanceId = "replacement",
+            activeChannel = Json.parseToJsonElement("""{"name":"New route"}""").jsonObject)
+        show(AgentUiState(chat = session, live = listOf(live)))
         compose.onNodeWithTag("chat-title-pill").performClick()
+        compose.onNodeWithTag("agent-overview-model").assertTextContains("Pinned · Medium")
+        compose.runOnIdle { state = state.copy(live = listOf(live.copy(instanceId = "attached"))) }
+        compose.onNodeWithTag("agent-overview-model").assertTextContains("New route · Medium")
         compose.onNodeWithTag("agent-overview-directory").assertDoesNotExist()
         compose.onNodeWithTag("agent-overview-location").performScrollTo().performClick()
         compose.onNodeWithTag("agent-overview-directory").assertTextContains(directory)

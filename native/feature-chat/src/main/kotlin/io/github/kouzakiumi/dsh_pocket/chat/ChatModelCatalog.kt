@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
@@ -112,3 +113,6 @@ class ChatModelCatalog(
 }
 
 val LocalChatModelCatalog = staticCompositionLocalOf<ChatModelCatalog?> { null }
+
+/** Display-only snapshot shared by the current host's side panel, child sessions and team. */
+val LocalHeaderCatalog = compositionLocalOf<ModelCatalog?> { null }

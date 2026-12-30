@@ -20,6 +20,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kouzakiumi.dsh_pocket.agent.SubagentNode
+import io.github.kouzakiumi.dsh_pocket.agent.LocalChildPanelModel
 import io.github.kouzakiumi.dsh_pocket.agent.SubagentRow
 import io.github.kouzakiumi.dsh_pocket.agent.subagentLineage
 import io.github.kouzakiumi.dsh_pocket.chat.ChatDetailTab
@@ -37,9 +38,12 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelSlide
 import io.github.kouzakiumi.dsh_pocket.chat.chatPanelShape
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.chat.ChatModelSheet
+import io.github.kouzakiumi.dsh_pocket.chat.LocalHeaderCatalog
+import io.github.kouzakiumi.dsh_pocket.chat.modelRouteLabel
 import io.github.kouzakiumi.dsh_pocket.chat.LocalSessionClockSkew
 import io.github.kouzakiumi.dsh_pocket.chat.SessionOverviewFigures
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
 import io.github.kouzakiumi.dsh_pocket.settings.ConversationPluginsPane
 import io.github.kouzakiumi.dsh_pocket.settings.ExecHostRow
@@ -97,7 +101,8 @@ private fun Modifier.chatSwipe(close: Boolean, action: () -> Unit) = pointerInpu
 
 @Composable
 internal fun ChatSidePanel(
-    chat: Conversation?, strings: L10n, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit,
+    chat: Conversation?, strings: L10n, onClose: () -> Unit, row: SessionSummary? = null,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.fillMaxSize().openChatPanel(close = true, action = onClose)) {
@@ -118,7 +123,7 @@ internal fun ChatSidePanel(
                         }
                     }
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                        if (chat != null) ConversationSummary(chat, strings)
+                        if (chat != null) ConversationSummary(chat, strings, row)
                         content()
                     }
                 }
@@ -128,13 +133,17 @@ internal fun ChatSidePanel(
 }
 
 @Composable
-private fun ConversationSummary(chat: Conversation, strings: L10n) {
+private fun ConversationSummary(chat: Conversation, strings: L10n, row: SessionSummary?) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val actions = frame.actions
     var confirm by remember(actions) { mutableStateOf(false) }
     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         frame.title?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
-        listOfNotNull(chat.observeModel(frame.actions)?.model, frame.cwd).forEach {
+        val observed = chat.observeModelDisplay(frame.actions, row)
+        val catalog = LocalHeaderCatalog.current
+        val selection = observed.pending ?: observed.current ?: catalog?.defaultSelection?.takeUnless { row?.isSubagent == true }
+        val label = selection?.let { modelRouteLabel(it, catalog) }
+        listOfNotNull(if (observed.pending != null) "$label · ${strings.shellPending}" else label, frame.cwd).forEach {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (actions != null) {
@@ -280,10 +289,10 @@ internal fun ConversationQuickPanel(
                                             model.sessions.firstOrNull { it.sessionId == chat.id }?.isSubagent != true
                                     }
                                 }
-                                val label = modelControlName(displayModel, catalog, s)
+                                val label = displayModel?.let { modelRouteLabel(it, catalog) } ?: s.viewModelSelect
                                 SessionOverviewSetting(s.shellPanelModel,
                                     if (observed.pending == null) label else "$label · ${s.shellPending}",
-                                    under || observed.pending != null, 0xe077, "overview-model",
+                                    under || displayModel != null, 0xe077, "overview-model",
                                     enabled = !chat.busy, open = choose)
                                 modelControlEffort(displayModel, s)?.let {
                                     SessionOverviewSetting(s.engineFieldReasoningEffort,
@@ -444,8 +453,11 @@ internal fun SubagentQuickPanel(
                             onBackToParent()
                         },
                     )
-                    selected.model?.takeIf(String::isNotBlank)?.let { modelName ->
-                        SessionOverviewSetting(s.shellPanelModel, modelName, under, 0xe077, "subagent-panel-model")
+                    val catalog = LocalHeaderCatalog.current
+                    val model = LocalChildPanelModel.current?.let { modelRouteLabel(it, catalog) }
+                        ?: selected.modelLabel(catalog)
+                    model?.takeIf(String::isNotBlank)?.let { modelName ->
+                        SessionOverviewSetting(s.shellPanelModel, modelName, true, 0xe077, "subagent-panel-model")
                     }
                     workspace?.takeIf(String::isNotBlank)?.let { path ->
                         val folder = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
@@ -463,7 +475,7 @@ internal fun SubagentQuickPanel(
                             SubagentRow(
                                 node,
                                 s,
-                                Modifier.padding(start = (node.depth * 14).dp)
+                                Modifier.padding(start = (node.depth.coerceAtMost(4) * 10).dp)
                                     .testTag("subagent-panel-node|" + node.id),
                             ) {
                                 slide.dismiss()

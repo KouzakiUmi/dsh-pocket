@@ -125,7 +125,8 @@ class AgentTimelineTest {
             {"id":"foreign"},{"id":"main"},{"id":"root"}]}""")
         val all = listOf(root,
             row("later", "root", 7), row("older", "root", 6), row("child", "root", 20,
-                """{"subagent":{"mode":"one-shot","label":"other"},"subagentCatalog":[{"id":"root"}]}"""),
+                """{"subagent":{"mode":"one-shot","label":"other"},"subagentCatalog":[{"id":"root"}],
+                    "modelSelection":{"lastUsed":{"provider":"old","model":"t"},"next":{"provider":"new","model":"t"}}}"""),
             row("grandchild", "child", 8), row("foreign", "other", 1), row("main", null, 2))
         val nodes = subagentLineage("root", all)
         assertEquals(listOf("external", "child", "grandchild", "older", "later"), nodes.map { it.id })
@@ -139,6 +140,12 @@ class AgentTimelineTest {
         assertEquals(false, nodes.first().running)
         assertEquals("one-shot", nodes[1].mode)
         assertEquals("first", nodes[1].label)
+        assertEquals("old · t", nodes[1].modelLabel(null))
+        val member = row("child", "root", 7, """{"subagent":{"mode":"continuable"},
+            "modelSelection":{"next":{"provider":"new","model":"t"}}}""")
+        val board = checkNotNull(teamBoard("root", checkNotNull(team.projections).values, mapOf("child" to member)))
+        val address = checkNotNull(board.address(board.members.single { it.id == "child" }))
+        assertEquals("new · t", address.modelLabel(null))
         assertEquals(1, nodes[2].depth)
         assertEquals("child", nodes[2].parent)
         assertEquals(nodes[1], nodes.visited(nodes[1].copy(running = false)))
@@ -153,6 +160,33 @@ class AgentTimelineTest {
 
     private fun apply(vararg events: String) =
         timeline.apply(events.map { Json.parseToJsonElement(it).jsonObject })
+
+    @Test fun modelLabelsUseConfirmedProvidersAndKeepArbitraryAcpIdentifiersIntact() {
+        val caps = io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities.fromJson(
+            Json.parseToJsonElement("""{"models":{"options":[
+                {"id":"same","label":"Display","provider":"Channel"},
+                {"id":"a/id","label":"Common"}
+            ]}}"""))
+        val chat = AgentChat("acp:custom", capabilities = caps)
+        assertEquals("Channel · Display", chat.modelRoute("same", "fallback"))
+        assertEquals("Child · same", chat.modelRoute("same", "fallback", "Child"))
+        assertEquals("Common", chat.modelRoute("a/id", null))
+        assertEquals("vendor/path", chat.modelRoute("vendor/path", null))
+        assertEquals("a · Common", chat.copy(backendId = "acp:pi").modelRoute("a/id", null))
+        assertEquals("a · Common", chat.copy(backendId = "acp:dsh").modelRoute("a/id", null))
+    }
+
+    @Test fun laneUsesItsOwnProviderAndDropsItWhenTheModelChanges() {
+        apply("""{"type":"subagent.start","agentId":"worker","parentCallId":"child","model":"m","provider":"own"}""")
+        fun lane() = timeline.snapshot().lanes.single()
+        assertEquals("own", lane().provider)
+        apply("""{"type":"assistant.message","attemptId":"m1","parentCallId":"child","model":"new","provider":"worker-route"}""",
+            """{"type":"assistant.message","attemptId":"m2","parentCallId":"child","model":"<synthetic>"}""")
+        assertEquals("worker-route", lane().provider)
+        assertEquals("new", lane().model)
+        apply("""{"type":"assistant.message","attemptId":"m3","parentCallId":"child","model":"other"}""")
+        assertEquals(null, lane().provider)
+    }
 
     @Test fun codexValidationWarningsAreSuppressedOnlyForNewerStableReleasesOnReplayAndLive() {
         val drift = """{"type":"notice","key":"codex-drift","level":"warning","text":"version"}"""

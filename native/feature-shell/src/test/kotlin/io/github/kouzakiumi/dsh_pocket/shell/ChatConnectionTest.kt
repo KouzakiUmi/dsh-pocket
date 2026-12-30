@@ -316,10 +316,11 @@ class ChatConnectionTest {
     @Test fun subagentVisitRoutePreservesIdentityAndTeamMemberFlagVerbatim() {
         val team = io.github.kouzakiumi.dsh_pocket.agent.SubagentNode(
             parent = "root", id = "member-session", label = "Builder", title = "Build task",
-            mode = "team", depth = 1, running = true, model = "m", teamMember = true,
+            mode = "team", depth = 1, running = true, model = "m", teamMember = true, provider = "chosen",
         )
         val teamRoundTrip = subagentRouteOf("root", team).subagentAddress()
         assertEquals(team, teamRoundTrip)
+        assertEquals("chosen · m", teamRoundTrip.modelLabel(null))
         assertTrue(teamRoundTrip.teamMember)
         val plain = team.copy(teamMember = false, mode = "live")
         assertEquals(plain, subagentRouteOf("root", plain).subagentAddress())

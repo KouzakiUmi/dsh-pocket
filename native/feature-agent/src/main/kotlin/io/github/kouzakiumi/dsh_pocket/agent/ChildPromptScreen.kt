@@ -16,11 +16,15 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatTranscript
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+
+/** The current child visit can confirm a selection before the parent's directory refreshes. */
+val LocalChildPanelModel = compositionLocalOf<ModelSelection?> { null }
 
 @Composable
 internal fun ChildPromptScreen(
@@ -63,6 +67,7 @@ private fun ChildFollowScreen(
     var page by remember { mutableStateOf<ChildScreenState?>(null) }
     var connection by remember(visit) { mutableStateOf(ChildConnection.Opening) }
     val modelChange = remember(visit) { ChildModelChange() }
+    val selection = remember(visit, member.selectedModel) { mutableStateOf(member.selectedModel) }
     DisposableEffect(visit) { onDispose { visit.retire() } }
     LaunchedEffect(visit) {
         try {
@@ -107,7 +112,7 @@ private fun ChildFollowScreen(
                 }), strings, onNavigateBack = ::leave,
                 onTitle = slide?.let { panel -> { panel.open() } },
                 modelPicker = if (ready && view?.eligible == true && visit.canSelectModel) ({
-                    key(visit) { ChildModelPicker(visit, carrier, member, strings, modelChange) }
+                    key(visit) { ChildModelPicker(visit, carrier, member, strings, modelChange, selection) }
                 }) else null)
             if (ready && modelChange.failed) {
                 Text(strings.stateChatModelSwitchFailed, Modifier.padding(horizontal = 12.dp)
@@ -136,7 +141,7 @@ private fun ChildFollowScreen(
     if (slide != null && quickPanel != null) {
         Box(Modifier.fillMaxSize()) {
             content()
-            quickPanel(slide)
+            CompositionLocalProvider(LocalChildPanelModel provides selection.value) { quickPanel(slide) }
         }
     } else {
         content()
@@ -151,10 +156,11 @@ private class ChildModelChange {
 @Composable
 private fun ChildModelPicker(
     visit: ChildVisit, carrier: DshCarrier, member: TeamMember, s: L10n, change: ChildModelChange,
+    selection: MutableState<ModelSelection?>,
 ) {
     val scope = rememberCoroutineScope()
     val directory = remember(visit) { SessionDirectory.from(carrier) }
-    var selected by remember(member.selectedModel) { mutableStateOf(member.selectedModel) }
+    var selected by selection
     var open by remember { mutableStateOf(false) }
     TextButton(onClick = { if (visit.canSelectModel && !change.pending) open = true },
         enabled = !change.pending,

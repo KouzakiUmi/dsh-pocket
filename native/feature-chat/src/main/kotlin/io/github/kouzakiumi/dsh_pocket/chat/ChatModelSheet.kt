@@ -374,12 +374,12 @@ internal fun ChatModelSheetContent(
                 !confirmation.acknowledged -> strings.sessionModelMismatch
                 else -> {
                     val applied = confirmation.selection
-                    val group = (state.phase as? ChatModelPhase.Ready)?.catalog?.groups?.firstOrNull { it.id == applied.provider }
+                    val catalog = (state.phase as? ChatModelPhase.Ready)?.catalog
+                    val group = catalog?.groups?.firstOrNull { it.id == applied.provider }
                     val model = group?.models?.firstOrNull { isSameModel(applied, it) }
                     val effort = model?.efforts?.firstOrNull { it.id == applied.reasoningEffort }
                     val receipt = listOfNotNull(
-                        group?.name ?: applied.provider,
-                        remember(group, applied) { modelSelectionLabel(group, applied) },
+                        remember(catalog, applied) { modelRouteLabel(applied, catalog) },
                         effort?.let { resolveEffortLabel(it, strings) } ?: applied.reasoningEffort,
                     ).joinToString(" · ")
                     "${strings.sessionModelAccepted}\n$receipt"
