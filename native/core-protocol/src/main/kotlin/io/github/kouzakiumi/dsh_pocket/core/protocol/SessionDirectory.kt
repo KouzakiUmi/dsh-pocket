@@ -141,11 +141,13 @@ private suspend inline fun <T> recoverRead(endpoint: String, call: () -> T): T {
     } catch (failure: Exception) {
         if (!endpoint.recoversRead() || !failure.isInterruptedRead()) throw failure
         currentCoroutineContext().ensureActive()
+        if (currentCoroutineContext()[InterruptedReadBudget]?.claim() == false) throw failure
         call()
     }
 }
 
-internal fun String.recoversRead() = this == "models/catalog" || this == "settings/describe" || this == "session/list"
+internal fun String.recoversRead() = this == "models/catalog" || this == "settings/describe" ||
+    this == "session/list" || this == "session/projections"
 
 suspend fun DshCarrier.callWithReadRecovery(
     endpoint: String, args: JsonObject, timeout: Duration? = null, verify: suspend () -> Unit,
@@ -447,14 +449,8 @@ class SessionDirectory internal constructor(private val rpc: SessionRpc) {
     /** `session/projections`: non-activating read; `null` means the session is unknown. */
     suspend fun projections(sessionId: String): SessionProjections? {
         requireNonBlank(sessionId, "sessionId")
-        val result = rpc.call(
-            ENDPOINT_SESSION_PROJECTIONS,
-            buildJsonObject {
-                putJsonObject("request") {
-                    put("sessionId", sessionId)
-                }
-            },
-        )
+        val args = buildJsonObject { putJsonObject("request") { put("sessionId", sessionId) } }
+        val result = recoverRead(ENDPOINT_SESSION_PROJECTIONS) { rpc.call(ENDPOINT_SESSION_PROJECTIONS, args) }
         if (result == null || result is JsonNull) return null
         if (result !is JsonObject) {
             throw DshProtocolException("$ENDPOINT_SESSION_PROJECTIONS returned a non-object result")

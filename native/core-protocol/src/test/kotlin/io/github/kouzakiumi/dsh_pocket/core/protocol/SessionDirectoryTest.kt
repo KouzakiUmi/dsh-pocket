@@ -498,6 +498,64 @@ class SessionDirectoryTest {
         assertEquals(listOf("session/list", "session/list", "workspace/archiveSession"), rpc.endpoints)
     }
 
+    @Test(timeout = 15_000)
+    fun idleProjectionReconnectsOnceAndAConfirmationNeverReplaysTheSelection(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val calls = AtomicInteger()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (calls.incrementAndGet() in setOf(2, 5)) {
+                        return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                    }
+                    val id = JSONObject(request.body.clone().readUtf8()).getString("rpcId")
+                    val choice = """{"provider":"p","model":"one"}"""
+                    val value = when (request.path) {
+                        "/api/models/catalog" -> """{"groups":[{"id":"p","models":[{"id":"one"}]}]}"""
+                        "/api/session/selectModel" -> """{"selected":$choice}"""
+                        else -> """{"values":{"modelSelection":{"next":$choice}}}"""
+                    }
+                    return MockResponse().setBody(
+                        """{"type":"server-response","rpcId":"$id","result":{"ok":true,"value":$value}}""",
+                    )
+                }
+            }
+            val carrier = HttpWsCarrier(server.url("/").toString(), "dsh-auth-test=fixture")
+            try {
+                val directory = SessionDirectory.from(carrier)
+                assertEquals("one", directory.listModels().models.single().id)
+                assertEquals("one", directory.readModelSelection("s")?.model)
+                directory.setModelResult("s", "p", "one")
+                assertEquals("one", directory.readModelSelection("s")?.model)
+                assertEquals(6, server.requestCount)
+                val requests = List(6) { server.takeRequest() }
+                assertEquals(listOf("models/catalog", "session/projections", "session/projections",
+                    "session/selectModel", "session/projections", "session/projections"),
+                    requests.map { it.path?.removePrefix("/api/") })
+                assertEquals(6, requests.map {
+                    assertEquals("dsh-auth-test=fixture", it.getHeader("Cookie"))
+                    JSONObject(it.body.readUtf8()).getString("rpcId")
+                }.distinct().size)
+            } finally { carrier.close() }
+        }
+    }
+
+    @Test fun projectionRecoverySharesOneBudgetAndStopsOnRetiredLoginOrRefusal(): Unit = runBlocking {
+        val rpc = FakeRpc { _, _ -> throw EOFException() }
+        val failure = runCatching { readWhenReady({ true }) { SessionDirectory(rpc).readModelSelection("s") } }
+        assertTrue(failure.exceptionOrNull() is EOFException)
+        assertEquals(listOf("session/projections", "session/projections"), rpc.endpoints)
+        assertEquals(rpc.calls.first().args, rpc.calls.last().args)
+        var current = true
+        val retired = FakeRpc { _, _ -> current = false; throw EOFException() }
+        assertTrue(runCatching { readWhenReady({ current }) { SessionDirectory(retired).readModelSelection("s") } }.isFailure)
+        assertEquals(1, retired.calls.size)
+        for (error in listOf(DshHttpException(403, "denied"), RetiredSessionOperation(), DshProtocolException("malformed"))) {
+            val refused = FakeRpc { _, _ -> throw error }
+            assertSame(error, runCatching { SessionDirectory(refused).readModelSelection("s") }.exceptionOrNull())
+            assertEquals(1, refused.calls.size)
+        }
+    }
+
     @Test(timeout = 10_000) fun knownRejectionWithAnInterruptedBodyIsNeverRetried(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(403).setBody("incomplete")
