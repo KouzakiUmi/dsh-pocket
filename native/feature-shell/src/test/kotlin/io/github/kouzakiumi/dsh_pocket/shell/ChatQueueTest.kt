@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerAttachment
 import io.github.kouzakiumi.dsh_pocket.chat.ChatDraftSubmission
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -271,6 +272,60 @@ class ChatQueueTest {
         id: String, steer: Boolean = false, text: String = id, origin: String = "user",
         parts: List<Part> = listOf(TextPart(text)),
     ) = QueuedPrompt(Message(id, MessageRole.USER, parts, MessageSource(origin, JSONObject().put("rpcId", "sent-$id"))), steer)
+
+    @Test fun onlyAdmissionRefusalsOfferOneTapPromptDelivery() {
+        assertTrue(DshRemoteException("session/agent-busy", "busy").promptRefused())
+        assertTrue(DshRemoteException("session/model-unavailable", "busy").promptRefused())
+        assertFalse(DshRemoteException("session/steer-unavailable", "ended").promptRefused())
+        assertFalse(DshRemoteException("session/attachment-invalid", "file").promptRefused())
+        assertFalse(DshRemoteException("session/model-unavailable", "image", buildJsonObject {
+            put("reason", "MODEL_DOES_NOT_SUPPORT_IMAGES")
+        }).promptRefused())
+        assertFalse(PromptStageFailure(DshRemoteException("session/agent-busy", "file")).promptRefused())
+        assertFalse(DshRemoteException("gateway/internal", "unknown").promptRefused())
+        assertFalse(DshTransportException("offline").promptRefused())
+        assertFalse(DshProtocolException("partial").promptRefused())
+        assertFalse(DshHttpException(408, "unknown").promptRefused())
+    }
+
+    @Test fun rejectionBindsToTheOriginalDraftRegistrationModelAndTurnEvenAfterTheAttemptWasReset() {
+        val model = ModelSelection("upstream", "one")
+        val destination = PromptDestination(Any(), 7, SessionModelDisplay(model), SessionModelSnapshot(3, model),
+            model, null, true, 23L, null, 17, 4, 9)
+        val files = listOf(ChatComposerAttachment("a", "same.txt"), ChatComposerAttachment("b", "same.txt"))
+        val draft = ChatDraftSubmission("body", "quote", files)
+        val sent = Attempt(withQuote("quote", "body"), files.map { it.id }, "sent-main")
+        sent.modeForDispatch(PromptMode.STEER)
+        sent.started(draft)
+        sent.rejected()
+        val rejected = RejectedPrompt(sent, PromptMode.STEER, destination, draft.text, draft.quote)
+        fun matches(active: Attempt? = sent, context: PromptDestination = destination, saved: String = draft.text,
+                    edited: String? = draft.text, quote: String? = draft.quote, tray: List<ChatComposerAttachment> = files) =
+            rejected.draft(active, context, saved, edited, quote, tray)
+        assertEquals(draft, matches())
+        assertNull(matches(active = null))
+        assertNull(matches(active = Attempt(sent.text, sent.attachments, sent.requestId)))
+        assertNull(matches(saved = "changed"))
+        assertNull(matches(edited = "changed"))
+        assertNull(matches(edited = null))
+        assertNull(matches(quote = null))
+        assertNull(matches(quote = "another"))
+        assertNull(matches(tray = files.reversed()))
+        assertNull(matches(tray = files.drop(1)))
+        listOf(destination.copy(registration = Any()), destination.copy(modelRevision = 8),
+            destination.copy(model = SessionModelDisplay(null)), destination.copy(live = null),
+            destination.copy(chosen = model.copy(provider = "different")), destination.copy(running = false),
+            destination.copy(started = 24L), destination.copy(ended = 18), destination.copy(lastUser = 19),
+            destination.copy(editorRevision = 5), destination.copy(draftVersion = 10)).forEach {
+            assertNull(matches(context = it))
+        }
+        // A late echo still vetoes a retry after rejected() cleared the original submitted text.
+        assertTrue(sent.hasReceipt(emptyList(), listOf(queued("main"))))
+        assertFalse(sent.hasReceipt(emptyList(), listOf(queued("main", origin = "agent"))))
+        val echo = UserChatItem(42, 1L, "body", emptyList(), emptyList(), sent.requestId)
+        assertTrue(sent.hasReceipt(listOf(echo), emptyList()))
+        assertFalse(sent.observed(listOf(echo), emptyList()))
+    }
 
     @Test fun heldSendReconcilesOnlyTheOriginalDispatchAcrossReaderAndDraftChanges() {
         val drafts = SessionDrafts()

@@ -2978,6 +2978,31 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val replyUnavailable = model.replyPromptLocked(chat, frame) || !presented || callOpen || frame.inbox.isNotEmpty() ||
         requests.isNotEmpty() || chat.regenerating
     val replyLocked by rememberUpdatedState(replyUnavailable || !front)
+    val issue = model.issue
+    val rejection = issue?.rejected
+    val retryInFront by rememberUpdatedState(front && !callOpen)
+    val retryDraft = if (rejection != null && actions != null && retryInFront && writable()) {
+        model.rejectedDraft(chat, actions, rejection, images, editor)
+    } else null
+    fun sameIssue() = model.issue === issue && stillCurrent() && retryInFront
+    val reconnect: () -> Unit = { if (sameIssue() && !chat.busy) model.retry(chat) }
+    val statusRetry: (() -> Unit)? = when {
+        frame.phase != Phase.READY || actions == null -> reconnect
+        rejection != null -> if (retryDraft == null) null else ({
+            if (sameIssue() && writable() &&
+                model.rejectedDraft(chat, actions, rejection, images, editor) == retryDraft) {
+                voice.cancel()
+                voice.stopReading()
+                model.send(chat, actions, retryDraft, images.images, images.files, strings, generation = generation,
+                    tray = images, editor = editor, retryOf = issue)
+            }
+        })
+        issue?.message == strings.chatTimelineReceiptUnknown -> ({
+            if (sameIssue()) model.reconcileReceipt(chat, actions, images, strings,
+                editor.field?.text?.toString() ?: chat.draft)
+        })
+        else -> reconnect
+    }
     val state = ChatScreenState(
         sessionKey = chat.key,
         visualReplyBlocked = replyUnavailable,
@@ -3002,7 +3027,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         running = frame.running,
         busy = chat.busy,
         stopping = chat.stopping,
-        statusError = model.error ?: when (frame.phase) {
+        statusError = issue?.message?.takeUnless { rejection != null && frame.phase != Phase.READY } ?: when (frame.phase) {
             Phase.REFUSED, Phase.CHILD -> strings.stateChatSyncRequired
             else -> null
         },
@@ -3396,24 +3421,18 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 if (actions != null) model.reply(chat, actions, ticket, outcome,
                     if (ticket.event is ApprovalRequestedEvent) strings.stateChatApprovalFailed else strings.stateChatAnswerFailed)
             },
-            onRetry = {
-                if (frame.phase == Phase.READY && actions != null && chat.owns(actions) && model.error != null) {
-                    if (model.error == strings.chatTimelineReceiptUnknown) {
-                        model.reconcileReceipt(chat, actions, images, strings)
-                    } else if (chat.retry != null && (chat.draft.isNotBlank() || images.attachments.isNotEmpty())) {
-                        dispatch(ChatDraftSubmission(chat.draft, attachments = images.attachments), null, false)
-                    } else {
-                        model.retry(chat)
-                    }
-                } else {
-                    model.retry(chat)
-                }
-            }, onSignInAgain = { model.signInAgain(chat) },
+            statusActionKey = issue,
+            retryDraft = retryDraft,
+            onRetry = statusRetry,
+            onReconnect = reconnect,
+            onSignInAgain = { model.signInAgain(chat) },
             onSelectModel = {
                 if (model.selection === chat && actions != null && chat.owns(actions) && !chat.busy) chooseModel = true
             },
             onDismissError = {
-                if (model.error != null) model.error = null else chat.modelSelectionFailed = false
+                if (sameIssue()) {
+                    if (issue != null) model.error = null else chat.modelSelectionFailed = false
+                }
             },
             onLoadHistory = { model.history(chat, frame, strings.stateChatHistoryFailed) },
             onOpenDrawer = drawer, onNavigateBack = memberBack,

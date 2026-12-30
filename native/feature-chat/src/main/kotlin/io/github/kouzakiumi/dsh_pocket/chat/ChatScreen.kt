@@ -200,6 +200,10 @@ data class ChatScreenCallbacks(
     val composerBanners: (@Composable () -> Unit)? = null,
     val onVisualReply: ((AssistantChatItem, String) -> Unit)? = null,
     val onSelectModel: (() -> Unit)? = null,
+    /** A press may finish only on the same error, even when the next one has identical text. */
+    val statusActionKey: Any? = null,
+    /** Only a rejected send supplies a draft. All other status actions are independent of the editor. */
+    val retryDraft: ChatDraftSubmission? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -368,6 +372,19 @@ fun ChatScreen(
             lastSubmittedDraft = draft.text
             lastSubmittedQuote = draft.quote
         }
+        fun retryAction(): (() -> Unit)? {
+            val retry = callbacks.onRetry ?: return null
+            val expected = callbacks.retryDraft ?: return retry
+            // The editor and quote can change before the shell receives its next draft callback.
+            if (currentDraft() != expected) return null
+            return {
+                if (currentCallbacks.statusActionKey === callbacks.statusActionKey &&
+                    currentCallbacks.retryDraft == expected && currentDraft() == expected) {
+                    submitted(expected)
+                    retry()
+                }
+            }
+        }
         val submitDraft: () -> Unit = {
             if (attached.get() && currentCallbacks.onPickMention?.invoke() != true) currentDraft()?.let {
                 submitted(it)
@@ -501,7 +518,7 @@ fun ChatScreen(
                 },
                 bottom = {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        if (banner != null) {
+                        if (banner != null) key(callbacks.statusActionKey, callbacks.retryDraft != null) {
                             Box(
                                 Modifier.fillMaxWidth()
                                     .padding(horizontal = DshSpace.floatInset, vertical = DshSpace.xs),
@@ -512,7 +529,7 @@ fun ChatScreen(
                                     onAction = when (banner.action) {
                                         ChatBannerAction.SignIn -> callbacks.onSignInAgain
                                         ChatBannerAction.Reconnect -> callbacks.onReconnect ?: callbacks.onRetry
-                                        ChatBannerAction.Retry -> callbacks.onRetry
+                                        ChatBannerAction.Retry -> retryAction()
                                         ChatBannerAction.SelectModel -> callbacks.onSelectModel
                                         null -> null
                                     },

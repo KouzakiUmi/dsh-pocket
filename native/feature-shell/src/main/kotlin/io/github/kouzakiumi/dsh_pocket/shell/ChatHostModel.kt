@@ -476,7 +476,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         private set
     var selection by mutableStateOf<Conversation?>(null)
         private set
-    var error by mutableStateOf<String?>(null)
+    var issue by mutableStateOf<ChatIssue?>(null)
+        private set
+    var error: String?
+        get() = issue?.message
+        set(value) { issue = value?.let { ChatIssue(it) } }
 
     /** Activity foreground is separate from chat visibility: settings pause the chat directory. */
     fun diagnosticLogin(): DshCarrier? {
@@ -1645,6 +1649,14 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 resolved: String? = null, tray: ChatImageInput? = null, editor: ExtensionEditor? = null,
                 defaultBusyMode: PromptMode = PromptMode.STEER) {
         if (chat.busy || !current(chat, actions)) return
+        // A path or skill may already be on the wire, even if the command catalog has changed.
+        if (chat.pendingPrompt(draft, null)?.attempt?.dispatched != null) {
+            val strings = shortcutStrings
+            if (tray != null && strings != null) {
+                reconcileReceipt(chat, actions, tray, strings, editor?.field?.text?.toString() ?: chat.draft)
+            }
+            return
+        }
         val revision = chat.editorRevision
         chat.busy = true
         chat.runOperation(actions, failure, { chat.busy = false }) {
@@ -1658,12 +1670,12 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 check(resolved == null)
                 // Paths and skills are ordinary prompts. Preserve the original send guard.
                 val attempt = chat.pendingPrompt(draft, null)?.attempt ?: chat.retry.forSubmission(line, emptyList())
+                if (attempt.dispatched != null) return@runOperation
                 if (!chat.trackPrompt(draft, null, null, attempt)) {
                     error = shortcutStrings?.chatHoldFull ?: failure
                     return@runOperation
                 }
                 chat.retry = attempt
-                val retrying = attempt.dispatched != null
                 attempt.started(draft)
                 val frame = chat.session.state.value
                 try {
@@ -1676,7 +1688,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     throw cancelled
                 } catch (e: Exception) {
                     checkCurrent(chat, actions)
-                    if (retrying || uncertainDelivery(e, false)) {
+                    if (uncertainDelivery(e, false)) {
                         // The shelf offers an exact receipt check. A generic retry only restarts the reader.
                         if (chat.heldPrompts.none { it.attempt === attempt }) {
                             error = shortcutStrings?.chatTimelineReceiptUnknown ?: failure
@@ -1696,12 +1708,27 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun rejectedDraft(chat: Conversation, actions: SessionActions, rejected: RejectedPrompt,
+                      tray: ChatImageInput, editor: ExtensionEditor): ChatDraftSubmission? {
+        val frame = chat.session.state.value
+        if (chat.retry !== rejected.attempt || !current(chat, actions) ||
+            frame.phase != NativeChatFrame.Phase.READY || chat.stopping || chat.regenerating || chat.movingQueue || chat.modelSelectionFailed || tray.busy ||
+            actions.pending.value.isNotEmpty() || actions.continuedQuestions.value.isNotEmpty() ||
+            rejected.attempt.hasReceipt(frame.items, frame.inbox)) return null
+        return rejected.draft(chat.retry, promptDestination(chat, actions), chat.draft,
+            editor.field?.text?.toString(), chat.restoredQuote, tray.attachments)
+    }
+
     fun send(chat: Conversation, actions: SessionActions, submission: ChatDraftSubmission,
              images: List<PromptImage>, files: List<ChatFileDraft>, strings: L10n,
              choice: PromptMode? = null, generation: MediaGeneration? = null, original: String? = null, tray: ChatImageInput? = null,
              interrupt: Boolean = false, editor: ExtensionEditor? = null,
-             defaultBusyMode: PromptMode = PromptMode.STEER, accepted: () -> Unit = {}) {
+             defaultBusyMode: PromptMode = PromptMode.STEER, retryOf: ChatIssue? = null, accepted: () -> Unit = {}) {
         if (!current(chat, actions) || chat.busy || images.size + files.size != submission.attachments.size) return
+        val rejected = retryOf?.rejected
+        fun stillMatches() = rejected == null || tray != null && editor != null &&
+            rejectedDraft(chat, actions, rejected, tray, editor) == submission
+        if (retryOf != null && (issue !== retryOf || rejected == null || !stillMatches())) return
         val initial = chat.session.state.value
         if ((choice != null || interrupt) && (chat.stopping || !initial.running || chat.draft != submission.text)) return
         val prompt = original ?: withQuote(submission.quote, submission.text)
@@ -1717,25 +1744,24 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             ?: chat.retry?.takeIf { previous -> previous.original && generation == null &&
                 previous.submittedText == submission.text && previous.submittedQuote == submission.quote &&
                 previous.attachments == ids } ?: chat.retry.forSubmission(text, ids)
+        if (rejected != null && (attempt !== rejected.attempt || interrupt || original != null ||
+                generation !== rejected.destination.media)) return
+        // A second tap on an unconfirmed prompt is a receipt check, including after reconnect.
+        if (attempt.dispatched != null || attempt.hasReceipt(initial.items, initial.inbox)) {
+            if (tray != null) reconcileReceipt(chat, actions, tray, strings, editor?.field?.text?.toString() ?: chat.draft)
+            return
+        }
         if (chat.heldPrompts.none { it.attempt === attempt } && !chat.shelf.hasRoom(payload)) {
             error = strings.chatHoldFull
             return
         }
-        if (attempt.observed(initial.items, initial.inbox)) {
-            if (tray != null) reconcileReceipt(chat, actions, tray, strings)
-            return
-        }
+        val revision = chat.editorRevision
         chat.retry = attempt
         chat.busy = true
         chat.runOperation(actions, strings.stateSendFailed, { chat.busy = false }) {
             if (!settlePicks(chat, actions, strings)) return@runOperation
-            fun observed() = chat.session.state.value.let { attempt.observed(it.items, it.inbox) }
-            if (observed()) return@runOperation
-            if (interrupt && attempt.dispatched != null) {
-                // Never cancel a turn that might have been started by this same lost request.
-                error = strings.chatCommandCompactionPrevious
-                return@runOperation
-            }
+            fun observed() = chat.session.state.value.let { attempt.hasReceipt(it.items, it.inbox) }
+            if (observed() || !stillMatches()) return@runOperation
             val delivery = ChatPromptDelivery(checkNotNull(carrier), actions, attempt, files, images, strings,
                 { current(chat, actions) }, ::observed)
             try {
@@ -1747,20 +1773,21 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 return@runOperation
             }
             checkCurrent(chat, actions)
-            if (observed()) return@runOperation
+            if (observed() || !stillMatches() || rejected != null && issue != null) return@runOperation
             val frame = chat.session.state.value
             if (choice != null || interrupt) {
                 check(!chat.stopping && frame.running && frame.progress.turnStartedAt == initial.progress.turnStartedAt)
             }
             val stopped = if (interrupt) chat.stopForDelivery(actions) { current(chat, actions) } else null
             checkCurrent(chat, actions)
-            val retrying = attempt.dispatched != null
+            val destination = if (!interrupt && original == null && revision == chat.editorRevision &&
+                generation === chat.generation) promptDestination(chat, actions) else null
             // A normal tap joins the running turn. An accepted interrupt waits for its ending
             // (or the original ten-second deadline) before submitting a new turn.
             val intent = when (stopped) {
                 ChatStopResult.Refused -> PromptMode.STEER
                 ChatStopResult.Idle, ChatStopResult.TimedOut -> PromptMode.QUEUE
-                null -> choice
+                null -> rejected?.mode ?: choice
             }
             val mode = attempt.modeForDispatch(intent, initial.running, defaultBusyMode) ?: run {
                 error = strings.chatCommandCompactionPrevious
@@ -1776,17 +1803,17 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             if (payload != null) tray?.retainQueued(attempt.requestId, payload)
             host?.view?.versions?.dispatch(chat.id, attempt.requestId)
             val asFiles = try {
-                delivery.deliver(mode, retrying) { rendered, parts ->
+                // A retry may write exactly this payload once. Do not silently convert images and send again.
+                delivery.deliver(mode, retrying = rejected != null) { rendered, parts ->
                     chat.shelf.rememberUpload(chat.id, attempt, submission, generation, rendered, parts)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 checkCurrent(chat, actions)
-                // A rejection now cannot settle an earlier lost response.
                 val uncertain = uncertainDelivery(e, ids.isNotEmpty())
                 if (observed()) return@runOperation
-                if (!retrying && !uncertain) {
+                if (!uncertain) {
                     chat.settlePrompt(attempt)
                     attempt.rejected()
                     tray?.discardQueued(attempt.requestId)
@@ -1794,13 +1821,16 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     host?.view?.versions?.reject(chat.id, attempt.requestId)
                 }
                 if (e is DshRemoteException && e.code == "session/steer-unavailable") {
-                    if (!retrying) chat.retry = null
-                    error = if (retrying) strings.chatCommandCompactionPrevious else strings.stateChatTurnEnded
-                } else if (uncertain || retrying) {
+                    if (chat.retry === attempt) chat.retry = null
+                    error = strings.stateChatTurnEnded
+                } else if (uncertain) {
                     if (chat.heldPrompts.none { it.attempt === attempt }) error = strings.chatTimelineReceiptUnknown
                 } else if (e is PromptStageFailure) error = strings.stateAttachmentUploadFailed
                 else if (e.imagesRefused()) error = strings.stateChatImageModelRequired
-                else throw e
+                else if (destination != null && e.promptRefused() && issue == null) {
+                    issue = ChatIssue(strings.stateSendFailed, RejectedPrompt(attempt, mode, destination,
+                        submission.text, submission.quote))
+                } else if (issue == null) throw e
                 return@runOperation
             }
             checkCurrent(chat, actions)
@@ -2274,8 +2304,11 @@ internal class Attempt(val text: String, val attachments: List<String>, val requ
     }
 
     fun observed(items: List<ChatItem>, queue: List<QueuedPrompt>): Boolean =
-        submittedText != null && (queue.any { it.message.source.isHuman && it.requestId == requestId } ||
-            items.any { it is UserChatItem && it.sourceKind == "user" && it.requestId == requestId })
+        submittedText != null && hasReceipt(items, queue)
+
+    fun hasReceipt(items: List<ChatItem>, queue: List<QueuedPrompt>): Boolean =
+        queue.any { it.message.source.isHuman && it.requestId == requestId } ||
+            items.any { it is UserChatItem && it.sourceKind == "user" && it.requestId == requestId }
 
     // Bind only when the prompt can actually leave. A failed upload has no prompt outcome.
     fun modeForDispatch(
