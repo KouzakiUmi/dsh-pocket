@@ -17,33 +17,56 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelInfo
 import kotlinx.coroutines.*
 
+private enum class FooterFailure { READ, UNCONFIRMED_WRITE }
+
 /** Keep the last confirmed value during a read or write. A failed write permits only a fresh read. */
 private class FooterRequest<T>(private val scope: CoroutineScope) {
     var value by mutableStateOf<T?>(null, referentialEqualityPolicy())
         private set
     var busy by mutableStateOf(false)
         private set
-    var failed by mutableStateOf(false)
+    var failure by mutableStateOf<FooterFailure?>(null)
         private set
+    val failed get() = failure != null
 
-    fun submit(read: suspend () -> T?) {
+    fun submit(request: suspend (markWrite: () -> Unit) -> T?) {
         if (busy || !scope.isActive) return
         busy = true // Also guards a second click before the next frame.
         scope.launch {
+            // Opening the picker and checking team history are reads. If verification itself
+            // fails, the preceding write is still unconfirmed and must never be replayed.
+            var write = failure == FooterFailure.UNCONFIRMED_WRITE
             try {
-                val confirmed = read()
+                val confirmed = request { write = true }
                 ensureActive()
                 value = confirmed
-                failed = false
+                failure = null
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                failed = true
+                failure = if (write) FooterFailure.UNCONFIRMED_WRITE else FooterFailure.READ
             } finally {
                 busy = false
             }
         }
     }
+}
+
+@Composable
+private fun FooterRetry(
+    request: FooterRequest<*>, name: String, strings: L10n, enabled: Boolean, read: () -> Unit,
+) {
+    val failure = request.failure ?: return
+    val label = when (failure) {
+        FooterFailure.READ -> strings.chatReadFailed + " · " + strings.commonRetry
+        FooterFailure.UNCONFIRMED_WRITE -> strings.pickerVerifyAgain
+    }
+    TextButton(
+        onClick = { if (request.failed && !request.busy) read() },
+        modifier = if (failure == FooterFailure.UNCONFIRMED_WRITE) Modifier.testTag(ChatModelSheetTags.VerifyAgain)
+            else Modifier,
+        enabled = enabled && !request.busy,
+    ) { Text("$name · $label", style = MaterialTheme.typography.labelMedium) }
 }
 
 @Composable
@@ -91,10 +114,14 @@ internal fun PersonalModelFooter(
                 ContextOptions(shown, extras.local, strings, window.busy, enabled && !window.failed) { choice ->
                     if (active && extras.local && !window.failed && window.value === shown &&
                         (shown.current != choice.id || shown.inherited)) {
-                        window.submit { extras.chooseWindow(model.provider, model.id, shown, choice.id) }
+                        window.submit { markWrite ->
+                            markWrite()
+                            extras.chooseWindow(model.provider, model.id, shown, choice.id)
+                        }
                     }
                 }
             }
+            FooterRetry(window, strings.engineModelContextLength, strings, enabled) { if (active) readWindow() }
             if (sessionId != null && mode != null) {
                 DshSettingsSwitchRow(
                     title = strings.pickerTeamTitle,
@@ -106,11 +133,11 @@ internal fun PersonalModelFooter(
                     enabled = enabled && !team.busy && !team.failed && mode.hasRequests != null,
                     onCheckedChange = { wanted ->
                         if (active && !team.failed && team.value === mode && mode.hasRequests != null && wanted != mode.enabled) {
-                            team.submit {
+                            team.submit { markWrite ->
                                 val fresh = extras.readTeam(sessionId)
                                 currentCoroutineContext().ensureActive()
-                                check(fresh != null && fresh.enabled == mode.enabled && fresh.hasRequests != null)
-                                if (!active) return@submit fresh
+                                if (fresh == null || fresh.enabled != mode.enabled || fresh.hasRequests == null || !active)
+                                    return@submit fresh
                                 if (!wanted && fresh.hasRequests) {
                                     val answer = CompletableDeferred<Boolean>()
                                     confirmation = answer
@@ -120,12 +147,14 @@ internal fun PersonalModelFooter(
                                         confirmation = null
                                     }
                                 }
+                                markWrite()
                                 extras.setTeam(sessionId, fresh, wanted).also { check(it.enabled == wanted) }
                             }
                         }
                     },
                 )
             }
+            FooterRetry(team, strings.catalogAgentTeam, strings, enabled) { if (active) readTeam() }
             val preference = defaults.value
             if (mode != null && sessionId != null && preference != null) {
                 DshSettingsSwitchRow(
@@ -138,24 +167,18 @@ internal fun PersonalModelFooter(
                     onCheckedChange = { wanted ->
                         if (active && preference.writable && !defaults.failed && !team.failed &&
                             defaults.value === preference && team.value === mode && wanted != preference.enabled) {
-                            defaults.submit {
+                            defaults.submit { markWrite ->
+                                markWrite()
                                 extras.setTeamDefault(sessionId, preference, wanted).also { check(it.enabled == wanted) }
                             }
                         }
                     },
                 )
             }
-            if (team.failed || window.failed || defaults.failed) TextButton(
-                onClick = {
-                    if (active && !window.busy && !team.busy && !defaults.busy) {
-                        if (window.failed) readWindow()
-                        if (team.failed) readTeam()
-                        if (defaults.failed) readDefaults()
-                    }
-                },
-                modifier = Modifier.testTag(ChatModelSheetTags.VerifyAgain),
-                enabled = enabled && !window.busy && !team.busy && !defaults.busy,
-            ) { Text(strings.pickerVerifyAgain) }
+            if (mode != null) FooterRetry(defaults, strings.catalogAgentTeam + " · " + strings.featuresNewChatDefault,
+                strings, enabled && !team.failed) {
+                if (active && !team.failed && team.value === mode) readDefaults()
+            }
         }
         confirmation?.let { answer ->
             if (!enabled) LaunchedEffect(answer) { answer.complete(false) }

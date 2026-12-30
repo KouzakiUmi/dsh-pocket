@@ -74,7 +74,7 @@ class HostModelWindowsTest {
     }
 
     /** Exercise the actual authenticated carrier with both protocols and read back the effective route. */
-    private class Router : Dispatcher() {
+    private class Router(private val provider: String = "qodercn") : Dispatcher() {
         @Volatile var saved: Int? = 1000000
         @Volatile var quick = true
         @Volatile var ignore = false
@@ -88,12 +88,12 @@ class HostModelWindowsTest {
             val call = envelope.getValue("payload").jsonObject
             val args = call["args"] ?: call["payload"]
             if (request.path != "/site/api/$method" || request.getHeader("Cookie") != "dsh-auth-test=fixture" ||
-                args?.jsonObject?.get("provider") != JsonPrimitive("qodercn")) return MockResponse().setResponseCode(401)
+                args?.jsonObject?.get("provider") != JsonPrimitive(provider)) return MockResponse().setResponseCode(401)
             val size = saved ?: 1000000
             val result = when (method) {
                 "appAuth/modelWindow" -> {
                     if (call.keys != setOf("args")) return MockResponse().setResponseCode(400)
-                    """{"provider":"qodercn","model":"m","tokens":$size,"image":true}"""
+                    """{"provider":"$provider","model":"m","tokens":$size,"image":true}"""
                 }
                 "unified-router" -> when (call.getValue("method").jsonPrimitive.content) {
                     "model.list" -> """{"models":[{"id":"m","contextWindow":1000000}]}"""
@@ -112,6 +112,21 @@ class HostModelWindowsTest {
                 else -> return MockResponse().setResponseCode(400)
             }
             return MockResponse().setBody("""{"type":"server-response","rpcId":$id,"result":{"ok":true,"value":$result}}""")
+        }
+    }
+
+    @Test(timeout = 10000) fun remoteWorkBuddyUsesConfirmedWindowWithoutProbingPluginWriteCapabilities(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.dispatcher = Router("workbuddy")
+            val carrier = HttpWsCarrier(server.url("/site/").toString(), "dsh-auth-test=fixture")
+            try {
+                val extras = HostModelExtras(carrier, false, { true }, { false })
+                assertEquals(base, extras.readWindow("workbuddy", "m"))
+                assertEquals(1, server.requestCount)
+                assertEquals("/site/api/appAuth/modelWindow", server.takeRequest().path)
+            } finally {
+                carrier.close()
+            }
         }
     }
 

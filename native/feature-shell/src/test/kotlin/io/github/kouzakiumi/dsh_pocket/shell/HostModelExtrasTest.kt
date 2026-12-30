@@ -207,6 +207,24 @@ class HostModelExtrasTest {
         assertEquals(5, h.writes.size)
     }
 
+    @Test fun missingOptionalMethodsHideOnlyTheirControlsWhileBusyAndAuthFailuresStayRetryable(): Unit = runBlocking {
+        val h = Host()
+        val extras = h.extras()
+        h.barrier = { throw DshRemoteException("gateway/method-not-found", "absent") }
+        assertEquals(PersonalWindow(), extras.readWindow("kiro-native", "m"))
+        assertNull(extras.readTeam("s"))
+        assertNull(extras.readTeamDefault("s"))
+        h.barrier = { throw DshRemoteException("gateway/invocation-unavailable", "absent",
+            buildJsonObject { put("endpoint", "appAuth/modelWindow") }) }
+        assertEquals(PersonalWindow(), extras.readWindow("kiro-native", "m"))
+        assertTrue(runCatching { extras.readTeam("s") }.exceptionOrNull() is DshRemoteException)
+        h.barrier = { throw DshHttpException(503, "busy") }
+        assertTrue(runCatching { extras.readTeam("s") }.exceptionOrNull() is DshHttpException)
+        h.barrier = { throw DshHttpException(403, "expired") }
+        assertTrue(runCatching { extras.readTeamDefault("s") }.exceptionOrNull() is DshHttpException)
+        assertTrue(h.writes.isEmpty())
+    }
+
     @Test fun olderHostCanOmitWindowSupportButAccessFailuresSurfaceForRetry(): Unit = runBlocking {
         val h = Host()
         val extras = h.extras()

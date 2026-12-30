@@ -7,6 +7,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderGroup
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -30,8 +32,14 @@ class PersonalModelFooterTest {
         val teamWrites = mutableListOf<Boolean>()
         var default: TeamDefault? = null
         val defaultWrites = mutableListOf<Boolean>()
+        var failDefaultRead = false
+        var failWindowRead = false
+        var failTeamRead = false
 
-        override suspend fun readTeamDefault(sessionId: String) = default
+        override suspend fun readTeamDefault(sessionId: String): TeamDefault? {
+            check(!failDefaultRead)
+            return default
+        }
 
         override suspend fun setTeamDefault(sessionId: String, shown: TeamDefault, enabled: Boolean): TeamDefault {
             assertEquals("root", sessionId)
@@ -46,6 +54,7 @@ class PersonalModelFooterTest {
 
         override suspend fun readWindow(provider: String, model: String): PersonalWindow {
             windowReads += model
+            check(!failWindowRead)
             return if (model == "m") window else PersonalWindow(tokens = 1_000_000, image = false)
         }
 
@@ -60,6 +69,7 @@ class PersonalModelFooterTest {
 
         override suspend fun readTeam(sessionId: String): ModelTeamMode? {
             teamReads += sessionId
+            check(!failTeamRead)
             holdTeam?.let { withContext(NonCancellable) { it.await() } }
             return mode.takeIf { sessionId == "root" }
         }
@@ -84,6 +94,65 @@ class PersonalModelFooterTest {
     private fun chip(id: String) = rule.onNodeWithTag(ChatModelSheetTags.window(id))
     private fun team() = rule.onNodeWithTag(ChatModelSheetTags.Team)
     private fun verify() = rule.onNodeWithTag(ChatModelSheetTags.VerifyAgain)
+    private fun retry(name: String) = rule.onNodeWithText("$name · ${en.chatReadFailed} · ${en.commonRetry}")
+
+    @Test fun failedInitialReadsNameEachFeatureAndRetryIndependentlyWithoutReportingAWrite() {
+        host.failWindowRead = true
+        host.failTeamRead = true
+        host.failDefaultRead = true
+        open()
+        verify().assertDoesNotExist()
+        rule.onNodeWithText(en.pickerVerifyAgain, substring = true).assertDoesNotExist()
+        host.failWindowRead = false
+        retry(en.engineModelContextLength).performClick()
+        chip("default").assertIsSelected().assertIsEnabled()
+        assertEquals(listOf("root"), host.teamReads)
+        host.failTeamRead = false
+        retry(en.catalogAgentTeam).performClick()
+        team().assertIsOn().assertIsEnabled()
+        host.failDefaultRead = false
+        retry(en.catalogAgentTeam + " · " + en.featuresNewChatDefault).performClick()
+        // The host does not expose a default. No empty or broken row should remain.
+        rule.onNodeWithTag(ChatModelSheetTags.TeamDefault).assertDoesNotExist()
+        rule.onNodeWithText(en.chatReadFailed, substring = true).assertDoesNotExist()
+        assertEquals(listOf("m", "m"), host.windowReads)
+        assertEquals(listOf("root", "root"), host.teamReads)
+        assertEquals(emptyList<String>(), host.windowWrites)
+        assertEquals(emptyList<Boolean>(), host.teamWrites)
+        assertEquals(emptyList<Boolean>(), host.defaultWrites)
+    }
+
+    @Test fun windowFailureKeepsTheActiveCardSelectedAndOtherModelsAvailable() {
+        host.failWindowRead = true
+        val selected = mutableListOf<ModelSelection>()
+        val groups = listOf(ProviderGroup("p", "Provider", listOf(model, ModelInfo("p", "next", "Next"))))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatModelExtras provides host) {
+                    ModelPickerBody(groups, ModelSelection("p", "m"), canReselect = false, selecting = null,
+                        query = "", strings = en, sessionId = null, readOnly = false, onQueryChange = {},
+                        onSelect = { selected += it }, onEffort = {}, onReselect = {}, onManage = {}, interruptClose = {})
+                }
+            }
+        }
+        retry(en.engineModelContextLength).assertExists()
+        rule.onNodeWithTag(ChatModelSheetTags.modelRow("p", "m")).assertIsSelected()
+        rule.onNodeWithTag(ChatModelSheetTags.modelRow("p", "next")).assertIsEnabled().performClick()
+        assertEquals(listOf(ModelSelection("p", "next")), selected)
+    }
+
+    @Test fun failedTeamHistoryPreflightIsAReadAndRetryDoesNotToggleTheTeam() {
+        open()
+        team().assertIsOn()
+        host.failTeamRead = true
+        team().performClick()
+        team().assertIsOn().assertIsNotEnabled()
+        verify().assertDoesNotExist()
+        host.failTeamRead = false
+        retry(en.catalogAgentTeam).performClick()
+        team().assertIsOn().assertIsEnabled()
+        assertEquals(emptyList<Boolean>(), host.teamWrites)
+    }
 
     @Test fun equalFixedSizeRestoresDefaultOnceAndReadOnlyRefreshDoesNotInterruptAWrite() {
         open()
@@ -115,12 +184,16 @@ class PersonalModelFooterTest {
         chip("extended").performClick()
         chip("default").assertIsSelected().assertIsNotEnabled()
         chip("extended").assertIsNotSelected().assertIsNotEnabled()
+        host.failWindowRead = true
+        verify().performClick()
+        rule.onNodeWithText(en.pickerVerifyAgain, substring = true).assertExists()
+        host.failWindowRead = false
         host.window = host.window.copy(tokens = 500_000, current = "extended", revision = "r2")
         verify().performClick()
         chip("extended").assertIsSelected().assertIsEnabled()
         verify().assertDoesNotExist()
         assertEquals(listOf("extended"), host.windowWrites)
-        assertEquals(listOf("m", "m"), host.windowReads)
+        assertEquals(listOf("m", "m", "m"), host.windowReads)
         assertEquals(listOf("root"), host.teamReads)
     }
 

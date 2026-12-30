@@ -7,6 +7,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.PersonalWindow
 import io.github.kouzakiumi.dsh_pocket.chat.TeamDefault
 import io.github.kouzakiumi.dsh_pocket.settings.teamModeDefault
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrierRefusedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
@@ -43,7 +44,7 @@ internal class HostModelExtras(
         checkVisit()
         if (!root(sessionId) || !carrier.allowsEndpoint("agentTeams/setEnabled") ||
             !carrier.allowsEndpoint(SessionDirectory.ENDPOINT_SESSION_PROJECTIONS)) return null
-        val snapshot = optionalEndpoint { directory.projections(sessionId) }
+        val snapshot = optionalEndpoint(SessionDirectory.ENDPOINT_SESSION_PROJECTIONS) { directory.projections(sessionId) }
         checkVisit()
         if (snapshot == null || !root(sessionId) || snapshot.kind != null && snapshot.kind != "sequenced" ||
             snapshot.values["subagent"] is JsonObject) return null
@@ -64,7 +65,7 @@ internal class HostModelExtras(
     override suspend fun readTeamDefault(sessionId: String): TeamDefault? {
         checkVisit()
         if (!root(sessionId)) return null
-        return optionalEndpoint { teamModeDefault(carrier) { active() && root(sessionId) } }
+        return optionalEndpoint("settings/describe") { teamModeDefault(carrier) { active() && root(sessionId) } }
     }
 
     override suspend fun setTeamDefault(sessionId: String, shown: TeamDefault, enabled: Boolean): TeamDefault {
@@ -102,7 +103,7 @@ internal class HostModelExtras(
     override suspend fun readWindow(provider: String, model: String): PersonalWindow {
         checkVisit()
         require(validModelKey(provider) && validModelKey(model))
-        val base = if (carrier.allowsEndpoint(READ_WINDOW)) optionalEndpoint { bridge(provider, model) } else null
+        val base = if (carrier.allowsEndpoint(READ_WINDOW)) optionalEndpoint(READ_WINDOW) { bridge(provider, model) } else null
         checkVisit()
         val route = RouterModelRoute.forProvider(provider)
         if (route == null) {
@@ -110,8 +111,10 @@ internal class HostModelExtras(
             return if (carrier.allowsEndpoint(WRITE_WINDOW)) view else view.copy(choices = emptyList(), revision = null)
         }
         val info = PersonalWindow(base?.tokens, base?.image)
-        if (carrier !is HttpWsCarrier) return info
-        val view = optionalEndpoint { route.read(provider, model, info, ::router) }
+        // SSH can only display the window. A confirmed size needs no second plugin
+        // lookup for write capabilities, which may be unavailable on that host.
+        if (carrier !is HttpWsCarrier || !local && info.tokens != null) return info
+        val view = optionalEndpoint("unified-router") { route.read(provider, model, info, ::router) }
         checkVisit()
         return view ?: info
     }
@@ -139,11 +142,18 @@ internal class HostModelExtras(
     }
 }
 
-/** Earlier hosts may lack either service. Transport failures and refusals need an explicit retry. */
-private suspend fun <T> optionalEndpoint(read: suspend () -> T): T? = try {
+/** Optional services can be absent on earlier hosts. Do not hide auth or transport failures. */
+private suspend fun <T> optionalEndpoint(endpoint: String, read: suspend () -> T): T? = try {
     read()
 } catch (e: DshHttpException) {
     if (e.statusCode == 404 || e.statusCode == 405) null else throw e
+} catch (e: DshCarrierRefusedException) {
+    if (e.code == "METHOD_NOT_ALLOWED") null else throw e
 } catch (e: DshRemoteException) {
-    if (e.code == "METHOD_NOT_FOUND" || e.code == "METHOD_NOT_ALLOWED") null else throw e
+    when (e.code) {
+        "METHOD_NOT_FOUND", "METHOD_NOT_ALLOWED", "FEATURE_NOT_SUPPORTED",
+        "gateway/method-not-found", "gateway/not-found", "remote/method-not-found", "remote/unknown-method" -> null
+        "gateway/invocation-unavailable" -> if (e.details?.get("endpoint") == JsonPrimitive(endpoint)) null else throw e
+        else -> throw e
+    }
 }
