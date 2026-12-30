@@ -8,6 +8,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -20,6 +21,7 @@ class AgentKeyPageTest {
     private class Host : AgentChannel {
         var active: String? = "openai"
         var ignoreSwitch = false
+        var pending: CompletableDeferred<Unit>? = null
         val writes = mutableListOf<String>()
         val rows = mutableListOf(
             Json.parseToJsonElement("""{"id":"openai","name":"OpenAI","keyTail":"1111","baseUrl":"https://api.openai.com/v1"}"""),
@@ -30,7 +32,7 @@ class AgentKeyPageTest {
         override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
             if (op != "api-keys") writes += op
             when (op) {
-                "api-keys" -> Unit
+                "api-keys" -> pending?.await()
                 "api-key-use" -> if (!ignoreSwitch) active = args.getValue("keyId").jsonPrimitive.contentOrNull
                 "api-key-save" -> {
                     val name = args.getValue("name").jsonPrimitive.content
@@ -54,12 +56,37 @@ class AgentKeyPageTest {
     }
 
     private val current = mutableStateOf(Host(), referentialEqualityPolicy())
-    private fun show() {
+    private fun show(back: () -> Unit = {}) {
         rule.setContent {
             val host = current.value
             DshTheme(darkTheme = false) {
-                AgentKeyPage(host, "codex", s, { current.value === host }, hostLabel = "Workstation") {}
+                AgentKeyPage(host, "codex", s, { current.value === host }, hostLabel = "Workstation", back = back)
             }
+        }
+    }
+
+    // Account rows may be outside the composed window on a short screen or while the IME closes.
+    private fun accountRow(tag: String): SemanticsNodeInteraction {
+        rule.onNodeWithTag("agent-key-list").performScrollToNode(hasTestTag(tag))
+        return rule.onNodeWithTag(tag).performScrollTo()
+    }
+
+    @Test fun refreshingMaskedAccountsKeepsTheSummaryInPlaceAndAllowsBack() {
+        var left = false
+        val host = current.value
+        show { left = true }
+        val summary = rule.onNodeWithTag("agent-key-summary")
+        val before = summary.getUnclippedBoundsInRoot()
+        val refresh = CompletableDeferred<Unit>()
+        rule.runOnIdle { host.pending = refresh }
+        rule.onNodeWithTag("agent-key-refresh").performClick().assertIsNotEnabled()
+        assertEquals(before, summary.getUnclippedBoundsInRoot())
+        rule.onNodeWithTag("agent-key-destination").assertTextContains("api.openai.com", substring = true)
+        rule.onNodeWithContentDescription(s.commonBack).performClick()
+        rule.runOnIdle {
+            assertTrue(left)
+            assertTrue(host.writes.isEmpty())
+            refresh.complete(Unit)
         }
     }
 
@@ -69,27 +96,27 @@ class AgentKeyPageTest {
         show()
         rule.onNodeWithText("Workstation", substring = true).assertExists()
         rule.onNodeWithTag("agent-key-destination").assertTextContains("api.openai.com", substring = true)
-        rule.onNodeWithTag("agent-key-1").performScrollTo().assertTextContains("example.org:8443", substring = true).performClick()
+        accountRow("agent-key-1").assertTextContains("example.org:8443", substring = true).performClick()
         rule.onNodeWithText("PRIVATE", substring = true).assertDoesNotExist()
         rule.onNodeWithTag("agent-key-use").performClick()
         rule.onNodeWithTag("agent-key-retry").assertTextContains(s.agentApiKeySwitchFailed(s.hostCardUnconfirmed))
         rule.onNodeWithTag("agent-key-summary").assertDoesNotExist()
         rule.onNodeWithTag("agent-key-retry").performClick()
-        rule.onNodeWithTag("agent-key-0").assertIsSelected()
+        accountRow("agent-key-0").assertIsSelected()
         rule.runOnIdle { assertEquals(listOf("api-key-use"), host.writes); host.ignoreSwitch = false }
-        rule.onNodeWithTag("agent-key-1").performScrollTo().performClick()
+        accountRow("agent-key-1").performClick()
         rule.onNodeWithTag("agent-key-use").performClick()
         rule.onNodeWithTag("agent-key-destination").assertTextContains("example.org:8443 · API Key …2222")
         rule.onNodeWithText("HIDDEN", substring = true).assertDoesNotExist()
-        rule.onNodeWithTag("agent-key-account").performScrollTo().performClick()
-        rule.onNodeWithTag("agent-key-account").assertIsSelected()
+        accountRow("agent-key-account").performClick()
+        accountRow("agent-key-account").assertIsSelected()
         rule.runOnIdle { assertNull(host.active); assertEquals(3, host.writes.size) }
     }
 
     @Test fun aSecondOfficialAccountGetsANewNameAndAReplacementCannotFollowAnotherHost() {
         val host = current.value
         show()
-        rule.onNodeWithTag("agent-key-add").performScrollTo().performClick()
+        accountRow("agent-key-add").performClick()
         rule.onNodeWithTag("agent-key-form").performScrollToNode(hasTestTag("agent-key-name"))
         rule.onNodeWithTag("agent-key-name").assertTextContains("OpenAI 2").performTextReplacement("OpenAI!")
         rule.onNodeWithTag("agent-key-save").assertIsNotEnabled()
@@ -98,7 +125,7 @@ class AgentKeyPageTest {
         rule.onNodeWithTag("agent-key-save").performClick()
         rule.onNodeWithText(s.agentApiKeysUses("OpenAI 2")).assertExists()
         rule.runOnIdle { assertEquals("openai-2", host.active); assertEquals(3, host.rows.size) }
-        rule.onNodeWithTag("agent-key-0").performScrollTo().performClick()
+        accountRow("agent-key-0").performClick()
         rule.onNodeWithTag("agent-key-edit").performClick()
         rule.onNodeWithTag("agent-key-form").performScrollToNode(hasTestTag("agent-key-secret"))
         rule.onNodeWithTag("agent-key-secret").performScrollTo().performTextInput("othertest")

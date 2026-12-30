@@ -8,7 +8,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -41,6 +44,8 @@ fun AgentKeyPage(
     }
 }
 
+private enum class KeyRequest { Refresh, Change }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AgentKeyList(
@@ -64,14 +69,15 @@ private fun AgentKeyList(
     var remove by remember { mutableStateOf<AgentKeyRow?>(null) }
     var editor by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<AgentKeyRow?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    var request by remember { mutableStateOf<KeyRequest?>(null) }
+    val busy by remember { derivedStateOf { request != null } }
     var error by remember { mutableStateOf<String?>(null) }
     var unsupported by remember { mutableStateOf(backend !in agentKeyBackends) }
     fun act(reading: Boolean = false, failedText: String = s.agentApiKeySwitchFailed(s.hostCardUnconfirmed),
             change: suspend () -> AgentKeys) {
         if (!current() || busy || unsupported || !scope.isActive) return
         error = null
-        busy = true
+        request = if (reading) KeyRequest.Refresh else KeyRequest.Change
         scope.launch {
             try {
                 val result = change()
@@ -88,11 +94,12 @@ private fun AgentKeyList(
                     snapshot = null
                     error = if (reading) s.agentApiKeysLoadFailed else failedText
                 }
-            } finally { busy = false }
+            } finally { request = null }
         }
     }
     LaunchedEffect(refresh) { act(reading = true) { store.load() } }
-    fun leave() { if (!busy || snapshot == null) back() }
+    // Navigation can cancel a refresh. An already issued credential change must settle first.
+    fun leave() { if (request != KeyRequest.Change) back() }
     BackHandler(onBack = ::leave)
     val keys = snapshot
     if (keys != null && editor) {
@@ -156,12 +163,17 @@ private fun AgentKeyList(
             }
         })
     DshSettingsScaffold(if (endpoint) s.agentEndpointsTitle else s.agentSettingsApi, onNavigateBack = ::leave,
-        backContentDescription = s.commonBack, listState = list, actions = {
+        backContentDescription = s.commonBack, listState = list, listModifier = Modifier.testTag("agent-key-list"), actions = {
             if (!unsupported && keys != null) TextButton({
                 if (valid() && selected == null && remove == null) act(reading = true) { store.load() }
-            }, enabled = !busy, modifier = Modifier.testTag("agent-key-refresh")) { Text(s.pluginsRefresh) }
+            }, enabled = !busy, modifier = Modifier.testTag("agent-key-refresh")) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(s.pluginsRefresh, Modifier.alpha(if (busy) 0f else 1f))
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
+            }
         }) {
-        if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (busy && keys == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (unsupported) {
             item { DshSettingsRow(backendName, subtitle = s.agentApiKeysUnsupported) }
             return@DshSettingsScaffold
@@ -236,6 +248,7 @@ private fun AgentKeyForm(
     hostLabel: String?, current: () -> Boolean, close: () -> Unit, unconfirmed: (String) -> Unit, saved: (AgentKeys) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
     val presets = remember { agentKeyPresets(backend) }
     val endpoint = backend == "acp:pi"
     val keyOnly = backend == "acp:agy"
@@ -278,6 +291,7 @@ private fun AgentKeyForm(
             else -> null
         }
         if (error != null) return
+        focus.clearFocus(force = true)
         if (existing != null && !confirmed) {
             replace = true
             return
@@ -327,7 +341,6 @@ private fun AgentKeyForm(
             Text(reason, Modifier.navigationBarsPadding().imePadding().padding(16.dp), color = MaterialTheme.colorScheme.error)
         }
     }) {
-        if (saving) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         hostLabel?.takeIf { it.isNotBlank() }?.let { host ->
             item { DshSettingsRow(s.remoteHost, subtitle = host) }
         }
