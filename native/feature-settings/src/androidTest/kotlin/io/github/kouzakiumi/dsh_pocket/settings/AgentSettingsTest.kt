@@ -62,7 +62,10 @@ class AgentSettingsTest {
 
     private fun awaitRow(tag: String, label: String) {
         await(tag)
-        rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag(tag) and hasText(label)).fetchSemanticsNodes().isNotEmpty() }
+        // A status-only row keeps its text as a child. Clickable rows merge it into the row itself.
+        val exact = hasText(label)
+        val row = hasTestTag(tag) and (exact or hasAnyDescendant(exact))
+        rule.waitUntil(5_000) { rule.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
