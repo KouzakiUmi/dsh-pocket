@@ -71,6 +71,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.AgentRenameDialog
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAttachmentSheet
 import io.github.kouzakiumi.dsh_pocket.chat.ChatChromeFrame
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelGesture
@@ -712,6 +713,12 @@ private fun BoxWithConstraintsScope.ChatPage(
     var details by remember(chat.activity.attachment) { mutableStateOf(false) }
     val pane = remember(chat.activity.attachment) { mutableStateOf(AgentPane.Info) }
     val presentation = detailPresentation(maxWidth.value, maxHeight.value)
+    // The keyboard can recreate a details dialog or switch between page and panel.
+    // Host its editor in the conversation so the first keystroke still reaches it.
+    var renaming by remember(chat.activity.attachment, chat.id, chat.key, chat.instanceId) { mutableStateOf(false) }
+    val canRename = actions.sessionNavigation && chat.key != null && chat.capabilities.rename &&
+        actions.onRenameChat != null
+    val requestRename: (() -> Unit)? = if (canRename) ({ renaming = true }) else null
     val beside = details && presentation == DetailPresentation.Panel
     val detailWidth = if (beside) panelWidth(maxWidth.value).dp else 0.dp
     val narrow = maxWidth - detailWidth < 540.dp
@@ -1225,15 +1232,23 @@ private fun BoxWithConstraintsScope.ChatPage(
     )
     val transfer: (() -> Unit)? = if (actions.onHandoff == null) null else ({ handoff = AgentWorkId() })
     AgentActivityHost(chat, strings, actions.activity, actions.loadImage)
-    AgentConversationPanel(slide, chat, backend, strings, actions, ::openControls, transfer, pane)
+    AgentConversationPanel(slide, chat, backend, strings, actions, ::openControls, transfer, pane, requestRename)
     if (details) {
         // A lane or usage action opens the activity surface hosted by the composer.
         if (chat.activity.panel != null || page.history != null) {
             LaunchedEffect(chat.activity.panel, page.history) { details = false }
         } else {
             AgentDetails(presentation, Modifier.align(Alignment.CenterEnd).width(detailWidth),
-                chat, backend, strings, actions, ::openControls, transfer, pane) { details = false }
+                chat, backend, strings, actions, ::openControls, transfer, pane, requestRename) { details = false }
         }
+    }
+    if (renaming) {
+        val rename = actions.onRenameChat
+        if (canRename && rename != null && (details || slide.visible)) {
+            AgentRenameDialog(chat.title.orEmpty(), strings, "agent-pane-rename", { renaming = false }) { next ->
+                if (actions.ownsComposer(chat)) rename(chat, next)
+            }
+        } else SideEffect { renaming = false }
     }
     if (pickingDirectory && pickerDirectory != null) {
         pickerDirectory(chat.cwd.ifBlank { null }, { path ->

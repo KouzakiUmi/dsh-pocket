@@ -42,11 +42,11 @@ internal fun agentPlanTitle(text: String, fallback: String): String =
 @Composable
 internal fun AgentConversationPanel(
     slide: ChatPanelSlide, chat: AgentChat, backend: String, strings: L10n, actions: AgentScreenActions,
-    onControls: (Boolean) -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>,
+    onControls: (Boolean) -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>, onRename: (() -> Unit)?,
 ) {
     val discoverPlugins = !slide.overlayDragging || slide.fraction >= 0.99f
     ChatPanelLayer(slide, strings.commonClose, "agent-panel-layer", "agent-quick-panel") {
-        AgentPanelContent(chat, backend, strings, actions, onControls, onHandoff, pane, false, slide::close, discoverPlugins)
+        AgentPanelContent(chat, backend, strings, actions, onControls, onHandoff, pane, false, slide::close, onRename, discoverPlugins)
     }
 }
 
@@ -58,10 +58,10 @@ internal enum class AgentPane { Info, Progress, Lanes, Changes, Usage, Plugins }
 internal fun AgentDetails(
     presentation: DetailPresentation, panelModifier: Modifier,
     chat: AgentChat, backend: String, strings: L10n, actions: AgentScreenActions,
-    onControls: (Boolean) -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>, close: () -> Unit,
+    onControls: (Boolean) -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>, onRename: (() -> Unit)?, close: () -> Unit,
 ) {
     val content: @Composable () -> Unit = {
-        AgentPanelContent(chat, backend, strings, actions, onControls, onHandoff, pane, true, close)
+        AgentPanelContent(chat, backend, strings, actions, onControls, onHandoff, pane, true, close, onRename)
     }
     val surface = DshThemeTokens.surfaces.sheet.fallbackFill
     when (presentation) {
@@ -135,7 +135,7 @@ private fun PanelActions(items: List<AgentQuickLink>, prefix: String, newEnabled
 private fun AgentPanelContent(
     chat: AgentChat, backend: String, strings: L10n, actions: AgentScreenActions,
     onControls: (Boolean) -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>, full: Boolean, close: () -> Unit,
-    discoverPlugins: Boolean = true,
+    onRename: (() -> Unit)?, discoverPlugins: Boolean = true,
 ) {
     val log = chat.timeline
     val started = log.items.isNotEmpty() || chat.acceptedCount > 0 || log.running || log.turns.isNotEmpty()
@@ -162,7 +162,6 @@ private fun AgentPanelContent(
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
     var more by remember(chat.id, chat.key, chat.instanceId) { mutableStateOf(false) }
-    var renaming by remember(chat.id, chat.key, chat.instanceId) { mutableStateOf(false) }
     var confirmEnd by remember(chat.id, chat.key, chat.instanceId) { mutableStateOf(false) }
     fun leavePanel(action: () -> Unit) {
         if (leaving || !scope.isActive || !actions.ownsComposer(chat)) return
@@ -172,11 +171,6 @@ private fun AgentPanelContent(
     }
     fun command(action: () -> Unit) {
         if (actions.activity.canRunCommand(chat)) leavePanel(action)
-    }
-    if (renaming && actions.onRenameChat != null) {
-        AgentRenameDialog(chat.title.orEmpty(), strings, "agent-pane-rename", { renaming = false }) { next ->
-            if (actions.ownsComposer(chat)) actions.onRenameChat.invoke(chat, next)
-        }
     }
     if (confirmEnd && actions.onCloseChat != null) {
         DshConfirmDialog(
@@ -197,7 +191,6 @@ private fun AgentPanelContent(
         val status = chat.header(strings, backend, narrow = false).subtitle
         val style = DshThemeTokens.style
         val colors = MaterialTheme.colorScheme
-        val canRename = chat.key != null && chat.capabilities.rename && actions.onRenameChat != null
         val canEnd = chat.key != null && actions.onCloseChat != null
         Row(Modifier.fillMaxWidth().padding(start = DshSheetGutter, end = 4.dp, top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -210,18 +203,18 @@ private fun AgentPanelContent(
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (actions.sessionNavigation && (canRename || canEnd)) Box {
+            if (actions.sessionNavigation && (onRename != null || canEnd)) Box {
                 IconButton({ more = true }, Modifier.testTag("agent-pane-more")) {
                     ChatGlyph(0xe004, strings.commonMore)
                 }
                 DropdownMenu(more, { more = false }) {
-                    if (canRename) DropdownMenuItem(
+                    if (onRename != null) DropdownMenuItem(
                         text = { Text(strings.commonRename) },
                         leadingIcon = { ChatGlyph(0xe034, size = 18) },
                         modifier = Modifier.testTag("agent-pane-rename"),
                         onClick = {
                             more = false
-                            renaming = true
+                            onRename()
                         },
                     )
                     if (canEnd) DropdownMenuItem(

@@ -122,6 +122,47 @@ internal fun AgentUsagePanel(
         val savedContext = if (openDetails != null && chat.capabilities.context) actions.peekContext(chat) else null
         val used = usage.used ?: savedContext?.used
         val max = usage.max ?: savedContext?.max
+        // Keep context actions above the variable number of subscription windows.
+        // A late quota snapshot must not move an already usable refresh or compact action.
+        val showContext = chat.hasContextInfo && (openDetails == null || used != null || usage.compactionError != null)
+        if (showContext) DshSheetGroup(title = strings.activityUsageContext) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val live = agentContextFraction(used, max)
+                if (live != null) UsageMeter(live, "$used / $max")
+                if (openDetails == null && chat.capabilities.context) {
+                    key(usage.revision, usage.accountRevision, chat.capabilities.model) {
+                        AgentRead(
+                            strings,
+                            strings.chatReadFailed,
+                            initial = actions.peekContext(chat),
+                            onLoad = { refresh -> actions.context(chat, refresh) },
+                        ) { context, refresh ->
+                            if (live == null) {
+                                val used = usage.used ?: context.used
+                                val max = usage.max ?: context.max
+                                val fraction = agentContextFraction(used, max)
+                                if (fraction == null) Text(strings.agentLaneTokens(used))
+                                else UsageMeter(fraction, "$used / $max")
+                            }
+                            ContextDetails(context, strings, compact = chat.canReadQuota)
+                            TextButton(refresh) { Text(strings.pluginsRefresh) }
+                        }
+                    }
+                } else if (live == null && used != null) {
+                    Text(strings.agentLaneTokens(used))
+                }
+                usage.compactionError?.let {
+                    Text(it.ifBlank { strings.chatCommandCompactionFailed }, color = MaterialTheme.colorScheme.error)
+                }
+                if (openDetails == null && chat.capabilities.compact) {
+                    TextButton(
+                        { actions.ask(chat, AgentAction.Compact(usage.revision, chat.capabilities.model)) },
+                        Modifier.testTag(AgentActivityTags.Compact),
+                        enabled = !compacting && !chat.sending && !chat.configuring,
+                    ) { Text(if (compacting) strings.agentControlCompacting else strings.agentControlCompact) }
+                }
+            }
+        }
         if (chat.canReadQuota) {
             key(actions, chat.activity.visit, chat.activity.attachment, chat.instanceId, chat.channelName,
                 chat.quotaScope, usage.accountRevision) {
@@ -148,45 +189,6 @@ internal fun AgentUsagePanel(
                             AccountQuota(chat, strings, actions, clock)
                         }
                     }
-                }
-            }
-        }
-        val showContext = chat.hasContextInfo && (openDetails == null || used != null || usage.compactionError != null)
-        if (showContext) DshSheetGroup(title = strings.activityUsageContext) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val live = agentContextFraction(used, max)
-                if (live != null) UsageMeter(live, "$used / $max")
-                if (openDetails == null && chat.capabilities.context) {
-                    key(usage.revision, usage.accountRevision, chat.capabilities.model) {
-                        AgentRead(
-                            strings,
-                            strings.chatReadFailed,
-                            initial = actions.peekContext(chat),
-                            onLoad = { refresh -> actions.context(chat, refresh) },
-                        ) { context, refresh ->
-                            if (live == null) {
-                                val used = usage.used ?: context.used
-                                val max = usage.max ?: context.max
-                                val fraction = agentContextFraction(used, max)
-                                if (fraction == null) Text(strings.agentLaneTokens(used))
-                                else UsageMeter(fraction, "$used / $max")
-                            }
-                            ContextDetails(context, strings)
-                            TextButton(refresh) { Text(strings.pluginsRefresh) }
-                        }
-                    }
-                } else if (live == null && used != null) {
-                    Text(strings.agentLaneTokens(used))
-                }
-                usage.compactionError?.let {
-                    Text(it.ifBlank { strings.chatCommandCompactionFailed }, color = MaterialTheme.colorScheme.error)
-                }
-                if (openDetails == null && chat.capabilities.compact) {
-                    TextButton(
-                        { actions.ask(chat, AgentAction.Compact(usage.revision, chat.capabilities.model)) },
-                        Modifier.testTag(AgentActivityTags.Compact),
-                        enabled = !compacting && !chat.sending && !chat.configuring,
-                    ) { Text(if (compacting) strings.agentControlCompacting else strings.agentControlCompact) }
                 }
             }
         }
@@ -348,7 +350,7 @@ private fun UsageBar(fraction: Double) {
 }
 
 @Composable
-private fun ContextDetails(usage: AgentContextUsage, strings: L10n) {
+private fun ContextDetails(usage: AgentContextUsage, strings: L10n, compact: Boolean) {
     val groups = remember(usage, strings) {
         listOf(
             strings.agentContextMemoryFiles to usage.files,
@@ -357,13 +359,16 @@ private fun ContextDetails(usage: AgentContextUsage, strings: L10n) {
             strings.agentContextSystemPrompt to usage.sections,
         ).filter { it.second.isNotEmpty() }.map { (name, group) -> name to group.sortedByDescending { it.tokens } }
     }
-    usage.categories.filter { it.tokens > 0 }.forEach { TokenLine(category(strings, it.name), it.tokens) }
-    if (groups.isEmpty()) return
+    val categories = usage.categories.filter { it.tokens > 0 }
+    val foldCategories = compact && categories.size > 2
+    if (!foldCategories) categories.forEach { TokenLine(category(strings, it.name), it.tokens) }
+    if (groups.isEmpty() && !foldCategories) return
     var expanded by remember { mutableStateOf(false) }
     TextButton({ expanded = !expanded }, Modifier.testTag(AgentActivityTags.Expand)) {
         Text(if (expanded) strings.commonCollapse else strings.agentContextDetail)
     }
     if (!expanded) return
+    if (foldCategories) categories.forEach { TokenLine(category(strings, it.name), it.tokens) }
     for ((title, parts) in groups) {
         Text(title, style = MaterialTheme.typography.labelMedium)
         for (item in parts.take(12)) TokenLine(partLabel(item), item.tokens)

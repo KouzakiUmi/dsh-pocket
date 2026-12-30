@@ -59,11 +59,14 @@ class AgentAccountQuotaScreenTest {
         compose.onNodeWithTag("agent-usage-open-full").assertDoesNotExist()
         compose.runOnIdle { assertTrue(host.requests.none { it.first in setOf("account-quota", "context") }) }
         details.performClick()
-        val panel = compose.onNodeWithTag(AgentActivityTags.Panel)
+        // The tag on ModalBottomSheet is outside the offset applied by Material.
+        // Use the actual body in screen space to catch a sheet floating at the top.
+        val panel = compose.onNodeWithTag("agent-usage-body")
         val context = compose.onNodeWithText("3% · 12 / 400")
         context.assertExists()
         val before = panel.fetchSemanticsNode().boundsInRoot
-        val window = compose.onNode(isRoot() and hasAnyDescendant(hasTestTag(AgentActivityTags.Panel)),
+        val contextBefore = context.fetchSemanticsNode().boundsInRoot
+        val window = compose.onNode(isRoot() and hasAnyDescendant(hasTestTag("agent-usage-body")),
             useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertTrue("The sheet must stay anchored to the bottom ($before in $window)",
             before.bottom > window.bottom - window.height * .12f)
@@ -73,6 +76,7 @@ class AgentAccountQuotaScreenTest {
         }
         compose.onNodeWithTag("agent-quota-updated").assertExists()
         assertEquals(before, panel.fetchSemanticsNode().boundsInRoot)
+        assertEquals(contextBefore, context.fetchSemanticsNode().boundsInRoot)
         context.assertExists()
         compose.runOnIdle {
             val chat = checkNotNull(controller.state.value.chat)

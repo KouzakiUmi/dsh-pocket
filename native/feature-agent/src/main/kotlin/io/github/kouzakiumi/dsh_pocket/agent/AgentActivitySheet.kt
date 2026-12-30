@@ -178,7 +178,9 @@ private fun ActivitySheet(
                 // window to anchor the sheet to its bottom edge.
                 val extent = if (chat.canReadQuota || chat.capabilities.context)
                     Modifier.heightIn(max = 560.dp).fillMaxHeight(.72f) else Modifier
-                Box(extent) { AgentUsagePanel(chat, strings, actions) }
+                Box(Modifier.testTag("agent-usage-body").then(extent)) {
+                    AgentUsagePanel(chat, strings, actions)
+                }
             }
             AgentPanel.Queue -> QueuedInputs(chat, strings, actions)
             is AgentPanel.Output -> chat.timeline.tasks.firstOrNull { it.ref === panel.ref }?.let {
