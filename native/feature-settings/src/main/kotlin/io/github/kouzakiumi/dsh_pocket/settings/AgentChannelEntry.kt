@@ -28,6 +28,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 
 private fun L10n.listSeparator() = if (locale == L10nLocale.Zh || locale == L10nLocale.Ja) "、" else ", "
 
@@ -203,12 +204,16 @@ private fun rememberAgentChannels(channel: AgentChannel, detection: Int): AgentC
     val entry = channelEntry(channel)
     return key(entry) {
         val snapshot by entry.directory.collectAsState()
-        val revision by entry.invalidations.collectAsState()
         val allowed = channel.canRead()
-        LaunchedEffect(channel, detection, owner, revision, allowed) {
+        LaunchedEffect(channel, detection, owner, allowed) {
             if (allowed) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                loadAgentChannels(channel, detection = detection) {
-                    owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && entry.invalidations.value == revision
+                // Manager disposal can coincide with the login page's first composition.
+                // Observe the current revision directly, without launching once under a
+                // previous composition key and then restarting for the very same revision.
+                entry.invalidations.collectLatest { revision ->
+                    loadAgentChannels(channel, detection = detection) {
+                        owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && entry.invalidations.value == revision
+                    }
                 }
             }
         }
