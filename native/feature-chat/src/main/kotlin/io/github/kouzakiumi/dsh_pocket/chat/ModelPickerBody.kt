@@ -8,6 +8,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicTextField
@@ -59,16 +61,18 @@ internal fun ModelPickerBody(
     onSelect: (ModelSelection) -> Unit,
     onEffort: (ModelSelection) -> Unit,
     onReselect: () -> Unit,
+    onManage: (() -> Unit)?,
     interruptClose: () -> Unit,
 ) {
     val active = remember(groups, current) {
         groups.firstOrNull { it.id == current?.provider }?.models?.firstOrNull { isSameModel(current, it) }
     }
-    var channel by remember { mutableStateOf<String?>(null) }
-    val shown = groups.firstOrNull { it.id == (channel ?: active?.provider) } ?: groups.first()
+    val owner = LocalChatModelCatalog.current
+    var channel by remember(owner, sessionId) { mutableStateOf<String?>(null) }
+    val shown = groups.firstOrNull { it.id == (channel ?: current?.provider) } ?: groups.first()
     val index = remember(shown) { PickerModelIndex(shown) }
     val visible = remember(index, query) { index.visible(query) }
-    var expanded by remember(groups) { mutableStateOf(false) }
+    var expanded by remember(owner, sessionId, groups.map { it.id }) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val enabled = selecting == null && !expanded && !readOnly
     val extensions = LocalChatModelOptions.current
@@ -86,7 +90,17 @@ internal fun ModelPickerBody(
         }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = DshSheetGutter).padding(top = 8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (groups.size == 1) {
+            Text(shown.name.ifBlank { shown.id },
+                Modifier.padding(horizontal = 6.dp).testTag(ChatModelSheetTags.Provider),
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        // Preserve a search that is already being edited even when the catalog shrinks.
+        if (groups.size > 1 || shown.models.size > 6 || query.isNotEmpty()) Row(
+            Modifier.fillMaxWidth().padding(top = if (groups.size == 1) 8.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             val height = maxOf(40.dp, with(LocalDensity.current) { 19.6.sp.toDp() + 14.dp })
             ChatModelSearch(query, strings, { interruptClose(); onQueryChange(it) }, Modifier.weight(1f).height(height))
             if (groups.size > 1) {
@@ -112,7 +126,8 @@ internal fun ModelPickerBody(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
-            key(shown.id, visible) {
+            // Fresh model objects alone must not reset a user's scroll position.
+            key(owner, sessionId, shown.id, query.trim().lowercase()) {
                 val cards = remember(visible, index) {
                     visible.map { entry ->
                         val model = entry.model
@@ -122,6 +137,7 @@ internal fun ModelPickerBody(
                 }
                 ChatModelCards(cards, enabled,
                     selected = { isSameModel(current, visible[it].model) },
+                    revealSelection = query.isBlank(),
                     busy = { isSameModel(selecting, visible[it].model) },
                     onPick = { pickCard(visible[it].model) })
             }
@@ -144,6 +160,15 @@ internal fun ModelPickerBody(
                 focus.clearFocus()
                 extension = it
             }
+        }
+        if (onManage != null) TextButton(
+            onClick = { interruptClose(); focus.clearFocus(); onManage() },
+            enabled = selecting == null && !expanded,
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp).testTag(ChatModelSheetTags.Manage),
+        ) {
+            Text(strings.viewModelManageProviders, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(4.dp))
+            ChatGlyph(0xe006, size = 14, color = LocalContentColor.current)
         }
     }
 }
@@ -273,7 +298,7 @@ data class ChatModelCard(
 @Composable
 fun ChatModelCards(
     entries: List<ChatModelCard>, enabled: Boolean, selected: (Int) -> Boolean,
-    busy: (Int) -> Boolean = { false }, onPick: (Int) -> Unit,
+    busy: (Int) -> Boolean = { false }, revealSelection: Boolean = false, onPick: (Int) -> Unit,
 ) {
     val title = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 18.2.sp,
         fontWeight = FontWeight.SemiBold)
@@ -282,8 +307,11 @@ fun ChatModelCards(
     val density = LocalDensity.current
     val gap = 12.dp
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val half = with(density) { ((maxWidth - gap) / 2f - 31.dp).roundToPx() }
-        val full = with(density) { (maxWidth - 31.dp).roundToPx().coerceAtLeast(1) }
+        // Reserve the same end space for a check, an in-flight indicator, or neither.
+        val endSpace = 26.dp
+        val inset = 31.dp + endSpace
+        val half = with(density) { ((maxWidth - gap) / 2f - inset).roundToPx() }
+        val full = with(density) { (maxWidth - inset).roundToPx().coerceAtLeast(1) }
         val (columns, heights) = remember(entries, half, full, measure, title, body, density) {
             with(density) {
                 val detail = measure.measure("Ag", body, maxLines = 1).size.height.toDp() + 3.dp
@@ -317,7 +345,9 @@ fun ChatModelCards(
             if ((large || heights.size > 6) && row > 0 && next > cap) break
             viewport = next
         }
-        LazyColumn(Modifier.fillMaxWidth().height(viewport).testTag(ChatModelSheetTags.List),
+        val initialRow = if (revealSelection) (entries.indices.firstOrNull(selected) ?: 0) / columns else 0
+        val scroll = rememberLazyListState(initialFirstVisibleItemIndex = initialRow)
+        LazyColumn(Modifier.fillMaxWidth().height(viewport).testTag(ChatModelSheetTags.List), state = scroll,
             verticalArrangement = Arrangement.spacedBy(gap)) {
             items(heights.size) { row ->
                 Row(Modifier.fillMaxWidth().height(heights[row]), horizontalArrangement = Arrangement.spacedBy(gap)) {
@@ -341,7 +371,7 @@ fun ChatModelCards(
                             .semantics { contentDescription = listOfNotNull(item.label, item.description,
                                 item.id.takeUnless { it == item.label }).joinToString(", ") }
                             .padding(horizontal = 15.5.dp), contentAlignment = Alignment.CenterStart) {
-                            Column {
+                            Column(Modifier.fillMaxWidth().padding(end = endSpace)) {
                                 Text(item.label, style = title, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
                                 item.subtitle?.let {
@@ -352,6 +382,11 @@ fun ChatModelCards(
                             }
                             if (busy) CircularProgressIndicator(Modifier.size(14.dp).align(Alignment.CenterEnd),
                                 strokeWidth = 2.dp)
+                            else if (selected) Box(
+                                Modifier.align(Alignment.CenterEnd).size(20.dp).background(scheme.primary, CircleShape)
+                                    .testTag(item.tag + ":checked"),
+                                contentAlignment = Alignment.Center,
+                            ) { ChatGlyph(0xe02f, size = 13, color = scheme.onPrimary) }
                         }
                     }
                 }

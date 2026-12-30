@@ -33,6 +33,8 @@ object ChatModelSheetTags {
     const val Sheet = "chat-model-sheet"
     const val Search = "chat-model-search"
     const val SearchClear = "chat-model-search-clear"
+    const val Provider = "chat-model-provider"
+    const val Manage = "chat-model-manage"
     const val Channel = "model-channel-control"
     const val ChannelMenu = "model-channel-menu"
     const val EffortBar = "chat-model-effort-bar"
@@ -163,6 +165,7 @@ fun ChatModelSheet(
             refreshFailure = snapshot?.failure,
             sessionId = actions.sessionId,
             onReselect = dismissal::close,
+            onOpenSettings = dismissal::close,
             interruptClose = dismissal::interrupt,
             onSelect = { selection ->
                 controller.select(selection) { confirmed ->
@@ -241,6 +244,7 @@ fun NewChatModelSheet(
             onRetrySelect = {},
             onDismissActionError = { submitted = false },
             onReselect = dismissal::close,
+            onOpenSettings = dismissal::close,
             interruptClose = dismissal::interrupt,
             onEffort = { next ->
                 if (!readOnly && catalogs.accepts(shown)) {
@@ -279,7 +283,7 @@ private fun EmptyModelPicker(setup: ChatModelSetup, strings: L10n, failures: Lis
         else if (access == null) {
             Text(strings.viewModelNone, style = MaterialTheme.typography.titleMedium)
             if (failures.isEmpty()) Text(strings.viewModelKeyHint)
-            Button({ setup.open(ProviderEntry.List) }, Modifier.testTag("chat-model-manage")) {
+            Button({ setup.open(ProviderEntry.List) }, Modifier.testTag(ChatModelSheetTags.Manage)) {
                 Text(strings.viewModelManageProviders)
             }
         } else {
@@ -314,6 +318,7 @@ internal fun ChatModelSheetContent(
     refreshing: Boolean = false,
     refreshFailure: ModelRequestFailure? = null,
     allowManagement: Boolean = true,
+    onOpenSettings: () -> Unit = {},
     onRetryProjection: () -> Unit = onRetryLoad,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -492,6 +497,10 @@ internal fun ChatModelSheetContent(
                     onSelect = onSelect,
                     onEffort = onEffort,
                     onReselect = onReselect,
+                    onManage = setup?.let { owner -> {
+                        owner.open(ProviderEntry.List)
+                        onOpenSettings()
+                    } },
                     interruptClose = interruptClose,
                 )
             }

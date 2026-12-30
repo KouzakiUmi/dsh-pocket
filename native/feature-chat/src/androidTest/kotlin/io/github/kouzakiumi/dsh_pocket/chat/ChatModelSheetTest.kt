@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelSelect
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelProviderFailure
@@ -410,6 +411,79 @@ class ChatModelSheetTest {
         rule.onNodeWithTag(ChatModelSheetTags.Channel).assertDoesNotExist()
         rule.onNodeWithTag(ChatModelSheetTags.modelRow("p", "chat")).performClick()
         rule.runOnIdle { assertEquals(1, closed) }
+    }
+
+    @Test fun shortPickerNamesProviderShowsCheckAndOpensManagementWithoutProbingTheAccount() {
+        val directory = directory()
+        val events = mutableListOf<String>()
+        val setup = ChatModelSetup({ error("No setup probe on a nonempty directory") }) {
+            assertEquals(ProviderEntry.List, it)
+            events.add("providers")
+        }
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatModelSetup provides setup) {
+                    NewChatModelSheet(directory, ModelSelection("p", "chat", "low"), en,
+                        { events.add("close") }, autoDismiss = true) { error("navigation cannot select") }
+                }
+            }
+        }
+        rule.onNodeWithText(en.viewModelSelect).assertIsDisplayed()
+        rule.onNodeWithTag(ChatModelSheetTags.Provider).assertTextEquals("p")
+        rule.onNodeWithTag(ChatModelSheetTags.Search).assertDoesNotExist()
+        val current = ChatModelSheetTags.modelRow("p", "chat")
+        rule.onNodeWithTag(current).assertIsSelected()
+        rule.onNodeWithTag("$current:checked", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag(ChatModelSheetTags.Manage).performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf("providers", "close"), events) }
+    }
+
+    @Test fun missingSessionRouteShowsExactIdAndExplicitClearLeavesTheCatalogDefaultUnchecked() {
+        val available = catalog.copy(failures = emptyList())
+        val missing = ModelSelection("openai-compat", "retired-free")
+        var state by mutableStateOf(ChatModelPhase.Ready(available, missing))
+        var refreshed = 0
+        val choices = mutableListOf<ModelSelection>()
+        rule.setContent {
+            DshTheme(darkTheme = true) {
+                ChatModelSheetContent(ChatModelSheetState(phase = state), en, {}, { refreshed++ },
+                    { choices += it }, {}, {}, sessionId = "active")
+            }
+        }
+        rule.onNodeWithText("openai-compat / retired-free", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag(ChatModelSheetTags.modelRow("openai-compat", "gpt-5-mini")).assertIsNotSelected()
+        rule.onNodeWithTag(ChatModelSheetTags.Refresh).performClick()
+        rule.runOnIdle {
+            assertEquals(1, refreshed)
+            assertEquals(emptyList<ModelSelection>(), choices)
+            state = ChatModelPhase.Ready(available, null, explicitlyCleared = true)
+        }
+        rule.onNodeWithText("retired-free", substring = true).assertDoesNotExist()
+        rule.onNodeWithTag(ChatModelSheetTags.modelRow("deepseek-official", "deepseek-flash"))
+            .assertIsNotSelected().performClick()
+        rule.runOnIdle { assertEquals(listOf(available.defaultSelection), choices) }
+    }
+
+    @Test fun aCatalogRefreshPreservesScrollButSearchingStartsAtTheFirstMatch() {
+        val rows = (1..80).map { ModelInfo("p", "model-$it", "Entry $it") }
+        val group = ProviderGroup("p", "My provider", rows)
+        val choice = ModelSelection("p", "model-72")
+        var data by mutableStateOf(ModelCatalog(choice, listOf("p"), listOf(group), emptyList()))
+        var query by mutableStateOf("")
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatModelSheetContent(ChatModelSheetState(ChatModelPhase.Ready(data, choice), query), en,
+                    { query = it }, {}, { error("no write") }, {}, {})
+            }
+        }
+        fun entry(id: Int) = rule.onNodeWithTag(ChatModelSheetTags.modelRow("p", "model-$id"))
+        entry(72).assertIsSelected().assertIsDisplayed()
+        rule.onNodeWithTag(ChatModelSheetTags.List).performScrollToIndex(12)
+        entry(72).assertDoesNotExist()
+        rule.runOnIdle { data = data.copy(groups = listOf(group.copy(name = "Updated provider"))) }
+        entry(72).assertDoesNotExist()
+        rule.onNodeWithTag(ChatModelSheetTags.Search).performTextInput("Entry 1")
+        entry(1).assertIsDisplayed()
     }
 
     @Test fun reducedMotionAppliesEffortBeforeDismissing() {
