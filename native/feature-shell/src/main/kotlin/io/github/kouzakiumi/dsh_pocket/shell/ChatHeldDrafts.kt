@@ -160,6 +160,25 @@ internal class ChatDraftShelf {
 
 internal val Conversation.heldPrompts get() = shelf[id]
 
+// Reserve the original input before dispatch, but only surface it if the receipt remains unknown.
+// Other unresolved sends and manually saved drafts must stay reachable throughout the write.
+internal val Conversation.visibleHeldPrompts get() = when {
+    sendingPrompt != null -> heldPrompts.filterNot { it.attempt === sendingPrompt }
+    withdrawingPrompt != null -> heldPrompts.filterNot { it === withdrawingPrompt }
+    else -> heldPrompts
+}
+
+// Follow can confirm our exact request before the POST returns. Keep the write locked, but
+// retire its editor snapshot as soon as the bubble is on screen, even after a later HTTP error.
+internal fun Conversation.acceptSendingEcho(tray: ChatImageInput?, editorText: String): Boolean {
+    val attempt = sendingPrompt ?: return false
+    val frame = session.state.value
+    if (!attempt.observed(frame.items, frame.inbox)) return false
+    sendingPrompt = null
+    acceptReceipt(attempt, tray, editorText, fromFollow = true)
+    return true
+}
+
 internal fun Conversation.pendingPrompt(draft: ChatDraftSubmission, mode: MediaGeneration?) =
     heldPrompts.firstOrNull { it.attempt != null && it.attempt === retry && it.matches(draft, mode) }
 

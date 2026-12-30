@@ -7,7 +7,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,7 +38,7 @@ internal fun NewChatDraftActions(
     key(draft) {
         DraftShelfControls(drafts.shelf, strings, current(), hasDraft,
             empty = !hasDraft && draft.field.text.isEmpty() && draft.generation == null,
-            compact = true, current = ::current,
+            current = ::current,
             hold = { if (!draft.holdDraft(drafts, tray)) model.error = strings.chatHoldFull },
             restore = { draft.restoreHeld(drafts.shelf, it, tray) })
     }
@@ -49,7 +48,7 @@ internal fun NewChatDraftActions(
 @Composable
 internal fun ChatDraftShelfBar(
     model: ChatHostModel, chat: Conversation, frame: NativeChatFrame, editor: ExtensionEditor,
-    tray: ChatImageInput, strings: L10n, available: Boolean, canRefresh: Boolean, compact: Boolean = false,
+    tray: ChatImageInput, strings: L10n, available: Boolean, canRefresh: Boolean,
 ) {
     val hasText by remember(editor) { derivedStateOf { editor.field?.text?.isNotBlank() == true } }
     val hasDraft = hasText || chat.restoredQuote != null || tray.attachments.isNotEmpty()
@@ -58,7 +57,7 @@ internal fun ChatDraftShelfBar(
         !tray.busy && editor.field?.text?.toString() == chat.draft
     DraftShelfControls(chat.shelf, strings, enabled, hasDraft,
         empty = !hasDraft && editor.field?.text?.isEmpty() == true && chat.generation == null,
-        compact = compact, current = ::current,
+        current = ::current,
         hold = { if (!chat.holdDraft(tray)) model.error = strings.chatHoldFull },
         restore = { chat.restoreHeld(it, tray) }, chat = chat, frame = frame,
         checkDelivery = if (!canRefresh) null else ({
@@ -74,32 +73,20 @@ internal fun ChatDraftShelfBar(
 @Composable
 private fun DraftShelfControls(
     shelf: ChatDraftShelf, strings: L10n, enabled: Boolean, hasDraft: Boolean, empty: Boolean,
-    compact: Boolean, current: () -> Boolean, hold: () -> Unit, restore: (HeldPrompt) -> Boolean,
+    current: () -> Boolean, hold: () -> Unit, restore: (HeldPrompt) -> Boolean,
     chat: Conversation? = null, frame: NativeChatFrame? = null, checkDelivery: (() -> Unit)? = null,
 ) {
-    val rows = shelf[chat?.id]
+    val rows = chat?.visibleHeldPrompts ?: shelf[null]
     if (!hasDraft && rows.isEmpty()) return
     var show by remember(chat, rows.isEmpty()) { mutableStateOf(false) }
     var deleting by remember(chat, rows.isEmpty()) { mutableStateOf<HeldPrompt?>(null) }
     val recent = rows.lastOrNull { it.uncertain } ?: rows.lastOrNull()
-    val label = recent?.let {
-        val count = it.label(strings, chat?.busy == true) + " (" + rows.size + ")"
-        if (chat == null) count else count + " · " + it.preview
+    if (recent != null) {
+        val label = recent.label(strings, chat?.busy == true) + " (" + rows.size + ")"
+        ChatComposerAction(label, null, Modifier.testTag("chat-held"), alert = recent.uncertain) { show = true }
     }
-    fun save() { if (current()) hold() }
-    if (compact) {
-        if (hasDraft) ChatComposerAction(strings.chatHoldDraft, null, Modifier.testTag("chat-hold"), enabled, onClick = ::save)
-        if (label != null) ChatComposerAction(label, null, Modifier.testTag("chat-held")) { show = true }
-    } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.End) {
-        if (label != null) {
-            TextButton(onClick = { show = true }, modifier = Modifier.weight(1f).testTag("chat-held")) {
-                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (hasDraft) TextButton(enabled = enabled, modifier = Modifier.testTag("chat-hold"), onClick = ::save) {
-            Text(strings.chatHoldDraft)
-        }
+    if (hasDraft) ChatComposerAction(strings.chatHoldDraft, null, Modifier.testTag("chat-hold"), enabled) {
+        if (current()) hold()
     }
     if (!show || rows.isEmpty()) return
     val target = deleting?.takeIf { it in rows }

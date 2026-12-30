@@ -369,7 +369,11 @@ class ChatQueueTest {
         assertFalse(held.observed(listOf(UserChatItem(1, 0, "/hello", emptyList(), emptyList(),
             "unrelated", messageId = "item")), emptyList()))
         assertTrue(held.uncertain)
-        val echo = UserChatItem(1, 0, "/hello", emptyList(), emptyList(), "sent-item")
+        fun received(id: String, kind: String = "user") = UserChatItem(1, 0, "/hello", emptyList(), emptyList(), id, kind)
+        val echo = received("sent-item")
+        assertTrue(source.inTranscript(listOf(echo)))
+        assertFalse(source.inTranscript(listOf(received("other"))))
+        assertFalse(source.inTranscript(listOf(received("sent-item", "injected"))))
         assertTrue(held.observed(listOf(echo), emptyList()))
         held.removed()
         assertTrue(held.restorable(emptyList(), emptyList()))
@@ -389,6 +393,13 @@ class ChatQueueTest {
                     assertTrue(chat.trackPrompt(draft, null, null, it))
                 }
                 val previous = start()
+                val saved = HeldPrompt(draft, null)
+                assertTrue(chat.shelf.add(chat.id, saved))
+                chat.sendingPrompt = previous
+                assertEquals(listOf(saved), chat.visibleHeldPrompts)
+                chat.sendingPrompt = null
+                assertEquals(2, chat.visibleHeldPrompts.size)
+                chat.shelf.remove(chat.id, saved)
                 assertSame(previous, chat.pendingPrompt(draft, null)?.attempt)
                 chat.detachPending()
                 chat.draft = "B"

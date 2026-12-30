@@ -64,6 +64,7 @@ class NativeChatDeviceTest {
     }
 
     private val prompts = LinkedBlockingQueue<JSONObject>()
+    private val delayedPromptReceipts = LinkedBlockingQueue<java.util.concurrent.CountDownLatch>()
     private val loseNextPromptReceipt = AtomicBoolean()
     private val refuseNextPrompt = AtomicBoolean()
     private val nextMainReceipt = LinkedBlockingQueue<JSONObject>()
@@ -494,6 +495,7 @@ class NativeChatDeviceTest {
                             replies.add(rpc.getJSONObject("payload").getJSONObject("args"))
                             false
                         }
+                        "/api/commands/list" -> JSONArray()
                         "/api/session/prompt" -> {
                             val submitted = rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
                             if (submitted.optString("sessionId") == "shared") draftSent.set(true)
@@ -501,6 +503,9 @@ class NativeChatDeviceTest {
                                 host.modelAtPrompt.add(host.picks[submitted.getString("sessionId")]?.optString("model").orEmpty())
                             }
                             prompts.add(submitted)
+                            delayedPromptReceipts.poll()?.let { release ->
+                                check(release.await(20, java.util.concurrent.TimeUnit.SECONDS))
+                            }
                             if (refuseNextPrompt.getAndSet(false)) {
                                 val refusal = JSONObject().put("ok", false).put("error",
                                     JSONObject().put("code", "session/agent-busy").put("message", "busy"))
@@ -2293,6 +2298,55 @@ class NativeChatDeviceTest {
         assertEquals("intentional", take(prompts).getJSONArray("content").getJSONObject(0).getString("text"))
     }
 
+    @Test fun theFirstExactEchoRetiresTheSendingDraftWithoutAlsoShowingAPendingReceipt() = withMainChat(1) {
+        val reader = take(followStreams)
+        val field = node("composer-field")
+        fun send(body: String, queued: Boolean) {
+            val release = java.util.concurrent.CountDownLatch(1)
+            delayedPromptReceipts.add(release)
+            try {
+                field.performTextReplacement(body)
+                enabledNode("composer-primary").performSemanticsAction(SemanticsActions.OnClick)
+                val sent = take(prompts)
+                assertEquals(body, sent.getJSONArray("content").getJSONObject(0).getString("text"))
+                node("chat-hold").assertIsNotEnabled()
+                compose.onNodeWithTag("chat-held").assertDoesNotExist()
+                field.assert(hasText(body))
+                val message = JSONObject().put("role", "user").put("id", if (queued) "queued" else "posted")
+                    .put("source", JSONObject().put("kind", "user").put("rpcId", sent.getString("requestId")))
+                    .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", body)))
+                if (queued) sendLogRecord(reader, "agent/inbox/spliced", JSONObject().put("target", "next-turn")
+                    .put("start", 0).put("removedCount", 0).put("inserted", JSONArray().put(message)))
+                else sendLogRecord(reader, "user/message", message)
+                compose.waitUntil(5_000) { gone("chat-hold") }
+                field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+                compose.onNodeWithTag("chat-held").assertDoesNotExist()
+                if (queued) {
+                    node("chat-queue").assert(hasText("(1)", substring = true) and hasText(body, substring = true).not())
+                    node("chat-pending-bubble-body").assertExists()
+                }
+                compose.onAllNodesWithText(body, substring = true).assertCountEquals(1)
+                field.performTextReplacement("edited before receipt")
+                node("chat-hold").assertIsNotEnabled()
+                if (queued) {
+                    // Consumption and the inbox splice are independent events.
+                    sendLogRecord(reader, "user/message", message)
+                    compose.waitUntil(5_000) { gone("chat-queue") && gone("chat-pending-bubble-body") }
+                    compose.onAllNodesWithText(body, substring = true).assertCountEquals(1)
+                    sendLogRecord(reader, "agent/inbox/spliced", JSONObject().put("target", "next-turn")
+                        .put("start", 0).put("removedCount", 1).put("inserted", JSONArray()))
+                }
+            } finally {
+                release.countDown()
+            }
+            enabledNode("chat-hold").assertExists()
+            field.assert(hasText("edited before receipt"))
+            assertTrue(prompts.isEmpty())
+        }
+        send("ordinary text", queued = false)
+        send("/workspace/readme", queued = true)
+    }
+
     @Test fun checkingDeliveryFromTheTrayClearsTheUneditedDraftOnTheFirstSnapshot() = withMainChat(2) {
         take(followStreams)
         loseNextPromptReceipt.set(true)
@@ -2302,6 +2356,7 @@ class NativeChatDeviceTest {
         assertEquals("main", request.getString("sessionId"))
         enabledNode("chat-hold").assertExists()
         node("composer-field").assert(hasText("lost"))
+        node("chat-held").assert(hasText("(1)", substring = true) and hasText("lost", substring = true).not())
         enabledNode("composer-primary").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertTrue(prompts.isEmpty())
@@ -2365,9 +2420,9 @@ class NativeChatDeviceTest {
             .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", body)))
         sendLogRecord(reader, "agent/inbox/spliced", JSONObject().put("target", "next-turn").put("start", 0)
             .put("removedCount", 0).put("inserted", JSONArray().put(message(first, "older"))))
-        node("chat-queue").assertExists()
+        node("chat-queue").assert(hasText("older", substring = true).not())
         node("composer-field").assert(hasText("latest"))
-        node("chat-held").assert(hasText("latest", substring = true))
+        node("chat-held").assert(hasText("(1)", substring = true) and hasText("latest", substring = true).not())
         sendLogRecord(reader, "user/message", message(latest, "latest"))
         compose.waitUntil(10_000) { gone("chat-held") && gone("chat-hold") }
         node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
@@ -2457,7 +2512,12 @@ class NativeChatDeviceTest {
         compose.waitUntil(10_000) {
             compose.onAllNodes(hasTestTag("composer-field") and hasText("queued text")).fetchSemanticsNodes().isNotEmpty()
         }
-        node("chat-held").assert(hasText("new text", substring = true))
+        node("chat-held").assert(hasText("(1)", substring = true) and hasText("new text", substring = true).not())
+        node("chat-held").performSemanticsAction(SemanticsActions.OnClick)
+        node("chat-held-restore-0").assertIsNotEnabled()
+        compose.onNodeWithText("new text").assertExists()
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        compose.waitUntil(10_000) { gone("chat-held-restore-0") }
         assertTrue(prompts.isEmpty() && queueUpdates.isEmpty())
     }
 

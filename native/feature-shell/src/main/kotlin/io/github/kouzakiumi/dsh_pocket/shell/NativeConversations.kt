@@ -3337,11 +3337,11 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                     voice.phase == io.github.kouzakiumi.dsh_pocket.settings.VoicePhase.Idle
                 // Pending receipts must stay visible even if the quick actions are scrolled away.
                 val compactShelf = actions != null && !frame.running && frame.inbox.isEmpty() &&
-                    chat.queuedRecovery.isEmpty() && chat.heldPrompts.none { it.uncertain }
+                    chat.queuedRecovery.isEmpty() && chat.visibleHeldPrompts.none { it.uncertain }
                 if (actions != null && !frame.running) ComposerExtensions(chat, strings, openPlugins,
                     draftActions = if (!compactShelf) null else ({
                         ChatDraftShelfBar(model, chat, frame, editor, images, strings,
-                            available = draftAvailable, canRefresh = false, compact = true)
+                            available = draftAvailable, canRefresh = false)
                     }))
                 ComposerCandidates(candidates, model, chat, editor.field, strings, query, catalog,
                     actions != null && generation == null && !chat.busy && manualRequests.isEmpty() && !callOpen) { name ->
@@ -3360,14 +3360,16 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                         TextButton(onClick = { chat.generation = null }, enabled = !chat.busy) { Text(strings.mediaModeExit) }
                     }
                 }
-                if (!compactShelf) ChatDraftShelfBar(model, chat, frame, editor, images, strings,
-                    available = draftAvailable, canRefresh = requests.isEmpty() && continued.isEmpty() &&
-                        frame.phase != Phase.SIGN_IN_REQUIRED && frame.phase != Phase.LOADING)
-                if (actions != null && (frame.inbox.isNotEmpty() || chat.queuedRecovery.isNotEmpty())) key(chat, actions) {
-                    ChatQueue(model, chat, frame, actions, strings, images = images, canRestore = {
-                        draftAvailable && editor.field?.text?.isEmpty() == true &&
-                            !images.busy && images.attachments.isEmpty() && chat.generation == null
-                    })
+                if (!compactShelf) ChatComposerActions {
+                    ChatDraftShelfBar(model, chat, frame, editor, images, strings,
+                        available = draftAvailable, canRefresh = requests.isEmpty() && continued.isEmpty() &&
+                            frame.phase != Phase.SIGN_IN_REQUIRED && frame.phase != Phase.LOADING)
+                    if (actions != null && (frame.inbox.isNotEmpty() || chat.queuedRecovery.isNotEmpty())) key(chat, actions) {
+                        ChatQueue(model, chat, frame, actions, strings, images = images, canRestore = {
+                            draftAvailable && editor.field?.text?.isEmpty() == true &&
+                                !images.busy && images.attachments.isEmpty() && chat.generation == null
+                        })
+                    }
                 }
             },
             reader = if (actions == null || !front || callOpen) null else ChatReaderSource(

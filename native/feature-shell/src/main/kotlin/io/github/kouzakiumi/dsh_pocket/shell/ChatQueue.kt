@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerAction
 import io.github.kouzakiumi.dsh_pocket.chat.ChatImageInput
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPendingPrompt
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPendingPromptHandlers
@@ -110,9 +111,12 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
     val quoteState = rememberUpdatedState(LocalChatQuote.current)
     val availableState = rememberUpdatedState(canRestore)
     val context = LocalContext.current
-    val recovery = chat.queuedRecovery
-    val queue = remember(frame.inbox, recovery) {
-        frame.inbox.filterNot { queued -> recovery.any { it.source.id == queued.id } }
+    val recovery = remember(chat.queuedRecovery, frame.inbox, frame.artifactLog ?: frame.items) {
+        chat.queuedRecovery.filterNot { it.delivered(frame.items, frame.inbox) }
+    }
+    val queue = remember(frame.inbox, recovery, frame.artifactLog ?: frame.items) {
+        // A durable user message can beat the inbox removal. Do not show it as still withdrawable.
+        frame.inbox.filterNot { queued -> queued.inTranscript(frame.items) || recovery.any { it.source.id == queued.id } }
     }
     val first = queue.firstOrNull()
     // Capabilities belong to one live registration, including reconnects on the same carrier.
@@ -289,6 +293,7 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                                 model.error = strings.chatHoldFull
                                 return@submit
                             }
+                            chat.withdrawingPrompt = kept
                             try {
                                 actions.commands.removeQueueItem(target.id)
                             } catch (e: Exception) {
@@ -299,6 +304,8 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                                 if (e !is DshRemoteException || e.code != "session/queue-item-not-found") throw e
                                 if (model.selection === chat && chat.owns(actions)) model.error = strings.stateChatUndoTooLate
                                 return@submit
+                            } finally {
+                                chat.withdrawingPrompt = null
                             }
                             if (kept != null) chat.shelf.removed(chat.id, kept)
                             if (model.selection !== chat || !chat.owns(actions)) return@submit
@@ -317,13 +324,10 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
         return
     }
 
-    // Batch management entry stays above the composer; prompts themselves render inline.
-    TextButton(onClick = { showQueue = true }, modifier = Modifier.fillMaxWidth().testTag("chat-queue")) {
-        val preview = remember(first, held, strings) { held?.preview ?: first?.preview(strings).orEmpty() }
-        val status = if (held != null) recoveryLabel else label(checkNotNull(first))
-        Text(status + " (" + (queue.size + recovery.size) + ") · " + preview,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
+    // The bubbles already show each prompt and its delivery mode. Keep batch editing one tap away.
+    val status = if (held != null) recoveryLabel else strings.chatQueue
+    ChatComposerAction(status + " (" + (queue.size + recovery.size) + ")", 0xe018,
+        Modifier.testTag("chat-queue"), alert = held != null && !chat.movingQueue && !chat.stopping) { showQueue = true }
 
     if (showQueue) {
         DshBottomSheet(onDismissRequest = { showQueue = false }, title = strings.chatQueue) {
