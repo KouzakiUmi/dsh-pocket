@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAccountQuota
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
@@ -195,15 +196,31 @@ class AgentAccountQuotaTest {
 
     @Test fun diskQuotaSnapshotServesWarmOpenWithZeroRpc() = runBlocking {
         io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore.clearMemory()
-        val prefs = mutableMapOf<String, String>()
+        val prefs = object : PrefsStore {
+            val values = mutableMapOf<String, String>()
+            override fun string(key: String) = values[key]
+            override fun putString(key: String, value: String): Boolean {
+                values[key] = value
+                return true
+            }
+            override fun remove(key: String) = values.remove(key) != null
+            override fun contains(key: String) = key in values
+            override fun keys() = values.keys
+            override fun value(key: String) = error("unexpected read")
+            override fun snapshot() = error("unexpected snapshot")
+            override fun boolean(key: String) = error("unexpected read")
+            override fun long(key: String) = error("unexpected read")
+            override fun double(key: String) = error("unexpected read")
+            override fun stringList(key: String) = error("unexpected read")
+            override fun putBoolean(key: String, value: Boolean) = error("unexpected write")
+            override fun putLong(key: String, value: Long) = error("unexpected write")
+            override fun putDouble(key: String, value: Double) = error("unexpected write")
+            override fun putStringList(key: String, value: List<String>) = error("unexpected write")
+            override fun clear() = error("unexpected clear")
+            override fun changes(keys: Set<String>?) = error("unexpected listener")
+        }
         val now = Instant.now()
-        val store = io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore(
-            hostKey = "local.local",
-            readPref = { prefs[it] },
-            writePref = { k, v -> prefs[k] = v; true },
-            io = kotlinx.coroutines.Dispatchers.Unconfined,
-            nowMs = { now.toEpochMilli() },
-        )
+        val store = io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore(prefs, "local.local")
         val saved = AgentAccountQuota(
             AgentAccountQuota.Status.Reported,
             listOf(AgentAccountQuota.Bucket("codex", emptyList(), "5.5", false)),
