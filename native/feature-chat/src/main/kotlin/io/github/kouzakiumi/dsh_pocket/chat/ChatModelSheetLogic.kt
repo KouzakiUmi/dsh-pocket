@@ -77,6 +77,8 @@ sealed interface ChatModelPhase {
         val catalog: ModelCatalog,
         val currentSelection: ModelSelection?,
         val projection: Projection = Projection.Read,
+        /** A live clear must not turn the deployment default into a checked session override. */
+        val explicitlyCleared: Boolean = false,
     ) : ChatModelPhase
 
     enum class Projection { Pending, Read, Failed }
@@ -240,9 +242,23 @@ internal class ChatModelSheetController(
     private var projectionJob: Job? = null
     private var selectJob: Job? = null
     private var shown: ChatModelCatalog.Snapshot? = null
+    private val openingLive = gateway.liveModel
+    private var observedLive = openingLive
 
     private fun accepts(snapshot: ChatModelCatalog.Snapshot?) =
         shared == null || (snapshot != null && shared.accepts(snapshot))
+
+    /** Apply only fresh follow/control events, never the flow's initial replay over a newer RPC. */
+    fun observeLiveModel(live: SessionModelSnapshot?) {
+        if (cancelled || live == null || live === observedLive || live !== gateway.liveModel ||
+            shared?.ownsLogin() == false) return
+        observedLive = live
+        _state.update { state ->
+            val ready = state.phase as? ChatModelPhase.Ready ?: return@update state
+            state.copy(phase = ready.copy(currentSelection = live.selection, projection = ChatModelPhase.Projection.Read,
+                explicitlyCleared = live.selection == null))
+        }
+    }
 
     private suspend fun observeCatalog(catalogs: ChatModelCatalog) {
         catalogs.state.collectLatest { snapshot ->
@@ -256,13 +272,25 @@ internal class ChatModelSheetController(
             val previous = _state.value.phase as? ChatModelPhase.Ready
             val catalog = snapshot.catalog
             when {
-                snapshot.loading -> if (previous == null || catalog == null) {
+                !catalogs.ownsLogin() || snapshot.loading && catalog == null ->
                     _state.update { it.copy(phase = ChatModelPhase.Loading) }
-                }
                 catalog == null -> _state.update { it.copy(phase = ChatModelPhase.Error(snapshot.failure)) }
+                snapshot.loading || snapshot.failure != null -> {
+                    // Reopening mid-refresh may be the first frame of this controller.
+                    shown = snapshot
+                    val cached = previous?.copy(catalog = catalog) ?: openingPhase(catalog)
+                    _state.update { it.copy(phase = cached) }
+                }
                 else -> if (catalogs.accepts(snapshot)) showCatalog(catalog, previous, snapshot)
             }
         }
+    }
+
+    private fun openingPhase(catalog: ModelCatalog): ChatModelPhase.Ready {
+        val live = gateway.liveModel
+        val selection = if (live != null && live !== openingLive) live.selection else initialSelection ?: live?.selection
+        return ChatModelPhase.Ready(catalog, selection, ChatModelPhase.Projection.Pending,
+            explicitlyCleared = selection == null && live != null)
     }
 
     private fun showCatalog(
@@ -274,9 +302,10 @@ internal class ChatModelSheetController(
         val confirming = _state.value.pendingRetry is ChatModelStep.Confirm
         val needsRead = !confirming && catalog.groups.isNotEmpty() && _state.value.selecting == null &&
             (previous == null || previous.catalog.groups.isEmpty() || previous.projection != ChatModelPhase.Projection.Read)
-        val phase = ChatModelPhase.Ready(
-            catalog, if (previous == null && !confirming) initialSelection else previous?.currentSelection,
-            when {
+        val base = previous ?: if (confirming) ChatModelPhase.Ready(catalog, null) else openingPhase(catalog)
+        val phase = base.copy(
+            catalog = catalog,
+            projection = when {
                 needsRead -> ChatModelPhase.Projection.Pending
                 previous != null -> previous.projection
                 confirming -> ChatModelPhase.Projection.Failed
@@ -291,6 +320,7 @@ internal class ChatModelSheetController(
         val generation = selectGeneration
         projectionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val before = gateway.liveModel
+            observedLive = before
             var failed = false
             val read = try {
                 gateway.readModelSelection()?.takeIf { it.provider.isNotBlank() && it.model.isNotBlank() }
@@ -303,9 +333,10 @@ internal class ChatModelSheetController(
             if (!isActive || cancelled || generation != selectGeneration || !accepts(snapshot)) return@launch
             val newer = gateway.liveModel?.takeIf { it !== before }
             val resolved = when {
-                newer != null -> ChatModelPhase.Ready(catalog, newer.selection)
+                newer != null -> ChatModelPhase.Ready(catalog, newer.selection, explicitlyCleared = newer.selection == null)
                 failed -> phase.copy(projection = ChatModelPhase.Projection.Failed)
-                else -> ChatModelPhase.Ready(catalog, read ?: phase.currentSelection)
+                read != null -> ChatModelPhase.Ready(catalog, read)
+                else -> phase.copy(projection = ChatModelPhase.Projection.Read)
             }
             _state.update { it.copy(phase = resolved) }
             // Neither the initial hint nor the catalog default is a Host observation.
@@ -387,10 +418,11 @@ internal class ChatModelSheetController(
             fun current() = isActive && !cancelled && gen == selectGeneration && shared?.ownsLogin() != false
             try {
                 if (!current() || step is ChatModelStep.Write && !accepts(snapshot)) return@launch
+                val before = gateway.liveModel
+                observedLive = before
                 val confirmation = when (step) {
                     is ChatModelStep.Confirm -> step
                     is ChatModelStep.Write -> {
-                        val previous = gateway.liveModel
                         val result = try {
                             gateway.setModelResult(selection.provider, selection.model, selection.reasoningEffort)
                         } catch (cancel: CancellationException) {
@@ -420,12 +452,11 @@ internal class ChatModelSheetController(
                         }
                         // Only an explicit Host receipt can retire the first-send choice
                         // before confirmation. A read-only retry never repeats this step.
-                        if (result.selectedReported) onAccepted(ChatModelReading(result.selected, previous))
+                        if (result.selectedReported) onAccepted(ChatModelReading(result.selected, before))
                         if (!current()) return@launch
                         ChatModelStep.Confirm(result.selected, result.selectedReported)
                     }
                 }
-                val before = gateway.liveModel
                 val outcome = readConfirmation(confirmation)
                 if (!current()) return@launch
                 // A different follow/control snapshot arrived while this read was in flight.
@@ -440,6 +471,7 @@ internal class ChatModelSheetController(
                     state.copy(
                         phase = ready?.copy(
                             currentSelection = actual,
+                            explicitlyCleared = newer != null && actual == null,
                             projection = if (actual == null && newer == null) ChatModelPhase.Projection.Failed
                                 else ChatModelPhase.Projection.Read,
                         ) ?: state.phase,

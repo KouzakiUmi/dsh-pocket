@@ -195,6 +195,35 @@ class ChatModelSheetLogicTest {
     }
 
     @Test(timeout = 10_000)
+    fun liveModelAfterProjectionMovesTheCheckAndClearNeverRestoresTheCatalogDefault() = runBlocking {
+        val selected = checkNotNull(sampleCatalog.defaultSelection)
+        val other = ModelSelection(pro.provider, pro.id)
+        val old = SessionModelSnapshot(1, other)
+        val gateway = FakeGateway(onListModels = { sampleCatalog }, onReadSelection = { selected })
+        gateway.liveModel = old
+        val sheet = ChatModelSheetController(gateway, this, initialSelection = other)
+        sheet.load()
+        sheet.state.first { (it.phase as? ChatModelPhase.Ready)?.currentSelection == selected }
+        fun phase() = sheet.state.value.phase as ChatModelPhase.Ready
+        sheet.observeLiveModel(old)
+        assertEquals(selected, phase().currentSelection)
+        sheet.updateQuery("keep")
+        val next = SessionModelSnapshot(2, other)
+        gateway.liveModel = next
+        sheet.observeLiveModel(next)
+        assertEquals(other, phase().currentSelection)
+        gateway.liveModel = SessionModelSnapshot(3, null)
+        sheet.observeLiveModel(gateway.liveModel)
+        sheet.observeLiveModel(next)
+        assertTrue(phase().explicitlyCleared)
+        assertNull(phase().currentSelection)
+        assertEquals("keep", sheet.state.value.query)
+        assertEquals(1, gateway.readCalls)
+        assertTrue(gateway.setCalls.isEmpty())
+        sheet.cancel()
+    }
+
+    @Test(timeout = 10_000)
     fun stalledProjectionDoesNotHideRowsOrUndoAConfirmedSelection() = runBlocking {
         for (shared in listOf(false, true)) {
             val gate = CompletableDeferred<ModelSelection?>()

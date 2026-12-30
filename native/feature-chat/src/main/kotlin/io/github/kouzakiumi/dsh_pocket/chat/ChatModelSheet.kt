@@ -25,6 +25,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 /** Stable test tags for [ChatModelSheet] Compose UI regressions. */
@@ -95,9 +96,6 @@ private fun rememberPickerDismissal(owner: Any, onDismiss: () -> Unit): PickerDi
     return dismissal
 }
 
-private val ChatModelSheetState.picking: Boolean
-    get() = (phase as? ChatModelPhase.Ready)?.catalog?.groups?.any { it.models.isNotEmpty() } == true
-
 /**
  * Pure Compose model-selection bottom sheet wired to a single [SessionActions] generation.
  *
@@ -137,6 +135,7 @@ fun ChatModelSheet(
 
     LaunchedEffect(controller) {
         controller.load()
+        actions.currentModel.collect { controller.observeLiveModel(it) }
     }
     DisposableEffect(controller) {
         onDispose {
@@ -150,7 +149,7 @@ fun ChatModelSheet(
             dismissal.close()
         },
         modifier = modifier.testTag(ChatModelSheetTags.Sheet),
-        title = strings.viewModelSelect.takeUnless { state.picking },
+        title = strings.viewModelSelect,
         closeContentDescription = strings.commonClose,
     ) {
         ChatModelSheetContent(
@@ -159,8 +158,9 @@ fun ChatModelSheet(
             onQueryChange = controller::updateQuery,
             onRetryLoad = controller::load,
             onRetryProjection = controller::retryProjection,
-            readOnly = snapshot?.loading == true,
+            readOnly = snapshot?.loading == true || snapshot?.catalog != null && snapshot.failure != null,
             refreshing = snapshot?.loading == true,
+            refreshFailure = snapshot?.failure,
             sessionId = actions.sessionId,
             onReselect = dismissal::close,
             interruptClose = dismissal::interrupt,
@@ -221,13 +221,15 @@ fun NewChatModelSheet(
     val state = ChatModelSheetState(phase, query)
     DshBottomSheet(
         onDismissRequest = dismissal::close, modifier = Modifier.testTag(ChatModelSheetTags.Sheet),
-        title = strings.viewModelSelect.takeUnless { state.picking }, closeContentDescription = strings.commonClose,
+        title = strings.viewModelSelect, closeContentDescription = strings.commonClose,
     ) {
         ChatModelSheetContent(
             if (submitted) state.copy(actionError = saveError) else state,
             strings, { query = it }, catalogs::retry,
-            readOnly = readOnly || shown.loading,
+            readOnly = readOnly || shown.loading || shown.catalog != null && shown.failure != null,
             refreshing = shown.loading,
+            refreshFailure = shown.failure,
+            allowManagement = autoDismiss,
             useCatalogDefault = autoDismiss,
             onSelect = {
                 if (!readOnly && catalogs.accepts(shown)) {
@@ -310,6 +312,8 @@ internal fun ChatModelSheetContent(
     readOnly: Boolean = false,
     useCatalogDefault: Boolean = true,
     refreshing: Boolean = false,
+    refreshFailure: ModelRequestFailure? = null,
+    allowManagement: Boolean = true,
     onRetryProjection: () -> Unit = onRetryLoad,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -421,12 +425,18 @@ internal fun ChatModelSheetContent(
 
             is ChatModelPhase.Ready -> {
                 val groups = remember(phase.catalog.groups) { pickerGroups(phase.catalog.groups) }
-                val setup = LocalChatModelSetup.current
+                val setup = LocalChatModelSetup.current?.takeIf { allowManagement }
                 if (refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
                 val projectionFailed = phase.projection == ChatModelPhase.Projection.Failed
                 val providerFailed = phase.catalog.failures.isNotEmpty()
                 val offerProjectionRefresh = projectionFailed && confirmation == null
-                if (providerFailed || offerProjectionRefresh) {
+                val missing = phase.currentSelection?.takeIf { current ->
+                    !refreshing && refreshFailure == null && !projectionFailed &&
+                        phase.projection == ChatModelPhase.Projection.Read &&
+                        groups.none { group -> group.models.any { isSameModel(current, it) } } &&
+                        phase.catalog.failures.none { it.provider == current.provider }
+                }
+                if (providerFailed || offerProjectionRefresh || refreshFailure != null || missing != null) {
                     // The host error may contain a private endpoint or an upstream response.
                     val names = phase.catalog.failures.joinToString(limit = 2, truncated = "…") {
                         it.name.ifBlank { it.provider }
@@ -435,26 +445,28 @@ internal fun ChatModelSheetContent(
                         message = listOfNotNull(
                             "${strings.engineProviderReadFailed} · $names".takeIf { providerFailed },
                             strings.sessionModelUnknown.takeIf { offerProjectionRefresh },
+                            refreshFailure?.message(strings),
+                            missing?.let { "${it.provider} / ${it.model} · ${strings.engineNewChatDefaultsSelectionUnavailable}" },
                         ).joinToString("\n"),
                         containerColor = dshColors.warningContainer,
                         contentColor = dshColors.onWarningContainer,
                         iconTint = dshColors.warning,
                         actionLabel = strings.pluginsRefresh,
                         actionTag = ChatModelSheetTags.Refresh,
-                        actionEnabled = !busy,
-                        onAction = if (providerFailed) onRetryLoad else onRetryProjection,
+                        actionEnabled = !busy || refreshFailure != null && !refreshing && state.selecting == null,
+                        onAction = if (providerFailed || refreshFailure != null || missing != null) onRetryLoad else onRetryProjection,
                         modifier = Modifier.padding(horizontal = DshSheetGutter, vertical = DshSpace.xs)
                             .then(if (groups.isEmpty()) Modifier.testTag(ChatModelSheetTags.ProviderFailure) else Modifier),
                     )
                 }
                 if (groups.isEmpty()) {
-                    if (phase.catalog.failures.isEmpty()) {
+                    if (phase.catalog.failures.isEmpty() && refreshFailure == null && missing == null && !offerProjectionRefresh) {
                         TextButton(onRetryLoad, Modifier.align(Alignment.CenterHorizontally)
                             .testTag(ChatModelSheetTags.Refresh), enabled = !busy) {
                             Text(strings.pluginsRefresh)
                         }
                     }
-                    if (refreshing) return@Column
+                    if (refreshing || refreshFailure != null) return@Column
                     if (setup != null) EmptyModelPicker(setup, strings, phase.catalog.failures)
                     else Column(Modifier.fillMaxWidth().padding(DshSheetGutter).testTag(ChatModelSheetTags.Empty),
                         horizontalAlignment = Alignment.CenterHorizontally) {
@@ -465,7 +477,9 @@ internal fun ChatModelSheetContent(
                 ModelPickerBody(
                     groups = groups,
                     // A Bot with no model must still be able to save the host default explicitly.
-                    current = phase.currentSelection ?: phase.catalog.defaultSelection.takeIf { useCatalogDefault && !projectionFailed },
+                    current = phase.currentSelection ?: phase.catalog.defaultSelection.takeIf {
+                        useCatalogDefault && !projectionFailed && !phase.explicitlyCleared
+                    },
                     // A provisional highlight must not make tapping the actual target a no-op.
                     canReselect = confirmation == null &&
                         (phase.currentSelection != null || phase.projection == ChatModelPhase.Projection.Read),

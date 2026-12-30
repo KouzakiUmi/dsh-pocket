@@ -988,6 +988,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     if (selection == null) {
                         source.catalog.invalidate()
                         refreshDraftModels = true
+                    } else {
+                        // Retire even an in-flight selection/readback when a new grant reuses this carrier.
+                        // The active chat observes the replacement catalog and starts its own read.
+                        source.replaceCatalog()
                     }
                     awaitWorkspace(source)
                 }

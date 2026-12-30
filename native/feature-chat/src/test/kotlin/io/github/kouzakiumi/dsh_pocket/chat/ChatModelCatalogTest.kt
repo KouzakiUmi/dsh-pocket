@@ -276,6 +276,47 @@ class ChatModelCatalogTest {
         sheet.cancel()
     }
 
+    @Test(timeout = 10_000) fun reopeningDuringRefreshKeepsRowsUntilDeniedWithoutAllowingAStaleWrite() = runBlocking {
+        val slow = CompletableDeferred<Unit>()
+        var calls = 0
+        val catalogs = ChatModelCatalog(this) {
+            when (++calls) {
+                1 -> rows("Known")
+                2 -> { slow.await(); throw DshHttpException(503, "temporary") }
+                else -> throw DshHttpException(403, "access revoked")
+            }
+        }
+        catalogs.start()
+        val known = catalogs.state.first { !it.loading }
+        catalogs.refresh()
+        val session = Session("one")
+        val opened = ChatModelSheetController(session, this, catalogs, initialSelection = choice)
+        try {
+            opened.load()
+            val cached = opened.state.first { it.phase is ChatModelPhase.Ready }.phase as ChatModelPhase.Ready
+            assertSame(known.catalog, cached.catalog)
+            assertEquals(choice, cached.currentSelection)
+            opened.updateQuery("known")
+            opened.select(choice) { fail() }
+            slow.complete(Unit)
+            val offline = catalogs.state.first { !it.loading }
+            assertEquals(ModelRequestFailure.Unavailable, offline.failure)
+            assertSame(known.catalog, offline.catalog)
+            assertFalse(catalogs.accepts(offline))
+            opened.select(choice) { fail() }
+            opened.load()
+            opened.state.first { it.phase is ChatModelPhase.Error }
+            assertNull(catalogs.state.value.catalog)
+            assertEquals(ModelRequestFailure.Refused, catalogs.state.value.failure)
+            assertEquals(3, calls)
+            assertEquals(0, session.writes)
+            assertEquals(0, session.reads)
+        } finally {
+            slow.complete(Unit)
+            opened.cancel()
+        }
+    }
+
     @Test(timeout = 10_000) fun replacementLoginRejectsLateResultsEvenWithTheSameModelId() = runBlocking {
         var owns = true
         val late = CompletableDeferred<ModelCatalog>()

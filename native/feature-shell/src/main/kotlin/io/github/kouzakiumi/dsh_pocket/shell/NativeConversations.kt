@@ -642,10 +642,12 @@ private fun HostDestinations(
                     ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
                 }
                 val catalogs = rememberHeaderCatalog(model)
-                val catalog = catalogs?.state?.collectAsStateWithLifecycle()?.value?.takeUnless { it.loading }?.catalog
+                val catalog = catalogs?.state?.collectAsStateWithLifecycle()?.value?.catalog
                 val selected = model.selection
-                val setup = remember(selected, carrier) {
+                val grant = model.agentDirectory
+                val setup = remember(selected, carrier, grant, catalogs) {
                     fun active() = !routeLeaving && model.owns(carrier) && model.selection === selected &&
+                        model.agentDirectory === grant && model.chatCatalog === catalogs &&
                         nav.currentDestination?.hasRoute<ChatListRoute>() == true
                     ChatModelSetup(read = {
                         if (active()) ProviderApi(carrier).setup()?.takeIf { active() } else null
@@ -659,10 +661,10 @@ private fun HostDestinations(
                 }
                 val credentials = model.modelRevision
                 val safe = model.safeMode
-                val extras = remember(selected, carrier, credentials, model.managedLocal, safe) {
+                val extras = remember(selected, carrier, grant, credentials, model.managedLocal, safe) {
                     if (model.agentOnly) null else HostModelExtras(carrier, model.managedLocal && !safe,
                         active = { !routeLeaving && model.owns(carrier) && model.selection === selected &&
-                            model.modelRevision == credentials && model.safeMode == safe &&
+                            model.agentDirectory === grant && model.modelRevision == credentials && model.safeMode == safe &&
                             nav.currentDestination?.hasRoute<ChatListRoute>() == true },
                         root = { id -> selected != null && selected.id == id &&
                             selected.session.state.value.actions?.let(selected::owns) == true &&

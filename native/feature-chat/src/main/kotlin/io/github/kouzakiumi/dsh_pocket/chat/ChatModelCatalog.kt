@@ -63,7 +63,7 @@ class ChatModelCatalog(
     internal fun ownsLogin(): Boolean = !retired && current()
 
     fun accepts(snapshot: Snapshot) = snapshot === result.value &&
-        !snapshot.loading && snapshot.catalog != null && ownsLogin()
+        !snapshot.loading && snapshot.failure == null && snapshot.catalog != null && ownsLogin()
 
     /** A new session's first ready joins the login read. Later ready events mean reconnect. */
     fun hostChanged(revision: Long) {
@@ -84,7 +84,14 @@ class ChatModelCatalog(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (e: Exception) {
-                Snapshot(null, false, modelRequestFailure(e))
+                val failure = modelRequestFailure(e)
+                // A short outage mustn't replace the list somebody is browsing with an error page.
+                // Auth failures, a closed owner and malformed replies all retire the old rows.
+                val cached = pending.catalog?.takeIf {
+                    e !is DshClosedException && (failure == ModelRequestFailure.Network ||
+                        failure == ModelRequestFailure.Unavailable)
+                }
+                Snapshot(cached, false, failure)
             }
             if (isActive && !retired && pending === result.value && current()) {
                 result.value = completed
