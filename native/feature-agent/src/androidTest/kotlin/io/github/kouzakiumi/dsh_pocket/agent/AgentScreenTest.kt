@@ -1248,6 +1248,14 @@ class AgentScreenTest {
         assertEquals(listOf("attach:i"), recorded())
     }
 
+    @Test fun anEndedUnsavedInstanceOffersTheHistoryInsteadOfRetryingTheOldSession() {
+        show(AgentUiState(chat = chat().copy(backendId = "claude", connection = AgentConnection.Disconnected,
+            sessionId = "s1", liveOnly = true), notice = AgentNotice.SessionChanged))
+        compose.onNodeWithTag(AgentActivityTags.Retry).assertDoesNotExist()
+        compose.onNodeWithTag("agent-refresh-history").performClick()
+        assertEquals(listOf("history:claude"), recorded())
+    }
+
     @Test fun failedHistoryReadsOfferTheSameBackendAgain() {
         show(AgentUiState(history = AgentHistory("claude", loading = false, failed = true)))
         compose.onNodeWithTag(AgentActivityTags.Retry).performClick()

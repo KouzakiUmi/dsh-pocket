@@ -78,6 +78,9 @@ class AgentControllerTest {
     private fun inWork(instance: String = "i", events: String = "[]") = attachment(events = events)
         .replace("\"instanceId\":\"i\"", "\"instanceId\":\"$instance\",\"cwd\":\"/work\"")
 
+    private fun scopedWork(scope: String, instance: String = "i") =
+        inWork(instance).dropLast(1) + ""","catalogScope":"$scope"}"""
+
     private fun events(vararg events: String, key: String = "claude/s1", turn: String? = null) =
         AgentPush.Events(
             key,
@@ -756,6 +759,73 @@ class AgentControllerTest {
         assertEquals("i", chat.instanceId)
     }
 
+    @Test fun lostWatchAndTerminalCloseCannotPromoteAnUnsavedInstanceToAnOpenOrSend() {
+        val row = AgentSessionSummary("s1", "Running", "/work")
+        val live = AgentLiveSession("claude/s1", "claude", "s1", "/work", "running", instanceId = "i", catalogScope = "a")
+        replies["attach"] = { scopedWork("a") }
+        controller.selectSession(row, "claude", listOf(live), liveOnly = true)
+        assertTrue(chat.liveOnly)
+        controller.confirmSaved("codex", listOf(row))
+        controller.confirmSaved("claude", listOf(row.copy(cwd = "/other")))
+        assertTrue(chat.liveOnly)
+        replies["attach"] = { throw DshRemoteException("agent-backends/not-live", "gone") }
+        pushes.tryEmit(AgentPush.Down)
+        controller.retryCurrentSession()
+        assertEquals(3, ops("attach"))
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        replies["attach"] = { scopedWork("a") }
+        controller.reconnect()
+        assertEquals(AgentConnection.Connected, chat.connection)
+        pushes.tryEmit(AgentPush.Closed(live.key, "ended"))
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        controller.send("private")
+        controller.selectSession(row, "claude", emptyList(), liveOnly = true)
+        assertEquals(0, ops("open"))
+        assertEquals(0, ops("resume-retired"))
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun aConfirmedSavePermitsResumeButNeverSendsToTheSameIdUnderAnotherAccount() {
+        val row = AgentSessionSummary("s1", "Saved", "/work")
+        val live = AgentLiveSession("claude/s1", "claude", "s1", "/work", "running", instanceId = "i", catalogScope = "a")
+        replies["attach"] = { scopedWork("a") }
+        controller.selectSession(row, "claude", listOf(live), liveOnly = true)
+        controller.confirmSaved("claude", listOf(row))
+        assertFalse(chat.liveOnly)
+        replies["open"] = { scopedWork("a", "j") }
+        replies["submit"] = { """{"accepted":true}""" }
+        pushes.tryEmit(AgentPush.Closed(live.key, "ended"))
+        controller.send("again")
+        assertEquals(1, ops("submit"))
+        assertEquals("j", chat.instanceId)
+        replies["open"] = { scopedWork("b", "k") }
+        pushes.tryEmit(AgentPush.Closed(live.key, "ended"))
+        controller.send("private")
+        assertEquals(2, ops("open"))
+        assertTrue(sent.filter { it.first == "open" }.all { it.second.text("catalogScope") == "a" })
+        assertEquals(1, ops("submit"))
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+    }
+
+    @Test fun manualRecoveryAndReattachStayPinnedToTheLaunchCatalog() {
+        replies["open"] = { scopedWork("old") }
+        controller.startNew("claude")
+        replies["attach"] = { scopedWork("new") }
+        pushes.tryEmit(AgentPush.Down)
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals("old", chat.catalogScope)
+        replies["attach"] = { throw DshRemoteException("agent-backends/not-live", "gone") }
+        controller.reconnect()
+        replies["resume-retired"] = { scopedWork("new", "replacement") }
+        controller.retryCurrentSession()
+        assertEquals("old", sent.single { it.first == "resume-retired" }.second.text("catalogScope"))
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        controller.send("private")
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun resumingAnIdResolvedInADifferentDirectoryCannotAdoptTheOtherConversation() {
         replies["open"] = { inWork(events = "[${message("different project")}]") }
         controller.selectSession(AgentSessionSummary("s1", "Saved", "/different"), "claude", emptyList())
@@ -777,12 +847,28 @@ class AgentControllerTest {
         assertEquals(0, ops("create"))
     }
 
+    @Test fun aRetainedProcessBlockingAnotherAccountReturnsToItsVerifiedHistoryWithoutRetrying() {
+        replies["list"] = { """{"backends":[{"id":"claude","installed":true,"catalogScope":"b"}]}""" }
+        replies["sessions"] = { """{"sessions":[{"id":"s1","cwd":"/work","title":"B"}]}""" }
+        replies["open"] = { throw DshRemoteException("agent-backends/session-changed", "session-changed") }
+        controller.refresh()
+        controller.openHistory("claude")
+        val shown = checkNotNull(controller.state.value.history)
+        controller.actions {}.onResume(shown.sessions.single(), "claude")
+        assertNull(controller.state.value.chat)
+        assertTrue(controller.state.value.history === shown)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        controller.reconnect()
+        assertEquals("b", sent.single { it.first == "open" }.second.text("catalogScope"))
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun scopedHistoryCarriesTheVerifiedGuardOnReadsOpensAndChanges() {
         replies["list"] = { """{"backends":[{"id":"claude","installed":true,"catalogScope":"current"}]}""" }
         replies["sessions"] = { """{"sessions":[{"id":"s1","cwd":"/work","title":"Saved"}]}""" }
         replies["session-rename"] = { """{"id":"s1","title":"Updated"}""" }
         replies["session-delete"] = { """{"action":"deleted"}""" }
-        replies["open"] = { inWork() }
+        replies["open"] = { scopedWork("current") }
         controller.refresh()
         controller.openHistory("claude")
         val row = checkNotNull(controller.state.value.history).sessions.single()
@@ -1542,6 +1628,24 @@ class AgentControllerTest {
         )
         assertEquals(AgentConnection.Connected, chat.connection)
         assertEquals(AgentNotice.ChannelRestarted("Work"), controller.state.value.notice)
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun anExplicitChannelRestartUsesTheConfirmedNewCatalog() {
+        replies["open"] = { scopedWork("old") }
+        controller.startNew("claude")
+        val confirmed = AgentLiveSession("claude/s1", "claude", "s1", "/work", "idle", instanceId = "i", catalogScope = "old")
+        replies["list"] = {
+            val live = if (ops("close") == 0) scopedWork("old") else ""
+            """{"backends":[{"id":"claude","installed":true,"catalogScope":"new"}],"live":[$live]}"""
+        }
+        replies["open"] = { scopedWork("new", "next") }
+        controller.restartForChannel(chat, listOf(confirmed), "Work") { true }
+        pushes.tryEmit(AgentPush.Closed(confirmed.key, "ended"))
+        assertEquals(2, ops("open"))
+        assertEquals("new", sent.last { it.first == "open" }.second.text("catalogScope"))
+        assertEquals("new", chat.catalogScope)
+        assertEquals(AgentConnection.Connected, chat.connection)
         assertEquals(0, ops("submit"))
     }
 

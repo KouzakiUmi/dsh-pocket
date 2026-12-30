@@ -89,6 +89,8 @@ data class ChatAgentDrawerSource(
     val saveAllSnapshot: (suspend (List<AgentSessionSummary>) -> Unit)? = null,
     /** Use the live roster actually shown by the drawer, which can be newer than the page's roster. */
     val onSelect: ((AgentSessionSummary, List<AgentLiveSession>) -> Unit)? = null,
+    /** No saved address has been confirmed for this row. */
+    val onAttachOnly: ((AgentLiveSession) -> Unit)? = null,
 )
 
 private data class AgentActionTarget(val row: AgentSessionSummary, val live: AgentLiveSession?)
@@ -158,7 +160,7 @@ internal fun agentDrawerRows(
     val rows = history.filter { it.id.isNotBlank() && it.cwd.inFolder(scope) }
         .groupBy { it.id }.values.mapNotNullTo(mutableListOf()) { it.singleOrNull() }
     val current = source.current?.takeIf { it.id.isNotBlank() }
-    val unsaved = if (source.onSelect == null || source.retryDetection != null || source.detecting) emptyMap()
+    val unsaved = if (source.onAttachOnly == null || source.retryDetection != null || source.detecting) emptyMap()
         else unsavedAgentSessions(source.backendId, scope, history, source.live)
     for ((id, item) in unsaved) if (id != current?.id) rows.add(item.historyRow())
     if (current != null) {
@@ -282,9 +284,9 @@ internal class AgentDrawerList(
         if (row.current) {
             source.onRetryCurrent?.invoke()
         } else if (row.liveOnly != null) {
-            val select = source.onSelect ?: return false
+            val attach = source.onAttachOnly ?: return false
             if (source.live.none { it === row.liveOnly }) return false
-            select(row.session, source.live)
+            attach(row.liveOnly)
         } else {
             if (page == null || page.history.none { it === row.session }) return false
             source.onSelect?.invoke(row.session, source.live) ?: source.onResume(row.session)

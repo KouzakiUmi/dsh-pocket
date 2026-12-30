@@ -115,11 +115,12 @@ class AgentOperations(private val channel: AgentChannel) {
     /** Manual recovery only. Old Hosts must reject this instead of treating it as an ordinary open. */
     suspend fun resumeRetired(
         backend: String, sessionId: String, cwd: String, instanceId: String, lang: String = "zh",
+        catalogScope: String? = null,
     ): AgentAttachment {
         requireText(sessionId, "sessionId")
         requireText(cwd, "cwd")
         requireText(instanceId, "instanceId")
-        return open(backend, sessionId, cwd, lang, mode = null, retiredInstance = instanceId)
+        return open(backend, sessionId, cwd, lang, mode = null, retiredInstance = instanceId, catalogScope = catalogScope)
     }
 
     /** Ask which provider will receive a copy. This operation cannot create a thread. */

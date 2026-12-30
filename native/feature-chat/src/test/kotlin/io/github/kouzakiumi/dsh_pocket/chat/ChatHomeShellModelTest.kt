@@ -77,7 +77,8 @@ class ChatHomeShellModelTest {
         val selected = mutableListOf<String?>()
         val source = ChatAgentDrawerSource(Any(), "claude", "/project/", L10n.of(L10nLocale.En),
             active = { true }, load = { error("still loading") }, onResume = { error("resume") }, onNew = { error("create") },
-            onSelect = { row, live -> selected.add(live.single { it.sessionId == row.id }.instanceId) },
+            onSelect = { _, _ -> error("unconfirmed saved address") },
+            onAttachOnly = { selected.add(it.instanceId) },
             live = listOf(running, ambiguous, ambiguous.copy(instanceId = "j"),
                 running.copy(key = "claude/two", sessionId = "two", cwd = "/project/other"),
                 running.copy(key = "codex/three", sessionId = "three", backendId = "codex"),

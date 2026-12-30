@@ -7,6 +7,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateSendFailed
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAttachment
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentDelivery
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendsSnapshot
 import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore
 import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionCatalog
 import io.github.kouzakiumi.dsh_pocket.chat.invalidatesAgentHistory
@@ -150,6 +151,10 @@ data class AgentChat(
     val codexCopy: CodexCopyState? = null,
     /** Authoritative on attach, advanced by a live account change. Never derived from replay length. */
     val quotaScope: String? = null,
+    /** Pinned to the original process. Changing the default account does not transfer this chat. */
+    val catalogScope: String? = null,
+    /** A running entry without a verified saved address may be watched but never reopened. */
+    val liveOnly: Boolean = false,
 ) {
     // Only a newly created and still unused conversation can move. Never replace
     // a sleeping, attached, or resumed session merely because its history is empty.
@@ -386,8 +391,8 @@ class AgentController(
                     operations.close(now.key, now.instanceId)
                 }
                 if (!active()) return@launch
-                val after = operations.list(lang, only = emptyList()).live
-                check(after.none { session -> session.status != "disposed" && confirmed.any { it.key == session.key } })
+                val after = operations.list(lang, only = emptyList())
+                check(after.live.none { session -> session.status != "disposed" && confirmed.any { it.key == session.key } })
                 if (confirmed.any { it.key == shown.key }) {
                     val asleep = withTimeoutOrNull(10_000) {
                         state.first { !active() || it.chat?.connection == AgentConnection.Ended }
@@ -397,7 +402,7 @@ class AgentController(
                         notice(AgentNotice.ChannelRestartFailed)
                         return@launch
                     }
-                    if (resumeEnded(owner, shown) == null || !current() || owner != generation) return@launch
+                    if (resumeEnded(owner, shown, restart = after) == null || !current() || owner != generation) return@launch
                 }
                 if (current() && owner == generation) notice(AgentNotice.ChannelRestarted(name))
             } catch (cancelled: CancellationException) {
@@ -457,9 +462,10 @@ class AgentController(
                             it.backendId == target.backend && it.backendId == prior.backendId &&
                                 it.sessionId.isNotBlank() && it.sessionId == prior.sessionId &&
                                 it.key == prior.key && it.key == it.backendId + "/" + it.sessionId &&
-                                it.instanceId == prior.instanceId
+                                it.instanceId == prior.instanceId && matches(prior, it)
                         }
-                        if (session == null) notice(AgentNotice.SessionChanged) else attach(session)
+                        if (session == null) notice(AgentNotice.SessionChanged)
+                        else attach(session, attachOnly = true, liveOnly = !hasSavedRow(session))
                     }
                     return@launch
                 }
@@ -611,6 +617,7 @@ class AgentController(
                 val filtered = if (cwd == null) rows else rows.filter {
                     it.cwd.isNotBlank() && it.cwd.trimEnd('/', '\\') == cwd.trimEnd('/', '\\')
                 }
+                confirmSaved(query.backendId, filtered)
                 store?.save(query.backendId, cwd, filtered)
                 if (!current() || !isActive) return@launch
                 historyFreshKey = freshKey
@@ -652,7 +659,7 @@ class AgentController(
     /** Capture the destination once per create, including retries after a failed open. */
     private fun createChat(chat: AgentChat, entry: AgentEntryTarget? = null, directory: String? = newChatCwd()) {
         val cwd = directory?.takeUnless { it.isBlank() }
-        openChat(chat.copy(cwd = cwd.orEmpty()), entry = entry) { mode ->
+        openChat(chat.copy(cwd = cwd.orEmpty(), catalogScope = catalogScope(chat.backendId)), entry = entry) { mode ->
             operations.create(chat.backendId, cwd = cwd, lang = lang, mode = mode)
         }
     }
@@ -678,18 +685,38 @@ class AgentController(
         return true
     }
 
+    internal fun hasSavedRow(session: AgentLiveSession): Boolean {
+        val store = sessionSnapshots?.get(session.backendId)?.takeIf { it.accepts(session) } ?: return false
+        return listOf(null, session.cwd).any { folder ->
+            store.peek(session.backendId, folder)?.singleOrNull { it.id == session.sessionId }?.let {
+                sameDirectory(it.cwd, session.cwd)
+            } == true
+        }
+    }
+
+    /** A real catalog reply may arrive after the user tapped a still-running conversation. */
+    internal fun confirmSaved(backend: String, rows: List<AgentSessionSummary>) {
+        val chat = mutable.value.chat ?: return
+        if (!chat.liveOnly || chat.connection != AgentConnection.Connected || chat.backendId != backend ||
+            (sessionSnapshots != null && (conversationCatalog == null || conversationCatalog !== sessionSnapshots?.get(backend)))) return
+        val row = rows.singleOrNull { it.id == chat.sessionId } ?: return
+        if (sameDirectory(row.cwd, chat.cwd)) updateChat(chat.id) { it.copy(liveOnly = false) }
+    }
+
     /** A live row is an invitation to join that particular process, never to launch another. */
-    internal fun selectSession(session: AgentSessionSummary, backendId: String, live: List<AgentLiveSession>) {
+    internal fun selectSession(
+        session: AgentSessionSummary, backendId: String, live: List<AgentLiveSession>, liveOnly: Boolean = false,
+    ) {
         val key = backendId + "/" + session.id
         val candidates = live.filter { it.key == key || (it.backendId == backendId && it.sessionId == session.id) }
-        if (candidates.isEmpty()) return resume(session, backendId)
+        if (candidates.isEmpty() && !liveOnly) return resume(session, backendId)
         val item = candidates.singleOrNull()
         if (item == null || item.key != key || item.sessionId != session.id || item.backendId != backendId ||
             item.status == "disposed" || !sameDirectory(session.cwd, item.cwd)) {
             notice(AgentNotice.SessionChanged)
             return
         }
-        attach(item, attachOnly = true)
+        attach(item, attachOnly = true, liveOnly = liveOnly)
     }
 
     fun resume(session: AgentSessionSummary, backendId: String) {
@@ -701,7 +728,7 @@ class AgentController(
             return
         }
         val expected = catalogScope(backendId)
-        openChat(AgentChat(backendId, sessionId = session.id, title = session.title, cwd = session.cwd)) {
+        openChat(AgentChat(backendId, sessionId = session.id, title = session.title, cwd = session.cwd, catalogScope = expected)) {
             if (store?.active == false) throw DshRemoteException("agent-backends/catalog-stale", "Session list changed")
             val opened = try {
                 operations.resume(backendId, session.id, cwd = session.cwd.ifEmpty { null }, lang = lang, catalogScope = expected)
@@ -719,11 +746,11 @@ class AgentController(
 
     fun attach(session: AgentLiveSession) = attach(session, attachOnly = false)
 
-    private fun attach(session: AgentLiveSession, attachOnly: Boolean) {
+    private fun attach(session: AgentLiveSession, attachOnly: Boolean, liveOnly: Boolean = false) {
         openChat(
             AgentChat(
                 session.backendId, sessionId = session.sessionId, key = session.key, title = session.title,
-                instanceId = session.instanceId,
+                instanceId = session.instanceId, catalogScope = session.catalogScope, liveOnly = liveOnly,
                 cwd = session.cwd, channelName = session.activeChannel?.text("name"),
             ),
             expected = session,
@@ -1804,7 +1831,7 @@ class AgentController(
     // A failed read never starts a process. Arm the *next explicit tap* only
     // when the Host has positively identified the old attachment as gone.
     private fun retiredRetry(chat: AgentChat, error: Throwable?, entry: AgentEntryTarget? = null): (() -> Unit)? {
-        if ((error as? DshRemoteException)?.code != "agent-backends/not-live") return null
+        if (chat.liveOnly || (error as? DshRemoteException)?.code != "agent-backends/not-live") return null
         val sessionId = chat.sessionId?.takeIf { it.isNotBlank() } ?: return null
         val instance = chat.instanceId?.takeIf { it.isNotBlank() } ?: return null
         if (chat.backendId.isBlank() || chat.key != chat.backendId + "/" + sessionId || chat.cwd.isBlank()) return null
@@ -1815,10 +1842,10 @@ class AgentController(
             val pending = AgentChat(
                 chat.backendId, sessionId = sessionId, key = chat.key, title = chat.title, cwd = chat.cwd,
                 draftKey = shown.draftKey, acceptedCount = shown.acceptedCount, initialDraft = shown.initialDraft,
-                timeline = shown.timeline.readOnly(),
+                timeline = shown.timeline.readOnly(), catalogScope = chat.catalogScope,
             )
             openChat(pending, entry = entry, retiredInstance = instance) {
-                operations.resumeRetired(chat.backendId, sessionId, chat.cwd, instance, lang)
+                operations.resumeRetired(chat.backendId, sessionId, chat.cwd, instance, lang, chat.catalogScope)
             }
         }
     }
@@ -1831,6 +1858,7 @@ class AgentController(
         // Resume and attach keep the session's own permissions. Only open a new one with the saved choice.
         val defaults = modeDefaults?.takeIf { chat.key == null && chat.sessionId == null && it.supports(chat.backendId) }
         val previous = mutable.value.chat?.key
+        val originalHistory = mutable.value.history?.takeIf { it.backendId == chat.backendId && !it.loading }
         if (mutable.value.history != null) historyRead++
         commandHints?.cancel()
         val owner = ++generation
@@ -1846,6 +1874,7 @@ class AgentController(
         val grant = commandGrant
         fun invalidRecovery(session: AgentLiveSession): Boolean {
             if (chat.sessionId != null && (!sameDirectory(chat.cwd, session.cwd) || session.status == "disposed")) return true
+            if (chat.sessionId != null && chat.catalogScope != null && chat.catalogScope != session.catalogScope) return true
             if (!copied && retiredInstance == null) return false
             if (grant != commandGrant || entry?.current?.invoke() == false || session.cwd != chat.cwd ||
                 session.status == "disposed" || session.backendId != chat.backendId || session.sessionId != chat.sessionId) return true
@@ -1911,9 +1940,13 @@ class AgentController(
             } catch (error: Exception) {
                 if (owner != generation) return@launch
                 buffered = null
+                val reason = (error as? DshRemoteException)?.code
                 if (retiredInstance == null && expected == null && !copied && chat.sessionId != null &&
-                    (error as? DshRemoteException)?.code == "agent-backends/catalog-stale") {
-                    mutable.update { it.copy(chat = null, notice = AgentNotice.SessionChanged) }
+                    reason in setOf("agent-backends/catalog-stale", "agent-backends/session-changed")) {
+                    val history = originalHistory?.takeIf {
+                        reason == "agent-backends/session-changed" && it.catalog === sessionSnapshots?.get(chat.backendId)
+                    }
+                    mutable.update { it.copy(chat = null, history = history, notice = AgentNotice.SessionChanged) }
                     refreshCatalog()
                     return@launch
                 }
@@ -1932,7 +1965,7 @@ class AgentController(
                         return@launch
                     }
                     val confirmed = chat.copy(key = opened.key, sessionId = opened.sessionId, instanceId = opened.instanceId,
-                        cwd = opened.cwd.ifBlank { chat.cwd })
+                        cwd = opened.cwd.ifBlank { chat.cwd }, catalogScope = opened.catalogScope ?: chat.catalogScope)
                     updateChat(owner) { confirmed.copy(id = owner) }
                     retryOpen = if (attachOnly) ::retry else retiredRetry(confirmed, error.cause, entry)
                         ?: { openChat(confirmed, opened, entry, copied = copied) { operations.attach(opened.key) } }
@@ -2137,6 +2170,7 @@ class AgentController(
                 key = session.key,
                 instanceId = session.instanceId,
                 quotaScope = session.quotaScope,
+                catalogScope = session.catalogScope ?: it.catalogScope,
                 cwd = session.cwd.ifBlank { it.cwd },
                 channelName = session.activeChannel?.text("name"),
                 title = snapshot.title ?: session.title ?: it.title,
@@ -2179,35 +2213,54 @@ class AgentController(
         early.forEach(::receive)
     }
 
-    private suspend fun resumeEnded(owner: Int, chat: AgentChat): String? {
+    private suspend fun resumeEnded(owner: Int, chat: AgentChat, restart: AgentBackendsSnapshot? = null): String? {
         val sessionId = chat.sessionId ?: return null
+        // Restart is the one deliberate transfer to a new default. Sending or retrying
+        // an ended chat must keep its original history even if the default has changed.
+        val expected = if (restart == null) chat.catalogScope else
+            restart.backends.singleOrNull { it.id == chat.backendId }?.catalogScope
+        fun changed(): String? {
+            buffered = null
+            updateChat(owner) { it.copy(connection = AgentConnection.Disconnected, timeline = it.timeline.readOnly()) }
+            notice(AgentNotice.SessionChanged)
+            return null
+        }
+        if (restart == null && chat.liveOnly || expected == null && chat.catalogScope != null) return changed()
         buffered = mutableListOf()
         updateChat(owner) { it.copy(connection = AgentConnection.Opening) }
         val grant = commandGrant
         try {
-            val attachment = operations.resume(chat.backendId, sessionId, cwd = chat.cwd.ifBlank { null }, lang = lang)
+            val attachment = operations.resume(chat.backendId, sessionId, cwd = chat.cwd.ifBlank { null }, lang = lang,
+                catalogScope = expected)
             if (owner != generation) {
                 discard(attachment.session.key)
                 return null
             }
             if (attachment.session.backendId != chat.backendId || attachment.session.sessionId != sessionId ||
                 !sameDirectory(chat.cwd, attachment.session.cwd) || attachment.session.status == "disposed" ||
-                attachment.session.key != chat.key) {
-                discard(attachment.session.key)
-                throw DshRemoteException("agent-backends/resume-failed", "Unexpected session")
+                attachment.session.key != chat.key || (expected != null && attachment.session.catalogScope != expected)) {
+                detach(attachment.session.key)
+                return changed()
             }
+            if (restart != null) conversationCatalog = sessionSnapshots?.get(chat.backendId)
             adopt(owner, attachment, grant)
             return attachment.session.key
         } catch (error: Exception) {
             if (owner == generation) {
                 buffered = null
+                if ((error as? DshRemoteException)?.code in setOf("agent-backends/catalog-stale", "agent-backends/session-changed")) {
+                    refreshCatalog()
+                    return changed()
+                }
                 if (providerMismatch(owner, chat, error, grant)) {
                     // The pending send or channel restart ends here. A retry only reopens the original.
                     val pending = AgentChat(chat.backendId, sessionId = sessionId, title = chat.title, cwd = chat.cwd,
                         draftKey = chat.draftKey, acceptedCount = chat.acceptedCount, initialDraft = chat.initialDraft,
-                        timeline = chat.timeline.readOnly())
+                        timeline = chat.timeline.readOnly(), catalogScope = expected)
                     retryOpen = {
-                        openChat(pending) { operations.resume(chat.backendId, sessionId, chat.cwd.ifBlank { null }, lang) }
+                        openChat(pending) {
+                            operations.resume(chat.backendId, sessionId, chat.cwd.ifBlank { null }, lang, catalogScope = expected)
+                        }
                     }
                     // Don't keep the previous send or restart busy while the transcript loads.
                     if (chat.timeline.items.isEmpty()) scope.launch {
@@ -2237,7 +2290,10 @@ class AgentController(
                 val grant = commandGrant
                 val attachment = operations.attach(key)
                 if (owner != generation || !scope.isActive) return
-                if (attachment.session.key != key ||
+                if (attachment.session.key != key || attachment.session.backendId != chat.backendId ||
+                    attachment.session.sessionId != chat.sessionId || attachment.session.status == "disposed" ||
+                    !sameDirectory(chat.cwd, attachment.session.cwd) ||
+                    (chat.catalogScope != null && chat.catalogScope != attachment.session.catalogScope) ||
                     (chat.instanceId != null && chat.instanceId != attachment.session.instanceId)
                 ) {
                     detach(key)
@@ -2252,6 +2308,7 @@ class AgentController(
                 // The Host answered: asking again will not change it.
                 if (owner != generation || !scope.isActive) return
                 retryOpen = retiredRetry(chat, error)
+                if (chat.liveOnly && error.code == "agent-backends/not-live") notice(AgentNotice.SessionChanged)
                 if (retryOpen != null) updateChat(owner) { it.copy(timeline = it.timeline.readOnly()) }
                 break
             } catch (_: Exception) {
@@ -2450,15 +2507,18 @@ class AgentController(
         turn = null
         configRequest = null
         reattach?.cancel()
+        val provisional = mutable.value.chat?.let { it.liveOnly && !it.configuring } == true
         updateChat(owner) {
             it.copy(
                 configuring = false,
                 stopping = false,
-                connection = AgentConnection.Ended,
+                connection = if (provisional) AgentConnection.Disconnected else AgentConnection.Ended,
                 answering = emptySet(),
-                timeline = it.timeline.copy(permissions = emptyList(), questions = emptyList(), running = false),
+                timeline = if (provisional) it.timeline.readOnly() else
+                    it.timeline.copy(permissions = emptyList(), questions = emptyList(), running = false),
             )
         }
+        if (provisional) notice(AgentNotice.SessionChanged)
     }
 
     private fun notice(notice: AgentNotice) = mutable.update { it.copy(notice = notice) }

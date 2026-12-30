@@ -1128,6 +1128,10 @@ private fun BoxWithConstraintsScope.ChatPage(
                 }
                 if (disconnected && chat.codexCopy != null) {
                     CodexCopyBar(chat, chat.codexCopy, strings, actions, minOf(280.dp, available * 0.45f))
+                } else if (disconnected && notice == AgentNotice.SessionChanged && actions.sessionNavigation) {
+                    TextButton({ actions.onHistory(chat.backendId) }, Modifier.testTag("agent-refresh-history")) {
+                        Text(strings.agentBackendHistory)
+                    }
                 } else if (disconnected && notice !is AgentNotice.Failed) {
                     AgentReadError(if (failedHistory) strings.chatReadFailed else strings.agentBackendOffline, strings, actions.onReconnect)
                 }

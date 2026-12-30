@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionCatalog
 import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentDrawerSource
+import io.github.kouzakiumi.dsh_pocket.chat.historyRow
 import io.github.kouzakiumi.dsh_pocket.chat.invalidatesAgentHistory
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityWaitingAnswer
@@ -53,7 +54,8 @@ class AgentDrawerBinding(
         val backend = if (catalog == null) state.backends.singleOrNull { it.id == backendId } else snapshots?.backend
         val roster = if (catalog == null) state.live else snapshots?.live.orEmpty()
         val chat = state.chat?.takeIf {
-            it.backendId == backendId && (catalog == null || (snapshots != null && controller.conversationCatalog === snapshots))
+            it.backendId == backendId && !(it.liveOnly && it.connection == AgentConnection.Disconnected) &&
+                (catalog == null || (snapshots != null && controller.conversationCatalog === snapshots))
         }
         val unconfirmed = catalog != null && snapshots == null
         LaunchedEffect(controller, snapshots, state.detection > 0) {
@@ -104,19 +106,22 @@ class AgentDrawerBinding(
                     (workspace == null || controller.newChatCwd() == workspace)
             }
             fun sameVisit() = controller.state.value.chat.let { it?.id == visit && it?.sessionId == session }
-            fun select(row: AgentSessionSummary, live: List<AgentLiveSession>) {
+            fun select(row: AgentSessionSummary, live: List<AgentLiveSession>, liveOnly: Boolean = false) {
                 val current = controller.state.value.chat
                 if (owns() && !detecting && !unavailable && sameVisit() &&
                     (snapshots == null || snapshots.live == live) &&
-                    (controller.conversationCatalog !== snapshots || current?.backendId != backendId || current.sessionId != row.id)) {
-                    controller.selectSession(row, backendId, live)
+                    (controller.conversationCatalog !== snapshots || current?.backendId != backendId || current.sessionId != row.id ||
+                        current.liveOnly && current.connection == AgentConnection.Disconnected)) {
+                    controller.selectSession(row, backendId, live, liveOnly)
                 }
             }
             suspend fun sessions(folder: String?): List<AgentSessionSummary> {
                 check(owns() && !detecting && !unavailable)
                 return try {
                     AgentOperations(channel).sessions(backendId, cwd = folder, lang = strings.locale.tag,
-                        catalogScope = if (catalog == null) backend?.catalogScope else snapshots?.catalogScope)
+                        catalogScope = if (catalog == null) backend?.catalogScope else snapshots?.catalogScope).also {
+                        if (owns() && sameVisit()) controller.confirmSaved(backendId, it)
+                    }
                 } catch (error: Exception) {
                     if (owns() && error.invalidatesAgentHistory()) catalog?.reject(backendId, snapshots)
                     throw error
@@ -135,7 +140,8 @@ class AgentDrawerBinding(
                 load = { sessions(workspace) },
                 loadAll = if (workspace == null) null else ({ sessions(null) }),
                 onResume = { row -> select(row, roster) },
-                onSelect = ::select,
+                onSelect = { row, live -> select(row, live) },
+                onAttachOnly = { item -> select(item.historyRow(), roster, liveOnly = true) },
                 onNew = {
                     if (owns() && canCreate && (!detecting || installed) && !unavailable && sameVisit()) {
                         controller.startNew(backendId)

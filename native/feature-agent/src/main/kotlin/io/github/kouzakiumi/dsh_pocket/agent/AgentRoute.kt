@@ -578,7 +578,8 @@ internal fun AgentController.actions(
             else -> state.value.live // Explicit running-process management includes retained instances.
         }
         if (current() && roster.any { it === item }) {
-            selectSession(AgentSessionSummary(item.sessionId, item.title.orEmpty(), item.cwd), item.backendId, roster)
+            selectSession(AgentSessionSummary(item.sessionId, item.title.orEmpty(), item.cwd), item.backendId, roster,
+                liveOnly = history != null || !hasSavedRow(item))
         }
     },
     onLeaveChat = this::leaveChat,
