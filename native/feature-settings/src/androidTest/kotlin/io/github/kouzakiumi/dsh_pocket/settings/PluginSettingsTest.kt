@@ -184,7 +184,7 @@ class PluginSettingsTest {
             override fun allowsEndpoint(endpoint: String) = endpoint == "pluginManager/listBundles"
             override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?) = DshRpcResult.Ok(gate.await())
         }
-        val page = PluginHostPage(PresetOwnerKey(carrier), "test", features = false, id = "config|tools|search")
+        val page = PluginHostPage(PresetOwnerKey(carrier), "test", features = false, id = "config|tools|search", title = "Search settings")
         var backs = 0
         rule.setContent {
             DshTheme(darkTheme = false) {
@@ -194,7 +194,7 @@ class PluginSettingsTest {
         }
         rule.onNodeWithTag(PluginSettingsTags.Loading).assertIsDisplayed()
         rule.onNode(hasScrollToIndexAction()).assertDoesNotExist()
-        val title = rule.onNodeWithText(en.catalogPlugins)
+        val title = rule.onNodeWithText("Search settings")
         val before = title.getUnclippedBoundsInRoot()
         rule.onNodeWithTag("plugin-island-viewport").performTouchInput { swipeUp() }
         assertEquals(before, title.getUnclippedBoundsInRoot())

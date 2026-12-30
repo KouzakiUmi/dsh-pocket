@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
 /** Keep the registration key and the clicked Web label. Recheck the plugin and host on entry. */
 class PluginHostPage internal constructor(
     internal val owner: PresetOwnerKey, internal val preferenceHost: String?, internal val features: Boolean,
-    internal val id: String, internal val webSelected: Boolean = false,
+    internal val id: String, internal val webSelected: Boolean = false, internal val title: String? = null,
 )
 
 internal data class PluginHostRow(
@@ -184,19 +184,43 @@ internal suspend fun readLocalPluginSetting(
         previous.bundles == bundles && target(previous) != null
     var firstPage: PluginFirstPage? = null
     var revision: String? = null
-    val (plugins, configs) = readPluginDeclarations(api, current, configure && !detailOnly) {
-        val (pages, prepared) = web.prepareLocalEntry(current, { inventory ->
-            val pages = conversationPluginsFrom(bundles, inventory, null, locale)
-            revision = inventory.field("currentRev")
-            pages to target(PluginHostCatalog(bundles, pages))
-        }, resources)
-        firstPage = prepared
-        pages
+    val access = web.panelAccess
+    val (plugins, configs) = try {
+        readPluginDeclarations(api, current, configure && !detailOnly) {
+            val (pages, prepared) = web.prepareLocalEntry(current, { inventory ->
+                val pages = conversationPluginsFrom(bundles, inventory, null, locale)
+                revision = inventory.field("currentRev")
+                pages to target(PluginHostCatalog(bundles, pages))
+            }, resources)
+            firstPage = prepared
+            pages
+        }
+    } catch (failure: Exception) {
+        if (failure !is CancellationException && failure.revokesPluginAccess() &&
+            current() && access === web.panelAccess) web.clearPanelAccess(failure.pluginLoadFailure())
+        throw failure
     }
     val failure = (plugins.exceptionOrNull() ?: configs.exceptionOrNull())?.pluginLoadFailure()
     val catalog = PluginHostCatalog(bundles, plugins.getOrDefault(ConversationPlugins()), configs.getOrNull().orEmpty(),
         failure, installed, revision)
     return PluginHostVisit(catalog, firstPage?.takeUnless { catalog.failed }, detailOnly)
+}
+
+/** Reopen an embedded Web setting using only the package the user chose. A previous
+ * directory identifies the target, never authorizes the page. The normal full read
+ * handles changed registrations, older hosts and native forms. */
+internal suspend fun readKnownWebSetting(
+    api: CarrierPluginSettingsGateway, web: PluginWebHost, locale: String, current: () -> Boolean,
+    previous: PluginHostCatalog, target: (PluginHostCatalog) -> PluginIsland?,
+    resources: (PluginIsland) -> Pair<String, IslandAssets?>,
+): PluginHostVisit? {
+    if (previous.failed || previous.plugins.probeBoot != null || previous.webRevision.isNullOrBlank()) return null
+    val island = target(previous) ?: return null
+    val bundle = previous.bundles.singleOrNull { it.name == island.pkg && it.canOpenInPane() } ?: return null
+    if (!readWhenReady(current) { api.confirmsBundle(bundle) }) return null
+    val one = previous.copy(bundles = listOf(bundle), installed = 1, configs = emptyList())
+    if (target(one) != island) return null
+    return readLocalPluginSetting(api, web, locale, current, one.bundles, 1, one, target, resources)
 }
 
 @Composable
@@ -224,6 +248,26 @@ private fun pluginHostCatalog(
         try {
             host.verify()
             val api = CarrierPluginSettingsGateway(host.carrier, host::live)
+            if (!reuse && !features && scope.local && web != null && target != null && api.capabilities().canListBundles) {
+                val previous = directory?.read(scope, web, false, revision)
+                if (previous != null) {
+                    fun live() = host.live() && revision == pluginSurfaceRevision.longValue && access === web.panelAccess
+                    val visit = readKnownWebSetting(api, web, scope.locale, ::live, previous, target) {
+                        pluginBrowserResources(context, it)
+                    }
+                    if (visit != null) {
+                        if (!live()) return@produceState
+                        // A single package is never a replacement for the entire capabilities list.
+                        val detail = visit.catalog
+                        if (visit.firstPage == null || previous.webRevision != detail.webRevision ||
+                            previous.plugins.webSlots != detail.plugins.webSlots) {
+                            directory.forget(scope, web, false, revision)
+                        }
+                        value = visit
+                        return@produceState
+                    }
+                }
+            }
             val installed = if (api.capabilities().canListBundles) readWhenReady(host::live, api::listBundles) else emptyList()
             val bundles = installed.filter { it.canOpenInPane() }
             if (bundles.isEmpty()) {
@@ -339,7 +383,7 @@ fun PluginHostTiles(
             }) { row ->
                 if (host.live() && revision == pluginSurfaceRevision.longValue && row in latestRows)
                     onOpen(PluginHostPage(scope.owner, scope.preferenceHost, features, row.id,
-                        webSelected = row.seam?.webOnly == true))
+                        webSelected = row.seam?.webOnly == true, title = row.title))
             }
         }
     }
@@ -401,7 +445,7 @@ fun PluginHostPageContent(
         when {
             // Keep loading inside this branch. Returning from Compose's inline key
             // can leave a non-local return marker in the bytecode passed to D8.
-            catalog == null -> PluginIslandViewport(strings.catalogPlugins, strings, onBack) {
+            catalog == null -> PluginIslandViewport(page.title ?: strings.catalogPlugins, strings, onBack) {
                 CircularProgressIndicator(Modifier.testTag(PluginSettingsTags.Loading))
             }
             row?.config != null -> PluginHostForm(host, row.config, strings, onBack)

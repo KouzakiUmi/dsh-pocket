@@ -520,8 +520,27 @@ internal class CarrierPluginSettingsGateway(
         canConfigure = carrier is HttpWsCarrier,
     )
 
-    override suspend fun listBundles(): List<PluginBundle> {
-        val result = call(EP_LIST_BUNDLES, JsonObject(emptyMap()))
+    override suspend fun listBundles(): List<PluginBundle> = readBundles(JsonObject(emptyMap()))
+
+    /** RC2 can inspect one package without walking every dependency on the phone. Older
+     * hosts can ignore options or explicitly reject the argument. Never retry a refusal. */
+    internal suspend fun confirmsBundle(previous: PluginBundle): Boolean {
+        require(previous.canOpenInPane())
+        val bundles = try {
+            readBundles(buildJsonObject {
+                put("options", buildJsonObject {
+                    put("names", buildJsonArray { add(previous.name) })
+                })
+            })
+        } catch (failure: DshRemoteException) {
+            if (failure.code == "gateway/arguments-invalid" || failure.code == "gateway/input-invalid") return false
+            throw failure
+        }
+        return bundles.singleOrNull { it.name == previous.name } == previous
+    }
+
+    private suspend fun readBundles(args: JsonObject): List<PluginBundle> {
+        val result = call(EP_LIST_BUNDLES, args)
         val rows = result as? JsonArray ?: throw DshProtocolException("Invalid plugin inventory")
         return rows.map(PluginBundle::fromJson).also { bundles ->
             if (bundles.any { it.name.isBlank() } || bundles.distinctBy { it.name }.size != bundles.size) {

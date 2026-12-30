@@ -18,9 +18,11 @@ class PluginSettingsStartupTest {
     private class Host(val reply: (String, Int) -> DshRpcResult) : DshCarrier {
         override val kind = "test"
         val calls = mutableListOf<String>()
+        var lastArgs: JsonObject? = null
         override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected")
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
             calls += endpoint
+            lastArgs = args
             return reply(endpoint, calls.count { it == endpoint })
         }
     }
@@ -155,6 +157,32 @@ class PluginSettingsStartupTest {
             }
             assertEquals(3, host.calls.size)
             assertEquals(1, scans)
+
+            // Clicking a known Web tile rechecks that single installation and both guards.
+            // Hosts without filtering may still send the complete inventory.
+            server.enqueue(MockResponse().setResponseCode(401))
+            server.enqueue(MockResponse().setBody(slot))
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("<html/>"))
+            val focused = readKnownWebSetting(CarrierPluginSettingsGateway(host), web, "en", { true }, complete,
+                { it.embeddedSetting(id, PluginSeats(), strings) }) { "open" to null }
+            assertNotNull(focused?.firstPage)
+            assertEquals("tools", checkNotNull(focused).catalog.bundles.single().name)
+            assertEquals(Json.parseToJsonElement("""{"options":{"names":["tools"]}}"""), host.lastArgs)
+            assertSame(complete, previous())
+            assertNull(server.takeRequest().getHeader("Cookie"))
+            assertEquals(cookie, server.takeRequest().getHeader("Cookie"))
+            assertEquals("/", server.takeRequest().path)
+            version = "next"
+            assertNull(readKnownWebSetting(CarrierPluginSettingsGateway(host), web, "en", { true }, complete,
+                { it.embeddedSetting(id, PluginSeats(), strings) }) { error("installation changed") })
+            version = "1"
+            val denied = Host { _, _ -> throw DshHttpException(403, "denied") }
+            val failed = runCatching {
+                readKnownWebSetting(CarrierPluginSettingsGateway(denied), web, "en", { true }, complete,
+                    { it.embeddedSetting(id, PluginSeats(), strings) }) { error("not authorized") }
+            }.exceptionOrNull()
+            assertEquals(PluginLoadFailure.Forbidden, checkNotNull(failed).pluginLoadFailure())
+            assertEquals(listOf(bundles), denied.calls)
             val before = server.requestCount
             server.enqueue(MockResponse().setResponseCode(401))
             server.enqueue(MockResponse().setResponseCode(403))
@@ -163,6 +191,7 @@ class PluginSettingsStartupTest {
                     { it.embeddedSetting(id, PluginSeats(), strings) }) { error("must not load resources") }
             }.exceptionOrNull()
             assertEquals(PluginLoadFailure.Forbidden, checkNotNull(denial).pluginLoadFailure())
+            assertNull(previous())
             assertEquals(before + 2, server.requestCount)
             assertNull(server.takeRequest().getHeader("Cookie"))
             assertEquals(cookie, server.takeRequest().getHeader("Cookie"))
@@ -182,9 +211,9 @@ class PluginSettingsStartupTest {
             assertNull(visit(slot.replace("tools", "removed"), html = false).firstPage)
             assertNull(previous())
             visit()
-            val refused = visit(slot.replace("true", "false"), html = false)
-            assertEquals(PluginLoadFailure.Unverified, refused.catalog.failure)
-            assertNull(refused.firstPage)
+            val unverified = runCatching { visit(slot.replace("true", "false"), html = false) }.exceptionOrNull()
+            assertEquals(PluginLoadFailure.Unverified, checkNotNull(unverified).pluginLoadFailure())
+            assertEquals(PluginLoadFailure.Unverified, web.panelAccess.failure)
             assertNull(previous())
         }
     }
