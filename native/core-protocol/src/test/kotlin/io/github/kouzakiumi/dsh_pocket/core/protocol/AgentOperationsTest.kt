@@ -192,6 +192,9 @@ class AgentOperationsTest {
         reply = { null }
         assertNull(operations.preview("claude", "a", limit = 5))
         assertEquals(20.seconds, sent.last().timeout)
+        sent.clear()
+        operations.preview("codex", "s1", "/work", 60, catalogScope = "grant")
+        assertSent("preview" to """{"backend":"codex","sessionId":"s1","cwd":"/work","limit":60,"catalogScope":"grant"}""")
     }
 
     @Test fun signInFollowsHostAndCliEvidence() {

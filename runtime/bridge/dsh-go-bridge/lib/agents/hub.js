@@ -32,7 +32,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { delimiter, isAbsolute, join, win32 } from 'node:path';
 import { bundledClaude, useInstalledClaudeSdk } from './claude-sdk.js';
 import { installationOf, installAgent } from './agent-install.js';
 import { agyInstallCandidate, planManagedRemoval, removeManagedPaths, verifyAgyInstall } from './agent-uninstall.js';
@@ -81,18 +81,24 @@ const MAX_IMAGES = 200;
 const MAX_QUEUED = 20;
 /** What changes the context's size or its window. */
 const CONTEXT_MOVES = new Set(['turn.end', 'compaction.end', 'model.changed']);
+// A parent and several children can all start the same numbered attempt.
+const attemptKey = event => event.parentCallId === undefined
+  ? `a/${event.attemptId}`
+  : `lane/${JSON.stringify([event.parentCallId, event.attemptId])}`;
 /** What an event supersedes in the session's feed once it is there (hive/feed.js). */
 const notesOf = event => {
   switch (event.type) {
-    case 'assistant.delta': return { k: `a/${event.attemptId}` };
+    case 'assistant.delta': return { k: attemptKey(event) };
     case 'assistant.message':
-      return event.parentCallId === undefined && event.attemptId !== undefined && event.canonical !== false
-        ? { x: `a/${event.attemptId}` }
-        : undefined;
-    case 'assistant.attempt.end': return { x: `a/${event.attemptId}` };
+      return event.attemptId !== undefined && event.canonical !== false ? { x: attemptKey(event) } : undefined;
+    case 'assistant.attempt.end': return { x: attemptKey(event) };
     case 'tool.output': return { k: `o/${event.parentCallId ?? ''}/${event.callId}` };
     case 'tool.result': return { x: `o/${event.parentCallId ?? ''}/${event.callId}` };
-    case 'context.usage': case 'host.state': return { k: event.type, x: event.type };
+    case 'context.usage': {
+      const key = event.parentCallId === undefined ? event.type : `context.usage/${event.parentCallId}`;
+      return { k: key, x: key };
+    }
+    case 'host.state': return { k: event.type, x: event.type };
   }
   return undefined;
 };
@@ -185,6 +191,29 @@ function catalogSourceOf(catalog) {
   if (typeof catalog?.snapshotKey !== 'function') return undefined;
   try { return catalog.snapshotKey() ?? null; }
   catch { return null; }
+}
+
+// agy can report URI paths in session/list. Older clients may also send that spelling
+// directly on resume. Keep literal directories and never decode across a path boundary.
+export async function agyWorkspace(cwd, platform = process.platform) {
+  if (typeof cwd !== 'string' || !cwd.startsWith('/')) return cwd;
+  const windows = platform === 'win32';
+  const drive = /^\/([a-z])(?:%3a|:)\//i.exec(cwd);
+  if (windows) {
+    if (!drive) return cwd;
+  } else {
+    if (drive || !cwd.includes('%')) return cwd;
+    // Only a genuinely absent path can be a URI alias. A permission error proves nothing.
+    if (await stat(cwd).then(() => true, error => error.code !== 'ENOENT')) return cwd;
+  }
+  const parts = (windows ? cwd.slice(drive[0].length) : cwd).split('/');
+  const decoded = parts.map(part => {
+    let value;
+    try { value = decodeURIComponent(part); } catch { return part; }
+    return value === '.' || value === '..' || /[/\\\0]/.test(value) || (windows && value.includes(':')) ? part : value;
+  });
+  if (windows && parts.some(part => part === '.' || part === '..' || part.includes('\\'))) return cwd;
+  return windows ? win32.normalize(drive[1].toUpperCase() + ':/' + decoded.join('/')) : decoded.join('/');
 }
 
 // agy models prints one tab-separated row per effort. session/new exposes
@@ -1305,12 +1334,15 @@ export class AgentHub {
   }
 
   /** A saved session's recent history read from disk: no agent starts and nothing here is kept. */
-  async preview(backendId, sessionId, { cwd, limit } = {}) {
+  async preview(backendId, sessionId, { cwd, limit, catalogScope } = {}) {
+    // A stale tap can arrive after account replacement, even before discovery starts.
+    const selected = catalogScope === undefined ? null : this.#catalogOwner(backendId, catalogScope);
     const backend = (await this.#backends()).backends.get(backendId);
+    selected?.check();
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     if (backend.catalog?.preview === undefined) throw new AgentError('unsupported', `${backendId} cannot preview a saved session`);
-    const owner = this.#catalogOwner(backendId);
+    const owner = selected ?? this.#catalogOwner(backendId);
     let preview;
     try { preview = await backend.catalog.preview(sessionId, { cwd, limit }); }
     finally { owner.check(); }
@@ -1430,6 +1462,12 @@ export class AgentHub {
         ...(row.updatedAt === undefined ? {} : { updatedAt: row.updatedAt }),
         model: row.model,
       }));
+      if (backendId === 'acp:agy') {
+        const paths = new Map();
+        for (const row of rows) if (!paths.has(row.cwd)) paths.set(row.cwd, agyWorkspace(row.cwd));
+        await Promise.all(rows.map(async row => { row.cwd = await paths.get(row.cwd); }));
+        owner.check();
+      }
       if (!this.#disposed && sequence > entry.committed) {
         entry.rows = rows;
         entry.committed = sequence;
@@ -1487,28 +1525,29 @@ export class AgentHub {
     });
   }
 
-  #codexCopy(target) {
+  #codexCopy(target, catalogScope) {
     const record = this.#codexCopies.get(target.sessionId);
     if (this.#disposed || !record?.owner.current() || record.cwd !== target.cwd ||
+        (catalogScope !== undefined && catalogScope !== record.owner.scope) ||
         performance.now() >= record.until || this.#live.has('codex/' + target.sessionId)) {
       throw new AgentError('codex-fork-expired', 'Reopen the original chat to verify the current channel.');
     }
     return record;
   }
 
-  codexForkOffer(target) {
-    const record = this.#codexCopy(target);
+  codexForkOffer(target, catalogScope) {
+    const record = this.#codexCopy(target, catalogScope);
     record.token = randomUUID();
     return { token: record.token, providerLabel: record.label };
   }
 
-  forkCodex(target, token, locale) {
+  forkCodex(target, token, locale, catalogScope) {
     // Same lock order as open and channel selection. No implicit target creation
     // on older adapters, failed verification, duplicate requests or lost replies.
     return this.#withOpening(async () => {
       const { backends } = await this.#backends();
       return this.#queueChannel(async () => {
-        const record = this.#codexCopy(target);
+        const record = this.#codexCopy(target, catalogScope);
         if (!token || token !== record.token) {
           throw new AgentError('codex-fork-expired', 'Review the current channel again.');
         }
@@ -1574,7 +1613,13 @@ export class AgentHub {
   async #start({ backendId, target, locale, mode, waitForSlot = false, requesterKey, retired, catalogScope, instanceId }, configurePi) {
     // Removing a registration only prevents future processes, not reattachment.
     const requestedKey = target.kind === 'resume' ? `${backendId}/${target.sessionId}` : undefined;
-    const expected = catalogScope === undefined ? null : this.#catalogOwner(backendId, catalogScope);
+    const agyResume = backendId === 'acp:agy' && requestedKey && target.cwd;
+    const expected = catalogScope === undefined && !agyResume ? null : this.#catalogOwner(backendId, catalogScope);
+    if (agyResume) {
+      target = { ...target, cwd: await agyWorkspace(target.cwd) };
+      expected.check();
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    }
     const wrongDirectory = session => target.cwd && session.cwd !== target.cwd;
     if (instanceId !== undefined && (!requestedKey || this.#live.get(requestedKey)?.instanceId !== instanceId)) {
       throw new AgentError('session-changed', 'cannot verify the selected session instance');
@@ -1606,6 +1651,15 @@ export class AgentHub {
     await this.settings();
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
+    // A missing cwd otherwise looks like a missing executable after we evicted another chat.
+    // Reattaching above needs no new process and can still work after a folder was moved.
+    if (agyResume) {
+      const available = await stat(target.cwd).then(entry => entry.isDirectory(), () => false);
+      retired?.owner.check();
+      expected.check();
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+      if (!available) throw new AgentError('cwd-unavailable', 'The working directory is missing or inaccessible');
+    }
     // A closing process keeps its slot until its dispose resolves.
     for (;;) {
       retired?.owner.check();
@@ -2733,11 +2787,11 @@ export class AgentHub {
       batch = [...batch, this.#pending(live, change), ...receipts];
       for (const id of [...dropped, ...discarded]) this.#peers?.dropped(live.key, id, 'its session ended');
     }
-    if (live.claiming && batch.some(event => event.type === 'turn.start')) live.claiming = false;
+    if (live.claiming && batch.some(event => event.parentCallId === undefined && event.type === 'turn.start')) live.claiming = false;
     if (batch.length > 0) {
       this.#publish(live, this.#withContext(live, batch));
       if (this.#peers) this.#tellPeers(live, batch);
-      if (batch.some(event => CONTEXT_MOVES.has(event.type))) this.#readContext(live);
+      if (batch.some(event => event.parentCallId === undefined && CONTEXT_MOVES.has(event.type))) this.#readContext(live);
       if (this.#idle(live) || this.#parkable(live)) this.#notifySlot();
     }
     this.#drain(live);
@@ -2788,6 +2842,10 @@ export class AgentHub {
       }
       if (event.type === 'turn.end' && event.parentCallId === undefined) {
         live.pendingPermissions.clear();
+        out.push(event);
+        continue;
+      }
+      if (event.parentCallId !== undefined) {
         out.push(event);
         continue;
       }
@@ -2850,7 +2908,7 @@ export class AgentHub {
    */
   #withContext(live, batch) {
     return batch.flatMap(event => {
-      if (event.type === 'context.usage') live.tellsContext = true;
+      if (event.type === 'context.usage' && event.parentCallId === undefined) live.tellsContext = true;
       if (live.tellsContext || event.type !== 'assistant.message' || event.parentCallId !== undefined || !event.usage) return [event];
       const { input = 0, output = 0, cacheRead = 0, cacheWrite = 0 } = event.usage;
       const used = input + output + cacheRead + cacheWrite;
@@ -3172,8 +3230,10 @@ export class AgentHub {
 
   #updateMetadata(live, batch) {
     for (const event of batch) {
-      if (event.type === 'commands.changed' && event.parentCallId == null && Array.isArray(event.commands)) live.commandRevision++;
-      if ((event.type === 'session.ready' || event.type === 'model.changed') && event.model !== undefined) live.model = event.model;
+      if (event.parentCallId != null) continue;
+      if (event.type === 'commands.changed' && Array.isArray(event.commands)) live.commandRevision++;
+      if ((event.type === 'session.ready' || event.type === 'model.changed') &&
+          event.model !== undefined && event.model !== '<synthetic>') live.model = event.model;
       if ((event.type === 'session.ready' || event.type === 'session.title') && event.title !== undefined) live.title = event.title;
     }
   }

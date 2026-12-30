@@ -1329,6 +1329,15 @@ class AgentScreenTest {
         assertEquals(listOf("attach:i"), recorded())
     }
 
+    @Test fun anExpiredPreviewAlwaysOffersTheCurrentDirectoryEvenAfterTheNoticeIsDismissed() {
+        show(AgentUiState(chat = chat().copy(connection = AgentConnection.Disconnected, key = null,
+            sessionId = "s1", previewExpired = true, liveOnly = true)))
+        compose.onNodeWithText("预览已失效，请从当前账号的历史会话中重新打开。").assertIsDisplayed()
+        compose.onNodeWithTag(AgentActivityTags.Retry).assertDoesNotExist()
+        compose.onNodeWithTag("agent-refresh-history").performClick()
+        assertEquals(listOf("history:claude"), recorded())
+    }
+
     @Test fun anEndedUnsavedInstanceOffersTheHistoryInsteadOfRetryingTheOldSession() {
         show(AgentUiState(chat = chat().copy(backendId = "claude", connection = AgentConnection.Disconnected,
             sessionId = "s1", liveOnly = true), notice = AgentNotice.SessionChanged))

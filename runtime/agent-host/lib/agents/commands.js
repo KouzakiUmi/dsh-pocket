@@ -325,7 +325,7 @@ export function createAgentCommands(hub, {
       if (!sessionId) throw bad('sessionId is required');
       const { limit } = message;
       if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) throw bad('limit must be a positive integer');
-      return hub.preview(str(message.backend, 128) ?? '', sessionId, { cwd: folderOf(str(message.cwd)), limit });
+      return hub.preview(str(message.backend, 128) ?? '', sessionId, { cwd: folderOf(str(message.cwd)), limit, ...catalogGuard(message) });
     },
     async install(message) {
       const backend = str(message.backend, 128) ?? '';
@@ -365,12 +365,12 @@ export function createAgentCommands(hub, {
     },
     // A distinct operation fails closed on Hosts that would ignore new open fields.
     async 'codex-fork-offer'(message) {
-      return hub.codexForkOffer(codexForkTarget(message));
+      return hub.codexForkOffer(codexForkTarget(message), catalogGuard(message).catalogScope);
     },
     async 'codex-fork'(message) {
       const token = str(message.token, 36);
       if (!token || token.length !== 36) throw bad('confirmation is required');
-      return hub.forkCodex(codexForkTarget(message), token, message.lang);
+      return hub.forkCodex(codexForkTarget(message), token, message.lang, catalogGuard(message).catalogScope);
     },
     async 'resume-retired'(message) {
       const backendId = str(message.backend, 128), instanceId = str(message.instanceId, 128);

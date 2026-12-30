@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionCatalog
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
@@ -897,6 +898,53 @@ class AgentControllerTest {
         assertEquals(0, ops("submit"))
     }
 
+    @Test fun agyOnlyAcceptsAnOldDriveUriResolvedByTheSameCatalogToTheSameSession() {
+        val cached = "/d%3A/Team%20A/%E5%89%8D%E7%AB%AF+a"
+        val directory = """D:\Team A\前端+a"""
+        fun select(raw: String, expectedScope: String?, actualScope: String?, actual: String, backend: String = "acp:agy") {
+            fun field(scope: String?) = scope?.let { ",\"catalogScope\":\"$it\"" }.orEmpty()
+            replies["list"] = { """{"backends":[{"id":"$backend","installed":true${field(expectedScope)}}]}""" }
+            controller.refresh()
+            val cwd = kotlinx.serialization.json.JsonPrimitive(actual)
+            replies["open"] = {
+                attachment(backend).dropLast(1) + ""","cwd":$cwd${field(actualScope)}}"""
+            }
+            controller.selectSession(AgentSessionSummary("s1", "Saved", raw), backend, emptyList())
+        }
+        select(cached, "a", "a", directory)
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(directory, chat.cwd)
+        assertEquals(cached, sent.single { it.first == "open" }.second["target"]?.jsonObject?.text("cwd"))
+        select(cached, "a", "a", """D:\Team A\other""")
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        select(cached, "a", "b", directory)
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        select(cached, null, null, directory)
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        select(cached, "a", "a", directory, backend = "claude")
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        select("/D%3A/Team%20A%2Fother", "a", "a", """D:\Team A\other""")
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        select("/tmp/Team%20A", "a", "a", "/tmp/Team A")
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun missingAgyFolderExplainsTheRecoveryAndOnlyRetriesTheSelectedAddress() {
+        val cached = AgentSessionSummary("s1", "Saved", "/work")
+        replies["open"] = { throw DshRemoteException("agent-backends/cwd-unavailable", "host details") }
+        controller.resume(cached, "acp:agy")
+        val failed = controller.state.value.notice as AgentNotice.Failed
+        assertTrue(agentFailureText(failed.message, L10n.forTag("zh")).contains("工作目录"))
+        replies["open"] = { inWork().replace("claude", "acp:agy") }
+        controller.retryCurrentSession()
+        assertEquals(AgentConnection.Connected, chat.connection)
+        val opens = sent.filter { it.first == "open" }
+        assertEquals(2, opens.size)
+        assertEquals(opens.first().second, opens.last().second)
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun changedLoginDuringHistoryRefreshReadsTheNewRosterOnceWithoutOpeningASession() {
         val prefs = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(PrefsStore::class.java)) { _, _, _ ->
             null
@@ -1529,6 +1577,86 @@ class AgentControllerTest {
         replies["preview"] = { """{"events":[${message("saved")}]}""" }
         replies["codex-fork-offer"] = { copyOffer }
         controller.resume(savedCodex, "codex")
+    }
+
+    @Test fun changedAccountRetiresThePreviewAndTheConfirmedCopyEvenWithTheSameSessionId() {
+        var account = "a"
+        replies["list"] = { """{"backends":[{"id":"codex","installed":true,"catalogScope":"$account"}]}""" }
+        controller.refresh()
+        openMismatch()
+        val perform = checkNotNull(controller.actions {}.onCodexCopy)
+        perform(chat, CodexCopyAction.Request)
+        val ready = chat
+        assertEquals(CopyPhase.Confirm, ready.codexCopy?.phase)
+        assertEquals(listOf("saved"), texts())
+        assertEquals("a", sent.single { it.first == "preview" }.second.text("catalogScope"))
+        assertEquals("a", sent.single { it.first == "codex-fork-offer" }.second.text("catalogScope"))
+        account = "b"
+        controller.refresh()
+        perform(ready, CodexCopyAction.Confirm)
+        assertTrue(texts().isEmpty())
+        assertTrue(chat.previewExpired)
+        assertNull(chat.codexCopy)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        assertEquals(0, ops("codex-fork"))
+        openMismatch()
+        perform(chat, CodexCopyAction.Request)
+        replies["codex-fork"] = { copyReceipt }
+        replies["open"] = { codexAttachment("s2").dropLast(1) + ""","catalogScope":"b"}""" }
+        perform(chat, CodexCopyAction.Confirm)
+        assertEquals("b", sent.single { it.first == "codex-fork" }.second.text("catalogScope"))
+        assertEquals("s2", chat.sessionId)
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun browsingHistoryDoesNotRevokeTheCurrentVisitOrRestartItsPreview() {
+        val delayed = CompletableDeferred<String>()
+        replies["open"] = { mismatch() }
+        replies["preview"] = { delayed.await() }
+        replies["sessions"] = { """{"sessions":[]}""" }
+        controller.resume(savedCodex, "codex")
+        controller.openHistory("codex")
+        controller.closeHistory()
+        delayed.complete("""{"events":[${message("saved")}]}""")
+        assertEquals(listOf("saved"), texts())
+        assertFalse(chat.previewExpired)
+        assertEquals(1, ops("open"))
+        assertEquals(1, ops("preview"))
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun anOlderPreviewCannotShowOrOfferACopyAfterTheDirectoryIsReplacedWithTheSameScope() {
+        val prefs = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(PrefsStore::class.java)) { _, _, _ ->
+            null
+        } as PrefsStore
+        controller.sessionSnapshots = AgentSessionCatalog(prefs, "temporary")
+        replies["list"] = { """{"backends":[{"id":"codex","installed":true,"catalogScope":"a"}]}""" }
+        controller.refresh()
+        val delayed = CompletableDeferred<String>()
+        replies["open"] = { mismatch() }
+        replies["preview"] = { delayed.await() }
+        controller.resume(savedCodex, "codex")
+        val original = chat
+        controller.sessionSnapshots = AgentSessionCatalog(prefs, "temporary")
+        controller.refresh()
+        delayed.complete("""{"events":[${message("previous")}]}""")
+        controller.codexCopy(original, CodexCopyAction.Request) { true }
+        assertTrue(texts().isEmpty())
+        assertNull(chat.codexCopy)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        assertEquals(0, ops("codex-fork-offer"))
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun aDeniedPreviewNeverFallsBackToAnUnguardedReadOrAProviderCopy() {
+        replies["open"] = { mismatch() }
+        replies["preview"] = { throw DshRemoteException("agent-backends/forbidden", "private") }
+        controller.resume(savedCodex, "codex")
+        assertTrue(texts().isEmpty())
+        assertNull(chat.codexCopy)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        assertEquals(listOf("open", "preview"), sent.map { it.first })
     }
 
     @Test fun providerMismatchKeepsReadOnlyHistoryAndNormalRetryOnlyResumesTheSource() {
