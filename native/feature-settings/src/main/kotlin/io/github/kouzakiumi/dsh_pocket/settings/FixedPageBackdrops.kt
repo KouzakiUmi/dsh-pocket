@@ -95,7 +95,12 @@ fun FixedPageBackdrops(
     Box(Modifier.fillMaxSize()) {
         if (theme != null) artwork.Record { Box(Modifier.fillMaxSize().dshBackdrop()) { theme() } }
         shared.artwork.Record {
-            wallpaper.media?.let { media -> wallpaper.Picture(media, reducedMotion, lightweight) }
+            // Record only while a page shows the artwork. When the last page leaves,
+            // restore a failed video so the next entry retries the player.
+            DisposableEffect(Unit) { onDispose { wallpaper.retryFailed() } }
+            wallpaper.media?.let { media ->
+                wallpaper.Picture(media, reducedMotion, lightweight, playAllowed = wallpaper.canPlay)
+            }
         }
         CompositionLocalProvider(LocalSharedWallpaper provides shared, LocalDshBackdropOverlay provides overlay) {
             content()

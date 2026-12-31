@@ -637,7 +637,9 @@ private fun HostDestinations(
                         model.foreground(false)
                         onSettings()
                     })
-            } else ChatPageBackdrop(!options.animations, options.lightweight) { wallpaper ->
+            } else {
+            var backdropCovered by remember { mutableStateOf(false) }
+            ChatPageBackdrop(!options.animations, options.lightweight, covered = backdropCovered) { wallpaper ->
                 val catalogs = rememberHeaderCatalog(model)
                 val catalog = catalogs?.state?.collectAsStateWithLifecycle()?.value?.catalog
                 val selected = model.selection
@@ -704,8 +706,10 @@ private fun HostDestinations(
                             onSettingsSearch()
                         },
                         navigate = ::openDestination,
+                        onCovered = { backdropCovered = it },
                     )
                 }
+            }
             }
         }
         composable<AddSshHostPage> {
@@ -1673,6 +1677,7 @@ private fun ChatListContent(
     model: ChatHostModel, strings: L10n, inbox: ShellInbox, onSettings: () -> Unit, navigate: (Any) -> Unit,
     onEngine: () -> Unit, onSettingsSearch: () -> Unit, quick: QuickPanelState,
     simple: Boolean, webHome: Boolean, onSwitchWeb: () -> Unit, reducedMotion: Boolean, onSetupPage: (ShellPage) -> Unit,
+    onCovered: (Boolean) -> Unit = {},
 ) {
     Surface(Modifier.fillMaxSize(), color = if (LocalChatPreferences.current.wallpaper) Color.Transparent
         else MaterialTheme.colorScheme.surface) {
@@ -1897,6 +1902,13 @@ private fun ChatListContent(
             covered = editing != null || managing || chooseWorkspace || pickingEngine || features || expanded || shortcuts ||
                 call || details != null || selectedTurn != null)
         val catalogueOpen = features && details == null && !managing
+        // Keep the video wallpaper still while the catalogue covers it, including
+        // a cancelled back gesture or the exit animation back to the conversation.
+        val catalogueVisibility = remember { androidx.compose.animation.MutableTransitionState(false) }
+        catalogueVisibility.targetState = catalogueOpen
+        val catalogueCovered = catalogueVisibility.currentState || catalogueVisibility.targetState
+        LaunchedEffect(catalogueCovered) { onCovered(catalogueCovered) }
+        DisposableEffect(Unit) { onDispose { onCovered(false) } }
         // A drawer tap is an explicit in-place switch. Cached sign-in hints may be stale.
         val carrier = model.carrier
         val agentSocket = model.agentCarrier
@@ -2342,7 +2354,7 @@ private fun ChatListContent(
         androidx.activity.compose.BackHandler(enabled = catalogueOpen) { features = false }
         val catalogueMotion = LocalPageMotion.current
         androidx.compose.animation.AnimatedVisibility(
-            visible = catalogueOpen,
+            visibleState = catalogueVisibility,
             enter = catalogueMotion.enter(pop = false),
             exit = catalogueMotion.exit(pop = true),
         ) {

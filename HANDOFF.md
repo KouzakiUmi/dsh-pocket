@@ -1,5 +1,14 @@
 # DSH Pocket · 当前交接
 
+## 2026-12-31 · 主题和壁纸继续（ux246/mat49）
+
+在独立工作树 `.agents/worktrees/ux246-mat49`（分支 `ux246-mat49`，基线 `79d6c0b8f`）继续。手机只做轻量检查，未运行编译、单测或设备测试，重型验证交给 CI。未推送、未合入 main。
+
+- 主题编辑器：修正 `StudioEditorBody` 默认参数内 `remember` 与滑块 `onValueChangeFinished` 引用写法，降低未编译改动的风险。
+- 设备测试：`NativeChatDeviceTest` 的返回按钮改为按应用语言解析 `commonBack`，不再硬编码英文 `Back`（Android 11 中文语言下失败的两项）。
+- 视频壁纸：共享记录层改为跟随当前页面的恢复状态（`LifecycleResumeEffect`）和能力页覆盖状态播放；能力页退出动画结束前不提前恢复；离开页面时恢复失败降级的视频，下次进入可重试。新增 `WallpaperBackdropStateTest`。
+- 仍待：Windows 正常构建编译与模拟器复验（深色气泡配色、选图后预览切换、撤销、材质调节项、动态壁纸前后台）；推送后由 CI 验证。真机无结论。
+
 ## 2026-12-31 · 主题和壁纸工作中断点
 
 用户关机前要求先暂停并推送独立分支 `ux246/mat49`，基线 `07df0e4c0b`。尚未合入 main 或发布。手机只做轻量检查，重型验证交给 CI。继续时先核对分支、工作树及远端，保留未交付的改动。测试情况和下一步见[体验跟踪](docs/design/agent-experience-tracker.md)顶部。先补测主题编辑末批修改和动态壁纸前后台，再做整体验收。

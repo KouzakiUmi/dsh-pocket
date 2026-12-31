@@ -134,7 +134,7 @@ internal fun ThemeStudioDraft.Tune(
                 .exclude(WindowInsets(left = 16.dp, right = 16.dp)))
             .semantics { contentDescription = label; stateDescription = display }
             .then(if (tag != null) Modifier.testTag("theme-studio-$tag") else Modifier),
-            onValueChangeFinished = ::endSlide, valueRange = min.toFloat()..max.toFloat())
+            onValueChangeFinished = { endSlide() }, valueRange = min.toFloat()..max.toFloat())
     }
 }
 

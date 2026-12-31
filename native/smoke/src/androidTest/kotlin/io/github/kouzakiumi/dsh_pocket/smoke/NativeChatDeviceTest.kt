@@ -28,6 +28,9 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import io.github.kouzakiumi.dsh_pocket.shell.NativeShellBackgroundService
 import java.net.InetAddress
@@ -50,6 +53,16 @@ import org.junit.Test
 
 class NativeChatDeviceTest {
     @get:Rule val compose = createAndroidComposeRule<NativeMainActivity>()
+
+    // Match the activity's own language resolution instead of assuming English.
+    private val strings: L10n
+        get() {
+            val app = compose.activity.application
+            val prefs = app.getSharedPreferences("FlutterSharedPreferences", 0)
+            val locales = app.resources.configuration.locales
+            return L10n.of(L10nLocale.resolve(prefs.getString("flutter.app_language", null),
+                List(locales.size()) { locales[it].language }))
+        }
 
     private fun node(tag: String): SemanticsNodeInteraction {
         compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
@@ -1942,7 +1955,7 @@ class NativeChatDeviceTest {
         }
         assertEquals(1, follows.get())
         node("remote-hosts").assertExists()
-        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription(strings.commonBack).performClick()
         node("composer-field").assert(hasText("hold draft"))
         assertSame(take(eventStreams).first, take(followStreams).first)
         if (!gone("home-sidebar")) {
@@ -1979,7 +1992,7 @@ class NativeChatDeviceTest {
                 // be consumed by the IME left over from typing the draft.
                 compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             } else {
-                compose.onNode(hasContentDescription("Back") and hasAnyAncestor(hasTestTag("settings-home")))
+                compose.onNode(hasContentDescription(strings.commonBack) and hasAnyAncestor(hasTestTag("settings-home")))
                     .performClick()
             }
             compose.waitUntil(10_000) { gone("settings-home") }
@@ -2004,7 +2017,7 @@ class NativeChatDeviceTest {
         assertEquals(1, follows.get())
         node("result-Remote").performScrollTo().performClick()
         node("remote-hosts").assertExists()
-        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription(strings.commonBack).performClick()
         node("settings-query").assert(hasText("Remote host"))
         node("result-Remote").performScrollTo().performClick()
         node("remote-hosts").assertExists()

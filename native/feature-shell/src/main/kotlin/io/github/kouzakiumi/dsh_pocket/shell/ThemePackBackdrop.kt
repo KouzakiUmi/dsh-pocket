@@ -60,6 +60,7 @@ internal fun ChatPageBackdrop(
     lightweight: Boolean,
     wallpaper: WallpaperBackdropState? = pageWallpaperState(),
     previewOnly: Boolean = false,
+    covered: Boolean = false,
     content: @Composable (Boolean) -> Unit,
 ) {
     val shared = LocalDshBackdropOverlay.current.takeUnless { previewOnly }
@@ -68,7 +69,7 @@ internal fun ChatPageBackdrop(
             ThemePackBackdrop(reducedMotion = reducedMotion || previewOnly, lightweight = lightweight)
         }
     }
-    WallpaperBackdrop(reducedMotion, lightweight, wallpaper, artwork, previewOnly, content)
+    WallpaperBackdrop(reducedMotion, lightweight, wallpaper, artwork, previewOnly, covered, content)
 }
 
 /** The wallpaper wins before this is composed. Paint between the gradient/glow and the

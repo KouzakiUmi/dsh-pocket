@@ -98,6 +98,32 @@ class WallpaperBackdropState internal constructor() {
     // When the last chat closes, don't pin a full-resolution image just for a possible Back.
     internal var lastFrame: WeakReference<Painter>? = null
     internal var lastMask: Pair<Boolean, ImageBitmap>? = null
+
+    private var activeCount by mutableIntStateOf(0)
+    private var coverCount by mutableIntStateOf(0)
+    private var failedSource: WallpaperMedia? = null
+    internal val canPlay get() = activeCount > 0 && coverCount == 0
+
+    internal fun resume() { activeCount++ }
+    internal fun pause() { activeCount = (activeCount - 1).coerceAtLeast(0) }
+    internal fun cover() { coverCount++ }
+    internal fun uncover() { coverCount = (coverCount - 1).coerceAtLeast(0) }
+
+    // Keep a failed video as a still for this visit only. Leaving the page restores
+    // the original item so the next entry tries the player again.
+    internal fun failure(item: WallpaperMedia) {
+        if (media !== item) return
+        if (item.video && item.play) {
+            failedSource = item
+            media = item.copy(play = false)
+        } else media = null
+    }
+
+    internal fun retryFailed() {
+        val original = failedSource ?: return
+        failedSource = null
+        if (media?.file == original.file && media?.play == false) media = original
+    }
 }
 
 @Composable
@@ -119,13 +145,10 @@ fun rememberWallpaperBackdropState(): WallpaperBackdropState {
 @Composable
 internal fun WallpaperBackdropState.Picture(
     item: WallpaperMedia, reducedMotion: Boolean, lightweight: Boolean, previewOnly: Boolean = false,
+    playAllowed: Boolean = true,
 ) {
     WallpaperSurface(item, reducedMotion || launchVisible, lightweight, muted = reducedMotion,
-        cache = this, previewOnly = previewOnly, onFailure = {
-            if (media === item) {
-                media = if (item.video && item.play) item.copy(play = false) else null
-            }
-        })
+        cache = this, previewOnly = previewOnly, playAllowed = playAllowed, onFailure = { failure(item) })
 }
 
 /** Share the same wallpaper precedence and rendering in the editor, DSH, Agent and Hive. */
@@ -136,6 +159,7 @@ fun WallpaperBackdrop(
     wallpaper: WallpaperBackdropState? = rememberWallpaperBackdropState(),
     themeBackdrop: (@Composable () -> Unit)? = null,
     previewOnly: Boolean = false,
+    covered: Boolean = false,
     content: @Composable (Boolean) -> Unit,
 ) {
     val item = wallpaper?.media
@@ -151,8 +175,19 @@ fun WallpaperBackdrop(
         if (visible) Box(Modifier.fillMaxSize().recordGlassBackdrop(backdrop)) {
             if (item != null) {
                 val shared = LocalSharedWallpaper.current
-                if (!previewOnly && shared?.state === wallpaper && shared.owner === LocalView.current) {
+                if (!previewOnly && wallpaper != null && shared != null && shared.state === wallpaper &&
+                    shared.owner === LocalView.current) {
                     shared.artwork.Paint()
+                    // A shared artwork is recorded above the navigator, so its player
+                    // follows the page lifecycle and coverage explicitly instead of the Activity's.
+                    LifecycleResumeEffect(wallpaper) {
+                        wallpaper.resume()
+                        onPauseOrDispose { wallpaper.pause() }
+                    }
+                    if (covered) DisposableEffect(wallpaper) {
+                        wallpaper.cover()
+                        onDispose { wallpaper.uncover() }
+                    }
                 } else wallpaper.Picture(item, reducedMotion, lightweight, previewOnly)
             } else themeBackdrop?.invoke()
         }
@@ -225,7 +260,7 @@ private fun wallpaperResumed(): Boolean {
 internal fun WallpaperSurface(
     item: WallpaperMedia, reducedMotion: Boolean, lightweight: Boolean, muted: Boolean = false,
     onReady: () -> Unit = {}, onEnd: () -> Unit = {},
-    cache: WallpaperBackdropState? = null, previewOnly: Boolean = false,
+    cache: WallpaperBackdropState? = null, previewOnly: Boolean = false, playAllowed: Boolean = true,
     onFailure: () -> Unit,
 ) {
     val page = MaterialTheme.colorScheme.surface
@@ -237,7 +272,7 @@ internal fun WallpaperSurface(
     }
     // Static files also default to play=true. They have no playback lifecycle to observe.
     val motion = item.motionEnabled(reducedMotion, lightweight)
-    val livePlay = motion && !previewOnly && wallpaperResumed()
+    val livePlay = motion && !previewOnly && playAllowed && wallpaperResumed()
     val blurRadius = if (item.launch || lightweight || Build.VERSION.SDK_INT < 31) 0.dp else (24 * item.blur).dp
     val blur = if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
     Box(Modifier.fillMaxSize().clipToBounds().background(base)) {

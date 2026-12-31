@@ -198,7 +198,7 @@ internal fun StudioEditorBody(
     draft: ThemeStudioDraft, folder: File, blur: Boolean, expanded: MutableMap<StudioSection, Boolean>,
     available: Boolean, pick: (StudioAsset) -> Unit, modifier: Modifier,
     lightweight: Boolean = false,
-    preview: StudioPreviewOptions = remember(draft) { StudioPreviewOptions() },
+    preview: StudioPreviewOptions? = null,
 ) {
     val s = draft.s
     val scope = rememberCoroutineScope()
@@ -207,10 +207,11 @@ internal fun StudioEditorBody(
     val focus = LocalFocusManager.current
     val currentDark = DshThemeTokens.isDark
     var dark by remember(draft) { mutableStateOf(currentDark) }
-    val newChat = preview.newChat
+    val previewOptions = preview ?: remember(draft) { StudioPreviewOptions() }
+    val newChat = previewOptions.newChat
     var full by remember(draft) { mutableStateOf(false) }
     var typed by remember(draft) { mutableStateOf(false) }
-    val useWallpaper = preview.wallpaper
+    val useWallpaper = previewOptions.wallpaper
     val wallpaper = rememberWallpaperBackdropState()
     val moving = wallpaper.moving(!LocalChatPreferences.current.animations, lightweight)
     fun expand(show: Boolean) {
@@ -234,8 +235,8 @@ internal fun StudioEditorBody(
             }
         }
         option("dark", s.studio("深色", "Dark"), dark) { dark = it }
-        if (wallpaper.available) option("wallpaper", s.studio("当前壁纸", "Wallpaper"), useWallpaper) { preview.wallpaper = it }
-        option("page", s.commonNewChat, newChat) { preview.newChat = it }
+        if (wallpaper.available) option("wallpaper", s.studio("当前壁纸", "Wallpaper"), useWallpaper) { previewOptions.wallpaper = it }
+        option("page", s.commonNewChat, newChat) { previewOptions.newChat = it }
         option("draft", s.studio("试填文字", "Draft text"), typed) { typed = it }
     }
     BoxWithConstraints(modifier) {
@@ -269,8 +270,8 @@ internal fun StudioEditorBody(
                         if (available) {
                             // A focused text field must not pull the list back after a section jump.
                             focus.clearFocus()
-                            if (group == StudioSection.Empty) preview.newChat = true
-                            if (group == StudioSection.Surfaces) preview.newChat = false
+                            if (group == StudioSection.Empty) previewOptions.newChat = true
+                            if (group == StudioSection.Surfaces) previewOptions.newChat = false
                             scope.launch { list.scrollToItem(index) }
                         }
                     }, label = { Text(s.studio(group.zh, group.en)) },
