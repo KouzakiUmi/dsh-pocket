@@ -59,7 +59,7 @@ class NativeChatDeviceTest {
         get() {
             val app = compose.activity.application
             val prefs = app.getSharedPreferences("FlutterSharedPreferences", 0)
-            val locales = app.resources.configuration.locales
+            val locales = compose.activity.resources.configuration.locales
             return L10n.of(L10nLocale.resolve(prefs.getString("flutter.app_language", null),
                 List(locales.size()) { locales[it].language }))
         }

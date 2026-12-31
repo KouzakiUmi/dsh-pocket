@@ -24,15 +24,35 @@ class WallpaperBackdropStateTest {
         assertTrue(state.moving(false, false))
     }
 
-    @Test fun playbackRequiresAResumedUncoveredPage() {
+    @Test fun syncClearsPendingVideoRetrySoSettingsChangesAreNotReverted() {
+        val state = WallpaperBackdropState()
+        val item = video()
+        state.media = item
+        state.failure(item)
+        state.sync(item.copy(play = false))
+        state.retryFailed()
+        assertEquals(item.copy(play = false), state.media)
+        assertFalse(state.moving(false, false))
+
+        state.sync(item)
+        state.failure(item)
+        val dimmed = item.copy(play = false, dim = 0.6f)
+        state.sync(dimmed)
+        state.retryFailed()
+        assertEquals(dimmed, state.media)
+    }
+
+    @Test fun playbackTracksActivePagesWithoutNegativeUnderflow() {
         val state = WallpaperBackdropState()
         state.media = video()
         assertFalse(state.canPlay)
+        state.pause()
+        assertFalse(state.canPlay)
         state.resume()
         assertTrue(state.canPlay)
-        state.cover()
-        assertFalse(state.canPlay)
-        state.uncover()
+        state.resume()
+        assertTrue(state.canPlay)
+        state.pause()
         assertTrue(state.canPlay)
         state.pause()
         assertFalse(state.canPlay)

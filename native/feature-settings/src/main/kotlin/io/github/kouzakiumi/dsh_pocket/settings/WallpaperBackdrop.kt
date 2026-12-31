@@ -81,6 +81,7 @@ class WallpaperBackdropState internal constructor() {
     internal var media: WallpaperMedia?
         get() = selected
         set(value) {
+            failedSource = null
             if (selected == value) return
             selected = value
             previewFrame = null
@@ -100,29 +101,30 @@ class WallpaperBackdropState internal constructor() {
     internal var lastMask: Pair<Boolean, ImageBitmap>? = null
 
     private var activeCount by mutableIntStateOf(0)
-    private var coverCount by mutableIntStateOf(0)
     private var failedSource: WallpaperMedia? = null
-    internal val canPlay get() = activeCount > 0 && coverCount == 0
+    internal val canPlay get() = activeCount > 0
+
+    internal fun sync(value: WallpaperMedia?) {
+        media = value
+    }
 
     internal fun resume() { activeCount++ }
     internal fun pause() { activeCount = (activeCount - 1).coerceAtLeast(0) }
-    internal fun cover() { coverCount++ }
-    internal fun uncover() { coverCount = (coverCount - 1).coerceAtLeast(0) }
 
     // Keep a failed video as a still for this visit only. Leaving the page restores
     // the original item so the next entry tries the player again.
     internal fun failure(item: WallpaperMedia) {
         if (media !== item) return
         if (item.video && item.play) {
-            failedSource = item
             media = item.copy(play = false)
+            failedSource = item
         } else media = null
     }
 
     internal fun retryFailed() {
         val original = failedSource ?: return
         failedSource = null
-        if (media?.file == original.file && media?.play == false) media = original
+        if (media == original.copy(play = false)) media = original
     }
 }
 
@@ -134,10 +136,10 @@ fun rememberWallpaperBackdropState(): WallpaperBackdropState {
     LaunchedEffect(files) {
         suspend fun refresh() {
             val next = withContext(Dispatchers.IO) { runCatching { files.load()?.takeIf { it.on } }.getOrNull() }
-            state.media = next
+            state.sync(next)
         }
         files.prefs.changes(setOf(files.slot.key)).onStart { refresh() }
-            .catch { state.media = null }.collect { refresh() }
+            .catch { state.sync(null) }.collect { refresh() }
     }
     return state
 }
@@ -179,14 +181,10 @@ fun WallpaperBackdrop(
                     shared.owner === LocalView.current) {
                     shared.artwork.Paint()
                     // A shared artwork is recorded above the navigator, so its player
-                    // follows the page lifecycle and coverage explicitly instead of the Activity's.
-                    LifecycleResumeEffect(wallpaper) {
+                    // follows each visible, uncovered page's lifecycle without blocking other destinations.
+                    if (!covered) LifecycleResumeEffect(wallpaper) {
                         wallpaper.resume()
                         onPauseOrDispose { wallpaper.pause() }
-                    }
-                    if (covered) DisposableEffect(wallpaper) {
-                        wallpaper.cover()
-                        onDispose { wallpaper.uncover() }
                     }
                 } else wallpaper.Picture(item, reducedMotion, lightweight, previewOnly)
             } else themeBackdrop?.invoke()

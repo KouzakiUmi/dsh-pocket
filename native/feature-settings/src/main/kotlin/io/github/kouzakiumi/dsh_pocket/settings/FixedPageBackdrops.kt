@@ -89,8 +89,14 @@ fun FixedPageBackdrops(
     val wallpaper = rememberWallpaperBackdropState()
     val shared = remember(owner, wallpaper) { SharedWallpaper(owner, wallpaper) }
     val artwork = remember(owner) { PageArtwork() }
-    val overlay: (@Composable () -> Unit)? = if (theme == null) null else {
-        { if (LocalView.current === owner) artwork.Paint() else theme() }
+    val currentTheme by rememberUpdatedState(theme)
+    val hasTheme = theme != null
+    // LocalDshBackdropOverlay is staticCompositionLocalOf; keep its reference stable
+    // so parent recompositions do not recompose the entire navigation subtree.
+    val overlay: (@Composable () -> Unit)? = remember(owner, artwork, hasTheme) {
+        if (!hasTheme) null else {
+            { if (LocalView.current === owner) artwork.Paint() else currentTheme?.invoke() }
+        }
     }
     Box(Modifier.fillMaxSize()) {
         if (theme != null) artwork.Record { Box(Modifier.fillMaxSize().dshBackdrop()) { theme() } }
