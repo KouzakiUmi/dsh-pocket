@@ -1,5 +1,19 @@
 # DSH Pocket · 当前交接
 
+## 2027-01-01 · 本地 main f080975f30 合并低余额、目录鉴权与 2.3.49 修复，待 CI 验证
+
+本地 `main` 已合并 Worker 任务 `task_9340161e9d9d` 的 6 个 Kotlin 文件改动（+153/-17），以及上游同源同步的 11 个文件；代码提交 `f080975f30` 相对 `origin/main`（`e77d24ed3c`）领先 4 个提交（另含本次文档提交），尚未推送、发布或安装。
+
+[Run 52963881564](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52963881564)（`5a3c43a8c`）的 5 项失败已由 `cb1d226567` 处理，当前本地 main 已包含：
+
+- `ChatRequestStateTest`、`ChatTimelineModelTest`：工具与审批 JSON 改用 `kotlinx.serialization` 两空格缩进，修复 Android 与 JVM `org.json` 单字段排版差异，并拆分排版与别名测试。
+- `ChatTimelineTest`：区分自动折叠与手动展开思考，参数和结果两处均校验脱敏后的 JSON 行。
+- `AgentScreenTest`：复用 `MemberCarrier` 的 watch 快照，等待 `AgentActivityTags.Tasks` 后再触发系统返回。
+
+Worker 修复：关闭低余额提醒时跳过自动余额请求，手动查看仍生效；后台会话目录刷新遇到 401/403 仅撤销被拒绝目录的权限并保留当前编辑，不跳回登录或误触发新建。已补 JVM 与 Android 回归测试。
+
+手机只做轻量检查，重型验证交给 CI。Kotlin/Android 编译、单测、设备测试、签名与发布均**待 CI 验证**。后续重点核对 verify、chat、platform 及此前跳过的步骤。
+
 ## 2027-01-01 · 2.3.49+1 本地 main cb1d22656，待 CI 验证
 
 远端 `main` 的 `5a3c43a8c` 在 [Run 52963881564](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52963881564) 通过构建、设置和冒烟测试。Kotlin 单测失败 2 项，Android 11 聊天和平台测试分别失败 2 项和 1 项。后续 Dart、Flutter 验证和签名发布跳过。最新发布仍为 `v2.3.48+12310014`。
