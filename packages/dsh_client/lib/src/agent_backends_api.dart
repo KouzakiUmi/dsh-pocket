@@ -291,7 +291,6 @@ class AgentHostSettings {
     required this.idleMinutes,
     required this.maxLive,
     this.phone = false,
-    this.codexExtendedContext,
   });
 
   factory AgentHostSettings.fromJson(Object? json) {
@@ -300,7 +299,6 @@ class AgentHostSettings {
       idleMinutes: asInt(map['idleMinutes']) ?? 10,
       maxLive: asInt(map['maxLive']) ?? 2,
       phone: asBool(map['phone']) ?? false,
-      codexExtendedContext: asBool(map['codexExtendedContext']),
     );
   }
 
@@ -308,9 +306,6 @@ class AgentHostSettings {
 
   final int idleMinutes;
   final int maxLive;
-
-  /// Null for older Hosts that cannot set a Codex context window.
-  final bool? codexExtendedContext;
 
   /// The Host is this phone's own runtime.
   final bool phone;
@@ -884,11 +879,10 @@ class AgentChannel {
       asInt(asMapOrEmpty(await request('close-all', {'backend': ?backend}))['closed']) ?? 0;
 
   /// The Host's session limits; given a value, sets it first.
-  Future<AgentHostSettings> settings({int? idleMinutes, int? maxLive, bool? codexExtendedContext}) async =>
+  Future<AgentHostSettings> settings({int? idleMinutes, int? maxLive}) async =>
       AgentHostSettings.fromJson(await request('settings', {
         'idleMinutes': ?idleMinutes,
         'maxLive': ?maxLive,
-        'codexExtendedContext': ?codexExtendedContext,
       }));
 
   /// [placement] while a turn runs: `steer` (told at its next step) or

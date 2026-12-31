@@ -409,8 +409,8 @@ class AgentSettingsLogicTest {
     fun lostWriteReplyIsSettledByReadingNotByResending() {
         val controller = controller()
         host.loseWriteReply = true
-        controller.setCodexExtendedContext(true)
-        assertEquals(true, controller.state.value.limits?.codexExtendedContext)
+        controller.setIdleMinutes(30)
+        assertEquals(30, controller.state.value.limits?.idleMinutes)
         assertNull(controller.state.value.notice)
 
         host.settingsUnreadable = true
@@ -455,10 +455,10 @@ class AgentSettingsLogicTest {
     }
 
     @Test
-    fun hostWithoutCodexContextIsNeverWritten() {
-        host.codexContext = null
-        controller().setCodexExtendedContext(true)
-        assertTrue(host.writes().isEmpty())
+    fun oldContextPreferenceIsNeverSentBackWithLimits() {
+        host.codexContext = true
+        controller().setMaxLive(4)
+        assertFalse(host.writes().single().second.containsKey("codexExtendedContext"))
     }
 
     @Test
@@ -776,7 +776,6 @@ private class FakeAgentHost : AgentChannel {
             if (!ignoreWrites) {
                 args["idleMinutes"]?.let { idleMinutes = it.jsonPrimitive.content.toInt() }
                 args["maxLive"]?.let { maxLive = it.jsonPrimitive.content.toInt() }
-                args["codexExtendedContext"]?.let { codexContext = it.jsonPrimitive.content.toBoolean() }
                 (args["codexLaunch"] as? JsonObject)?.get("project_doc_max_bytes")?.let {
                     docsBudget = it.jsonPrimitive.content.toIntOrNull()
                 }

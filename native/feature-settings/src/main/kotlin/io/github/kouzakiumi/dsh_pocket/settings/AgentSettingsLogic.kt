@@ -68,7 +68,7 @@ internal enum class AgentAuthPage { Login, Keys, Choose }
 /** Owned by one settings binding, even while the channel manager replaces the composition. */
 internal class AgentAuthVisit(val page: AgentAuthPage, val direct: Boolean = false, val awaitingChannel: Boolean = false)
 
-internal enum class AgentLimit { Idle, MaxLive, CodexExtendedContext, CodexLaunch }
+internal enum class AgentLimit { Idle, MaxLive, CodexLaunch }
 
 internal sealed interface AgentNotice {
     /** The Host did not take the value; [detail] is its reason when it gave one. */
@@ -386,13 +386,6 @@ internal class AgentSettingsController(
     fun setMaxLive(count: Int) {
         require(count in AGENT_MAX_LIVE_CHOICES)
         save(AgentLimit.MaxLive, { it.maxLive == count }) { operations.settings(maxLive = count) }
-    }
-
-    fun setCodexExtendedContext(enabled: Boolean) {
-        if (mutableState.value.limits?.codexExtendedContext == null) return
-        save(AgentLimit.CodexExtendedContext, { it.codexExtendedContext == enabled }) {
-            operations.settings(codexExtendedContext = enabled)
-        }
     }
 
     fun setCodexLaunch(shown: CodexLaunchSettings, patch: CodexLaunchPatch) {

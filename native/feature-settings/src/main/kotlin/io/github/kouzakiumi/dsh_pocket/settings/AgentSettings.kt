@@ -58,8 +58,6 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendReady
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendRunning
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendStale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCliConfigured
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCodexExtendedContextHint
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCodexExtendedContextTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentDetectionTimeout
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLimitsFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLimitsIdle
@@ -121,7 +119,6 @@ object AgentSettingsTags {
     const val Notice = "agent-settings-notice"
     const val Idle = "agent-settings-idle"
     const val MaxLive = "agent-settings-max-live"
-    const val CodexContext = "agent-settings-codex-context"
     const val EndAll = "agent-settings-end-all"
     const val EndConfirm = "agent-settings-end-confirm"
 
@@ -301,7 +298,6 @@ fun AgentSettings(
             onCancelEnd = controller::cancelEnd,
             onIdleMinutes = controller::setIdleMinutes,
             onMaxLive = controller::setMaxLive,
-            onCodexExtendedContext = controller::setCodexExtendedContext,
             onCodexLaunch = { shown, patch -> if (listCurrent()) controller.setCodexLaunch(shown, patch) },
             onDismissNotice = controller::dismissNotice,
             onCustom = if (customPage == null) null else ({ custom = true }),
@@ -328,7 +324,6 @@ internal class AgentSettingsActions(
     val onCancelEnd: () -> Unit,
     val onIdleMinutes: (Int) -> Unit,
     val onMaxLive: (Int) -> Unit,
-    val onCodexExtendedContext: (Boolean) -> Unit,
     val onCodexLaunch: (CodexLaunchSettings, CodexLaunchPatch) -> Unit,
     val onDismissNotice: () -> Unit,
     val onCustom: (() -> Unit)? = null,
@@ -490,19 +485,6 @@ internal fun AgentSettingsScreen(
                         item(key = "codex-launch") {
                             CodexLaunchSection(strings, launch, editable && !state.refreshing && state.loadError == null,
                                 actions.onCodexLaunch)
-                        }
-                    }
-                    limits.codexExtendedContext?.let { extended ->
-                        item(key = "codex-context") {
-                            DshSettingsSection(footer = strings.agentCodexExtendedContextHint) {
-                                DshSettingsSwitchRow(
-                                    title = strings.agentCodexExtendedContextTitle,
-                                    checked = extended,
-                                    onCheckedChange = actions.onCodexExtendedContext,
-                                    enabled = editable,
-                                    modifier = Modifier.testTag(AgentSettingsTags.CodexContext),
-                                )
-                            }
                         }
                     }
                 }

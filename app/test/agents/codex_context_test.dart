@@ -100,106 +100,25 @@ void main() {
     await pumpFrames(tester);
   }
 
-  testWidgets('codex settings reads and toggles host codexExtendedContext via channel.settings', (tester) async {
-    bool? hostValue = false;
-    final sentWrites = <bool?>[];
-
-    await openSettings(
-      tester,
-      backendId: 'codex',
-      onRequest: (request) {
-        if (request['op'] == 'settings') {
-          if (request.containsKey('codexExtendedContext')) {
-            final next = request['codexExtendedContext'] as bool?;
-            sentWrites.add(next);
-            hostValue = next;
-          }
+  for (final legacyValue in <bool?>[null, false, true]) {
+    testWidgets('Codex follows the upstream window even with legacy setting $legacyValue', (tester) async {
+      final writes = <Map<String, Object?>>[];
+      await openSettings(
+        tester,
+        backendId: 'codex',
+        onRequest: (request) {
+          if (request.containsKey('codexExtendedContext')) writes.add(request);
           return {
             'ok': true,
-            'result': {'idleMinutes': 10, 'maxLive': 2, 'codexExtendedContext': ?hostValue},
+            'result': {'idleMinutes': 10, 'maxLive': 2, 'codexExtendedContext': ?legacyValue},
           };
-        }
-        return {
-          'ok': false,
-          'error': {'code': 'unsupported', 'message': 'unexpected op ${request['op']}'},
-        };
-      },
-    );
-
-    final switchFinder = find.byKey(const ValueKey('codex-extended-context'));
-    await tester.ensureVisible(switchFinder);
-    await pumpFrames(tester);
-
-    expect(switchFinder, findsOneWidget);
-    expect(tester.widget<Switch>(switchFinder).value, isFalse);
-    expect(find.textContaining('GPT-6.3 400K'), findsOneWidget);
-    expect(find.textContaining('500K'), findsOneWidget);
-    expect(find.textContaining('872K'), findsOneWidget);
-    expect(find.textContaining('新开或重新启动会话生效'), findsOneWidget);
-
-    await tester.tap(switchFinder);
-    await pumpFrames(tester);
-
-    expect(sentWrites, [true]);
-    expect(tester.widget<Switch>(switchFinder).value, isTrue);
-  });
-
-  testWidgets('codex settings hides extended context switch when host returns null (legacy host)', (tester) async {
-    await openSettings(
-      tester,
-      backendId: 'codex',
-      onRequest: (request) => {
-        'ok': true,
-        'result': {'idleMinutes': 10, 'maxLive': 2},
-      },
-    );
-
-    expect(find.text('版本'), findsOneWidget);
-    await pumpFrames(tester);
-    expect(find.byKey(const ValueKey('codex-extended-context')), findsNothing);
-  });
-
-  testWidgets('non-codex backend does not show codex extended context switch', (tester) async {
-    await openSettings(
-      tester,
-      backendId: 'claude',
-      onRequest: (request) => {
-        'ok': true,
-        'result': {'idleMinutes': 10, 'maxLive': 2, 'codexExtendedContext': true},
-      },
-    );
-
-    expect(find.text('版本'), findsOneWidget);
-    await pumpFrames(tester);
-    expect(find.byKey(const ValueKey('codex-extended-context')), findsNothing);
-  });
-
-  testWidgets('failed codex extended context write reverts switch and surfaces notice', (tester) async {
-    await openSettings(
-      tester,
-      backendId: 'codex',
-      onRequest: (request) {
-        if (request['op'] == 'settings' && request.containsKey('codexExtendedContext')) {
-          return {
-            'ok': false,
-            'error': {'code': 'unavailable', 'message': 'write rejected'},
-          };
-        }
-        return {
-          'ok': true,
-          'result': {'idleMinutes': 10, 'maxLive': 2, 'codexExtendedContext': false},
-        };
-      },
-    );
-
-    final switchFinder = find.byKey(const ValueKey('codex-extended-context'));
-    await tester.ensureVisible(switchFinder);
-    await pumpFrames(tester);
-
-    await tester.tap(switchFinder);
-    await pumpFrames(tester);
-
-    expect(tester.widget<Switch>(switchFinder).value, isFalse);
-    expect(find.textContaining('write rejected'), findsOneWidget);
-  });
+        },
+      );
+      await pumpFrames(tester);
+      expect(find.text('版本'), findsOneWidget);
+      expect(find.byKey(const ValueKey('codex-extended-context')), findsNothing);
+      expect(find.textContaining('872K'), findsNothing);
+      expect(writes, isEmpty);
+    });
+  }
 }

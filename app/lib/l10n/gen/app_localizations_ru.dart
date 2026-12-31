@@ -2510,13 +2510,6 @@ class L10nRu extends L10n {
       'Pocket не может подтвердить, что управляет программой. Удалите её там, где она была установлена.';
 
   @override
-  String get agentCodexExtendedContextTitle => 'Расширенный контекст';
-
-  @override
-  String get agentCodexExtendedContextHint =>
-      'По умолчанию хост запрашивает 400K для GPT-6.3 и 500K для других моделей Codex. Включите для запроса 872K в новых и перезапущенных сеансах. Доступный объём зависит от CLI и сервиса.';
-
-  @override
   String get agentBackendHistoryUnsupported =>
       'Этот CLI не предоставляет список сессий через ACP. Используйте команду самого CLI в терминале для возобновления сессии.';
 

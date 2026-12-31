@@ -40,17 +40,13 @@ class _Socket extends StreamView<dynamic> implements WebSocket {
 }
 
 void main() {
-  test('Codex context settings distinguish an old Host from an explicit false', () async {
+  test('session limits never send an old Codex window preference back to the Host', () async {
     final (socket, channel) = fixture();
-    socket.result = {'idleMinutes': 10, 'maxLive': 2};
-    expect((await channel.settings()).codexExtendedContext, isNull);
-    expect(socket.sent.single.containsKey('codexExtendedContext'), isFalse);
-    for (final enabled in [true, false]) {
-      socket.result = {'idleMinutes': 10, 'maxLive': 2, 'codexExtendedContext': enabled};
-      expect((await channel.settings(codexExtendedContext: enabled)).codexExtendedContext, enabled);
-      expect(socket.sent.last['codexExtendedContext'], enabled);
-      expect(socket.sent.last.containsKey('maxLive'), isFalse);
-    }
+    socket.result = {'idleMinutes': 10, 'maxLive': 2, 'codexExtendedContext': true};
+    expect((await channel.settings()).idleMinutes, 10);
+    await channel.settings(maxLive: 3);
+    expect(socket.sent.last['maxLive'], 3);
+    expect(socket.sent.any((request) => request.containsKey('codexExtendedContext')), isFalse);
   });
 
   test('backend auth preserves the host view and names one explicit action per request', () async {

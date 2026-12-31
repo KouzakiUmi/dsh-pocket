@@ -414,8 +414,6 @@ data class AgentHostSettings(
     val maxLive: Int,
     /** The Host is this phone's own runtime. */
     val phone: Boolean = false,
-    /** Null for Hosts that cannot set a Codex context window. */
-    val codexExtendedContext: Boolean? = null,
     /** Null if this host doesn't advertise per-thread Codex launch settings. */
     val codexLaunch: CodexLaunchSettings? = null,
 ) {
@@ -426,7 +424,6 @@ data class AgentHostSettings(
                 idleMinutes = map.agentInt("idleMinutes") ?: 10,
                 maxLive = map.agentInt("maxLive") ?: 2,
                 phone = map.agentBoolean("phone") ?: false,
-                codexExtendedContext = map.agentBoolean("codexExtendedContext"),
                 codexLaunch = CodexLaunchSettings.fromJson(map["codexLaunch"]),
             )
         }

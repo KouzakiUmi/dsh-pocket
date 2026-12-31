@@ -70,7 +70,7 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
   for (const phone of [false, true]) test(`${name}: settings expose ${phone ? 'phone' : 'computer'} defaults without loading a backend`, async t => {
     const f = fixture(t, AgentHub, commandOf, { phone });
     assert.deepEqual(value(await f.call()), {
-      idleMinutes: phone ? 10 : 30, maxLive: phone ? 2 : 4, codexExtendedContext: false, codexLaunch: {}, phone,
+      idleMinutes: phone ? 10 : 30, maxLive: phone ? 2 : 4, codexLaunch: {}, phone,
     });
     assert.equal(f.loads(), 0);
   });
@@ -78,14 +78,14 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
   test(`${name}: partial setting writes serialize and survive a new hub`, async t => {
     const f = fixture(t, AgentHub, commandOf);
     const [idle, limit] = await Promise.all([f.call({ idleMinutes: 5 }), f.call({ maxLive: 8 })]);
-    assert.deepEqual(value(idle), { idleMinutes: 5, maxLive: 4, codexExtendedContext: false, codexLaunch: {}, phone: false });
-    assert.deepEqual(value(limit), { idleMinutes: 5, maxLive: 8, codexExtendedContext: false, codexLaunch: {}, phone: false });
+    assert.deepEqual(value(idle), { idleMinutes: 5, maxLive: 4, codexLaunch: {}, phone: false });
+    assert.deepEqual(value(limit), { idleMinutes: 5, maxLive: 8, codexLaunch: {}, phone: false });
     assert.deepEqual(value(await f.call({ idleMinutes: 60 })), {
-      idleMinutes: 60, maxLive: 8, codexExtendedContext: false, codexLaunch: {}, phone: false,
+      idleMinutes: 60, maxLive: 8, codexLaunch: {}, phone: false,
     });
     await f.hub.dispose();
     assert.deepEqual(value(await f.restart().call()), {
-      idleMinutes: 60, maxLive: 8, codexExtendedContext: false, codexLaunch: {}, phone: false,
+      idleMinutes: 60, maxLive: 8, codexLaunch: {}, phone: false,
     });
     assert.equal(f.loads(), 0);
   });
@@ -100,75 +100,31 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
       assert.equal((await f.call({ idleMinutes: 30, maxLive })).error?.code, 'bad-request');
     }
     assert.deepEqual(value(await f.call()), {
-      idleMinutes: 10, maxLive: 2, codexExtendedContext: false, codexLaunch: {}, phone: false,
+      idleMinutes: 10, maxLive: 2, codexLaunch: {}, phone: false,
     });
     assert.deepEqual(value(await f.restart().call()), {
-      idleMinutes: 10, maxLive: 2, codexExtendedContext: false, codexLaunch: {}, phone: false,
+      idleMinutes: 10, maxLive: 2, codexLaunch: {}, phone: false,
     });
   });
 
-  test(`${name}: codexExtendedContext is strict boolean, saved independently, and injected into open host`, async t => {
+  test(name + ': old Codex window settings are ignored on disk, in requests and at launch', async t => {
     const f = fixture(t, AgentHub, commandOf);
-    value(await f.call({ idleMinutes: 10, maxLive: 3 }));
-    for (const codexExtendedContext of ['true', 1, null, {}]) {
-      const reply = await f.call({ idleMinutes: 5, codexExtendedContext });
-      assert.equal(reply.error?.code, 'bad-request');
+    await f.hub.dispose();
+    const file = join(f.root, 'session-settings.json');
+    const codexLaunch = { tool_output_token_limit: 4096 };
+    const limits = { idleMinutes: 10, maxLive: 3, codexLaunch };
+    for (const codexExtendedContext of [true, false, 'true']) {
+      writeFileSync(file, JSON.stringify({ ...limits, codexExtendedContext }));
+      const next = f.restart();
+      assert.deepEqual(value(await next.call()), { ...limits, phone: false });
+      assert.deepEqual(value(await next.call({ codexExtendedContext: true })), { ...limits, phone: false });
+      await open(next.hub);
+      assert.equal('codexExtendedContext' in f.hosts.at(-1), false);
+      assert.deepEqual(f.hosts.at(-1).codexLaunch, codexLaunch);
+      value(await next.call({ maxLive: 4 }));
+      assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ...limits, maxLive: 4 });
+      await next.hub.dispose();
     }
-    assert.deepEqual(value(await f.call()), {
-      idleMinutes: 10, maxLive: 3, codexExtendedContext: false, codexLaunch: {}, phone: false,
-    });
-    assert.equal(f.hosts.length, 0);
-    const key = await open(f.hub);
-    assert.equal(f.hosts.length, 1);
-    assert.equal(f.hosts[0].codexExtendedContext, false);
-    value(await f.call({ codexExtendedContext: true }));
-    assert.deepEqual(value(await f.call()), {
-      idleMinutes: 10, maxLive: 3, codexExtendedContext: true, codexLaunch: {}, phone: false,
-    });
-    value(await f.call({ idleMinutes: 30 }));
-    assert.deepEqual(value(await f.call()), {
-      idleMinutes: 30, maxLive: 3, codexExtendedContext: true, codexLaunch: {}, phone: false,
-    });
-    await open(f.hub);
-    assert.equal(f.hosts.length, 2);
-    assert.equal(f.hosts[1].codexExtendedContext, true);
-    await f.hub.dispose();
-    const next = f.restart();
-    assert.deepEqual(value(await next.call()), {
-      idleMinutes: 30, maxLive: 3, codexExtendedContext: true, codexLaunch: {}, phone: false,
-    });
-    await open(next.hub);
-    assert.equal(f.hosts.length, 3);
-    assert.equal(f.hosts[2].codexExtendedContext, true);
-    value(await next.call({ codexExtendedContext: false }));
-    assert.deepEqual(value(await next.call()), {
-      idleMinutes: 30, maxLive: 3, codexExtendedContext: false, codexLaunch: {}, phone: false,
-    });
-    assert.equal(key.startsWith('codex/'), true);
-  });
-
-  test(`${name}: old settings file without codexExtendedContext migrates to false and stays false on rewrite`, async t => {
-    const f = fixture(t, AgentHub, commandOf);
-    await f.hub.dispose();
-    writeFileSync(join(f.root, 'session-settings.json'), JSON.stringify({ idleMinutes: 20, maxLive: 3 }));
-    const migrated = f.restart();
-    assert.deepEqual(value(await migrated.call()), {
-      idleMinutes: 20, maxLive: 3, codexExtendedContext: false, codexLaunch: {}, phone: false,
-    });
-    await migrated.hub.dispose();
-    writeFileSync(join(f.root, 'session-settings.json'), JSON.stringify({
-      idleMinutes: 20, maxLive: 3, codexExtendedContext: 'true',
-    }));
-    const coerced = f.restart();
-    assert.deepEqual(value(await coerced.call()), {
-      idleMinutes: 20, maxLive: 3, codexExtendedContext: false, codexLaunch: {}, phone: false,
-    });
-    value(await coerced.call({ maxLive: 4 }));
-    await coerced.hub.dispose();
-    const reloaded = f.restart();
-    assert.deepEqual(value(await reloaded.call()), {
-      idleMinutes: 20, maxLive: 4, codexExtendedContext: false, codexLaunch: {}, phone: false,
-    });
   });
 
   test(`${name}: admission loads a saved limit and changing it does not close existing busy sessions`, async t => {
@@ -335,12 +291,12 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     assert.equal(f.hosts.length, 1);
     await open(f.hub);
     assert.deepEqual(f.hosts[1].codexLaunch, { ...doc, ...tools });
-    value(await f.call({ maxLive: 6, codexExtendedContext: true }));
+    value(await f.call({ maxLive: 6 }));
     await f.hub.dispose();
     const next = f.restart();
     await open(next.hub);
     assert.deepEqual(f.hosts[2].codexLaunch, { ...doc, ...tools });
-    assert.equal(f.hosts[2].codexExtendedContext, true);
+    assert.equal('codexExtendedContext' in f.hosts[2], false);
     const reset = key => next.call({ codexLaunch: { [key]: null } });
     assert.deepEqual(value(await reset('project_doc_max_bytes')).codexLaunch, tools);
     assert.deepEqual(value(await reset('tool_output_token_limit')).codexLaunch, {});
