@@ -219,11 +219,12 @@ private fun HiveDockCard(
     val surfaces = DshThemeTokens.surfaces
     val style = DshThemeTokens.style
     val cardShape = if (open) style.cardShape() else style.pillShape(40f)
+    val glass = if (open) surfaces.card else surfaces.pill
     Box(modifier) {
         if (stack) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(.95f).height(32.dp)
-            .background(surfaces.card.effectiveFill(surfaces.blurEnabled).copy(alpha = 0.72f), cardShape))
+            .background(glass.fill.copy(alpha = glass.fill.alpha * 0.72f), cardShape))
         Surface(Modifier.fillMaxWidth().padding(top = if (stack) 6.dp else 0.dp)
-            .dshGlassSurface(cardShape, surfaces.chrome, surfaces.blurEnabled),
+            .dshGlassSurface(cardShape, glass, surfaces.blurEnabled),
             shape = cardShape, color = androidx.compose.ui.graphics.Color.Transparent) {
             Column {
                 if (open && maxDetail > 0.dp) {

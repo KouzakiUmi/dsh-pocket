@@ -657,6 +657,27 @@ class ChatTimelineTest {
         checkColors(Color.Red)
     }
 
+    @Test fun aTallExpandedDockMasksMessagesToItsMeasuredEdge() {
+        rule.setContent {
+            DshTheme(darkTheme = true, blurEnabled = false) {
+                CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(wallpaper = true)) {
+                    ChatChromeFrame(
+                        timelineState = rememberChatTimelineState(), veiled = true, hideHeader = true, sessionKey = "thread",
+                        modifier = Modifier.height(240.dp).background(Color.Blue).testTag("expanded-dock"),
+                        header = {}, bottom = { Box(Modifier.fillMaxWidth().height(192.dp)) },
+                    ) { Box(Modifier.fillMaxSize().background(Color.Red)) }
+                }
+            }
+        }
+        val frame = rule.onNodeWithTag("expanded-dock")
+        val density = frame.fetchSemanticsNode().layoutInfo.density
+        val pixels = frame.captureToImage().toPixelMap()
+        with(density) {
+            assertEquals(Color.Red.toArgb(), pixels[pixels.width / 2, 15.dp.roundToPx()].toArgb())
+            assertEquals(Color.Blue.toArgb(), pixels[pixels.width / 2, 72.dp.roundToPx()].toArgb())
+        }
+    }
+
     @Test fun lateToolCardSlidesBehindTheRealHeaderWithoutPaintingOverTheBackdrop() {
         fun command(done: Boolean) = ToolChatItem("cmd", "bash", "{}",
             if (done) ToolStatus.SUCCEEDED else ToolStatus.RUNNING,

@@ -152,8 +152,8 @@ internal fun AgentControlChip(
         // The icon keeps the whole row available for the task, subagent and usage actions.
         // Full access has its own warning glyph, color and accessible reset shortcut.
         Box(
-            Modifier.size(40.dp).dshGlassSurface(shape, DshThemeTokens.surfaces.chrome, blurEnabled = false)
-                .clip(shape).testTag(tag)
+            Modifier.size(40.dp).dshGlassSurface(shape, DshThemeTokens.surfaces.pill)
+                .testTag(tag)
                 .semantics { contentDescription = strings.agentControlModeSemantics(summary) }
                 .combinedClickable(enabled = connected, role = Role.Button, onClick = onOpen,
                     onLongClick = reset, onLongClickLabel = strings.agentControlModeResetBypass.takeIf { reset != null }),

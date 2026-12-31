@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import io.github.kouzakiumi.dsh_pocket.core.design.contrastRatio
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -87,7 +88,11 @@ data class HiveCanvasTint(
     val rim: Color,
     val shadow: Color,
     val solid: Color,
-)
+) {
+    // The separator behind stacked avatars may be translucent. A step label must not be.
+    val onHoney: Color = listOf(ink, solid, Color.Black, Color.White)
+        .firstOrNull { it.alpha == 1f && contrastRatio(it, honey) >= 4.5 } ?: Color.Black
+}
 
 /** Builds a [HiveCanvasTint] from the active [DshThemeTokens] and Material scheme. */
 @Composable
@@ -121,7 +126,7 @@ fun rememberHiveCanvasTint(): HiveCanvasTint {
                 plate = surfaces.card.fill,
                 rim = surfaces.card.hairline,
                 shadow = scheme.scrim.copy(alpha = if (dark) 0.35f else 0.16f),
-                solid = surfaces.chrome.fallbackFill,
+                solid = surfaces.sheet.fallbackFill,
             )
         }
     }

@@ -100,7 +100,8 @@ internal fun ChatSendMenu.Present(dynamicToolbar: Boolean = currentChatMotion().
         properties = PopupProperties(focusable = false, dismissOnClickOutside = true)) {
         val colors = MaterialTheme.colorScheme
         val surfaces = DshThemeTokens.surfaces
-        val chrome = surfaces.chrome
+        // This Popup owns another window. It cannot sample the chat window's root layer.
+        val panel = surfaces.sheet.copy(fill = surfaces.sheet.fallbackFill)
         val direction = LocalLayoutDirection.current
         val open = remember { Animatable(0f) }
         LaunchedEffect(open) { open.animateTo(1f, tween(220)) }
@@ -112,7 +113,7 @@ internal fun ChatSendMenu.Present(dynamicToolbar: Boolean = currentChatMotion().
                     scaleY = .82f + .18f * open.value
                     alpha = open.value
                 }
-                .dshGlassSurface(CircleShape, chrome, surfaces.blurEnabled)
+                .dshGlassSurface(DshThemeTokens.style.pillShape(54f), panel, blurEnabled = false)
                 .padding(5.dp).preferHorizontalChild().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {

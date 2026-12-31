@@ -32,7 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -57,6 +56,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeEmptyLayout
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
@@ -371,11 +371,10 @@ private fun WelcomeOption(
 ) {
     val style = DshThemeTokens.style
     val surfaces = DshThemeTokens.surfaces
-    val material = if (surfaces.hasWallpaper) surfaces.chrome else surfaces.pill
     val shape = style.pillShape(32f)
     val scheme = MaterialTheme.colorScheme
-    Row(Modifier.widthIn(max = 190.dp).heightIn(min = 32.dp).clip(shape)
-        .background(material.fallbackFill).border(style.borderWidth, material.hairline, shape)
+    Row(Modifier.widthIn(max = 190.dp).heightIn(min = 32.dp)
+        .dshGlassSurface(shape, surfaces.pill)
         .testTag(tag).semantics { contentDescription = description }
         .clickable(role = Role.Button, onClickLabel = hint, onClick = open)
         .padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

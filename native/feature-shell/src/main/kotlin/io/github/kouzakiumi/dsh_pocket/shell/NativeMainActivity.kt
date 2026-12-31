@@ -51,6 +51,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.MonoFontChoice
 import io.github.kouzakiumi.dsh_pocket.core.design.UiFontChoice
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShare
+import io.github.kouzakiumi.dsh_pocket.settings.FixedPageBackdrops
 import io.github.kouzakiumi.dsh_pocket.settings.LaunchScreenOverlay
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelPreferences
 import io.github.kouzakiumi.dsh_pocket.settings.ThemeWindowBars
@@ -354,7 +355,8 @@ private fun NativeShell(window: android.view.Window, engine: EngineSettingsHost?
             { ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight) }
         } else null
         CompositionLocalProvider(LocalAskGuide provides guide, LocalFeatureTileStyle provides options.tiles,
-            LocalPageMotion provides motion, LocalDshBackdropOverlay provides backdropOverlay) {
+            LocalPageMotion provides motion) {
+        FixedPageBackdrops(!options.animations, options.lightweight, backdropOverlay) {
         HostUiBox(ui, model.hostUi.restored) {
             SettingsMenuScope(nav, model, engine.takeIf { managed }, strings) {
             NavHost(navController = nav, startDestination = if (managed) Conversations else Home,
@@ -671,6 +673,7 @@ private fun NativeShell(window: android.view.Window, engine: EngineSettingsHost?
             if (standalone) editor?.let { target ->
                 SettingsEditor(target, strings, model, config) { editor = null }
             }
+        }
         }
         }
         val delivery = model.inbox.current

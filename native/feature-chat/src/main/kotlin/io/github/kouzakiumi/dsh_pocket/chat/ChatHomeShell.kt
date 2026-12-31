@@ -768,7 +768,7 @@ private fun Modifier.drawerPill(height: Float): Modifier {
     val style = DshThemeTokens.style
     val shape = DshShapeTokens.cornerShape(style.scaleRadius(height / 2f), style = style.shapes.cornerStyle)
     val pill = DshThemeTokens.surfaces.pill
-    return clip(shape).background(pill.fallbackFill).border(style.borderWidth, pill.hairline, shape)
+    return clip(shape).background(pill.fill).border(style.borderWidth, pill.hairline, shape)
 }
 
 @Composable
@@ -821,7 +821,7 @@ private fun Modifier.drawerChoice(active: Boolean, height: Float, animate: Boole
     val style = DshThemeTokens.style
     val shape = style.pillShape(height)
     val pill = DshThemeTokens.surfaces.pill
-    val fill = if (active) colors.primaryContainer else pill.fallbackFill
+    val fill = if (active) colors.primaryContainer else pill.fill
     val rim = if (active) colors.primary.copy(alpha = .55f) else pill.hairline
     val background = if (animate) animateColorAsState(
         fill, tween(160, easing = DrawerStandardEasing), label = "engine-capsule",

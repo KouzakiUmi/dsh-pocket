@@ -11,24 +11,25 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.DpOffset
@@ -81,14 +82,27 @@ fun Modifier.dshBackdrop(): Modifier {
     }
 }
 
-fun Modifier.dshShadows(shape: Shape, glass: GlassStyle): Modifier = glass.shadows.fold(this) { modifier, spec ->
-    modifier.dropShadow(shape, Shadow(radius = spec.blurRadiusDp.dp, color = spec.color,
-        offset = DpOffset(spec.offsetXDp.dp, spec.offsetYDp.dp), spread = spec.spreadRadiusDp.dp))
+/** A drop shadow has a solid centre. Only paint the part outside the actual shape. */
+fun Modifier.dshShadows(shape: Shape, glass: GlassStyle): Modifier {
+    if (glass.shadows.isEmpty()) return this
+    return drawWithCache {
+        val outline = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+        val context = obtainShadowContext()
+        val painters = glass.shadows.map { spec ->
+            context.createDropShadowPainter(shape, Shadow(radius = spec.blurRadiusDp.dp, color = spec.color,
+                offset = DpOffset(spec.offsetXDp.dp, spec.offsetYDp.dp), spread = spec.spreadRadiusDp.dp))
+        }
+        onDrawBehind {
+            clipPath(outline, ClipOp.Difference) {
+                painters.forEach { with(it) { draw(size) } }
+            }
+        }
+    }
 }
 
 /** Recorded backdrop layer sampled only inside small floating glass chrome/composer rects. */
-class DshGlassBackdrop(val layer: GraphicsLayer) {
-    var rootOffset: Offset by mutableStateOf(Offset.Zero)
+class DshGlassBackdrop(val layer: GraphicsLayer, internal val owner: android.view.View) {
+    internal var coordinates: LayoutCoordinates? by mutableStateOf(null)
     var ready: Boolean by mutableStateOf(false)
 }
 
@@ -100,7 +114,8 @@ fun rememberDshGlassBackdrop(enabled: Boolean): DshGlassBackdrop? {
     val active = enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocalView.current.isHardwareAccelerated
     if (!active) return null
     val layer = rememberGraphicsLayer()
-    return remember(layer) { DshGlassBackdrop(layer) }
+    val owner = LocalView.current
+    return remember(layer, owner) { DshGlassBackdrop(layer, owner) }
 }
 
 /** Records content into [backdrop] without changing layout or input dispatch. */
@@ -108,7 +123,7 @@ fun Modifier.recordGlassBackdrop(backdrop: DshGlassBackdrop?): Modifier {
     if (backdrop == null) return this
     return this
         .onGloballyPositioned { coords ->
-            backdrop.rootOffset = coords.positionInRoot()
+            backdrop.coordinates = coords
         }
         .drawWithCache {
             onDrawWithContent {
@@ -126,7 +141,7 @@ private const val MIN_GLASS_RIM_DP = 0.8f
  * Renders a glass surface matching Flutter's `GlassSurface`:
  * 1. Exterior shadows (`dshShadows`),
  * 2. Live API 31+ backdrop blur clipped to this small surface rect when a [DshGlassBackdrop] is active,
- * 3. Tinted translucent fill (or opaque `fallbackFill` when blur is off / API < 31),
+ * 3. Material tint, using a fallback only if the requested blur is unavailable,
  * 4. Top specular rim highlight (fade to transparent at 45% height) and hairline border.
  */
 @Composable
@@ -135,17 +150,19 @@ fun Modifier.dshGlassSurface(
     glass: GlassStyle,
     blurEnabled: Boolean = DshThemeTokens.surfaces.blurEnabled,
 ): Modifier {
-    val backdrop = LocalDshGlassBackdrop.current
-    val useLiveBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        blurEnabled &&
-        glass.blurs &&
-        backdrop != null &&
-        LocalView.current.isHardwareAccelerated
-    var surfaceOffset by remember { mutableStateOf(Offset.Zero) }
+    val owner = LocalView.current
+    val backdrop = LocalDshGlassBackdrop.current?.takeIf {
+        blurEnabled && glass.blurs && glass.fill.alpha < 1f && it.owner === owner && owner.isHardwareAccelerated
+    }
+    val source = backdrop?.coordinates
+    var offset by remember(source) { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current.density
-
-    val positioned = if (useLiveBlur) {
-        this.onGloballyPositioned { coords -> surfaceOffset = coords.positionInRoot() }
+    val positioned = if (source != null) {
+        this.onGloballyPositioned { target ->
+            // A thumbnail or page transition can scale both surfaces. Root-space
+            // subtraction would sample an unrelated part of the image.
+            if (source.isAttached) offset = target.localPositionOf(source, Offset.Zero)
+        }
     } else this
 
     val painted = positioned
@@ -153,8 +170,10 @@ fun Modifier.dshGlassSurface(
         .clip(shape)
         .drawWithCache {
             val outline = shape.createOutline(size, layoutDirection, this)
-            val blurredLayer = if (useLiveBlur) obtainGraphicsLayer() else null
-            val sigma = (glass.blurSigmaDp * density).coerceIn(1f, 64f)
+            val blurredLayer = if (source == null) null else obtainGraphicsLayer().apply {
+                val sigma = (glass.blurSigmaDp * density).coerceIn(1f, 64f)
+                renderEffect = BlurEffect(sigma, sigma, TileMode.Clamp)
+            }
             val rimWidthPx = maxOf(glass.hairlineWidthDp, MIN_GLASS_RIM_DP) * density
             val rimBrush = if (glass.rim.alpha > 0f && size.height > 0f) {
                 Brush.verticalGradient(
@@ -167,7 +186,6 @@ fun Modifier.dshGlassSurface(
                     endY = size.height,
                 )
             } else null
-            val borderWidthPx = glass.hairlineWidthDp * density
             onDrawBehind {
                 if (size.isEmpty()) return@onDrawBehind
                 // A blur preference alone cannot obscure text under an unrecorded surface.
@@ -176,17 +194,15 @@ fun Modifier.dshGlassSurface(
                         ceil(size.width).toInt().coerceAtLeast(1),
                         ceil(size.height).toInt().coerceAtLeast(1),
                     )
-                    val dx = backdrop.rootOffset.x - surfaceOffset.x
-                    val dy = backdrop.rootOffset.y - surfaceOffset.y
-                    blurredLayer.renderEffect = BlurEffect(sigma, sigma, TileMode.Clamp)
+                    val origin = offset
                     blurredLayer.record(size = targetSize) {
-                        translate(left = dx, top = dy) {
+                        translate(left = origin.x, top = origin.y) {
                             drawLayer(backdrop.layer)
                         }
                     }
                     drawLayer(blurredLayer)
                     glass.fill
-                } else glass.fallbackFill
+                } else glass.effectiveFill(blurEnabled = false)
                 if (fill.alpha > 0f) {
                     drawOutline(outline, color = fill)
                 }

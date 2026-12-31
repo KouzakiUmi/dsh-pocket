@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -135,7 +136,7 @@ fun DshSettingsScaffold(
                     actions = actions,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,
-                        scrolledContainerColor = surfaces.chrome.fallbackFill,
+                        scrolledContainerColor = surfaces.chrome.fallbackFill.compositeOver(scheme.surface.copy(alpha = 1f)),
                         navigationIconContentColor = scheme.onSurface,
                         titleContentColor = scheme.onSurface,
                         actionIconContentColor = scheme.onSurfaceVariant,

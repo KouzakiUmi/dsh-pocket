@@ -538,12 +538,11 @@ private fun buildInlineAnnotatedString(
     val linkColor = style.link ?: scheme.primary
     val customInlineCodeBg = style.inlineCodeBg
     val customInlineCodeFg = style.inlineCodeFg
-    val wallpaperInlineCode = surfaces.wallpaperGuarded && customInlineCodeBg == null && customInlineCodeFg == null
     val inlineCodeBg = when {
-        wallpaperInlineCode -> if (dark) Color.White.copy(alpha = 0.07f) else scheme.onSurface.copy(alpha = 0.065f)
-        customInlineCodeBg != null -> customInlineCodeBg
-        surfaces.hasWallpaper -> colors.codeWellBg.copy(alpha = 0.72f)
-        else -> colors.codeWellBg
+        !surfaces.hasWallpaper -> customInlineCodeBg ?: colors.codeWellBg
+        customInlineCodeBg != null -> customInlineCodeBg.copy(alpha = customInlineCodeBg.alpha * 0.36f)
+        dark -> Color.White.copy(alpha = 0.07f)
+        else -> scheme.onSurface.copy(alpha = 0.065f)
     }
     val inlineCodeFg = customInlineCodeFg ?: colors.codeWellFg
     val currentOnLink by rememberUpdatedState(onLink)
@@ -703,19 +702,27 @@ internal fun MarkdownCodeBlock(
         ThemeAssistantStyle.quote,
         ThemeAssistantStyle.glass,
     )
-    val wellBg = if (surfaces.hasWallpaper) colors.codeWellBg.copy(alpha = 0.72f) else colors.codeWellBg
-    val wellHeader = if (surfaces.hasWallpaper) colors.codeWellHeader.copy(alpha = 0.72f) else colors.codeWellHeader
+    // A code panel is often inside an already shaded answer. Keep the header a
+    // separator, not a second opaque coat over the body.
+    val codeOpacity = when {
+        !surfaces.hasWallpaper -> 1f
+        !surfaces.wallpaperGuarded || surfaces.wallpaperMoving -> .62f
+        framed || style.components.assistantStyle == ThemeAssistantStyle.leftRule -> .38f
+        else -> .48f
+    }
+    val wellBg = colors.codeWellBg.copy(alpha = colors.codeWellBg.alpha * codeOpacity)
     val wellBorder = if (surfaces.hasWallpaper) colors.codeWellBorder.copy(alpha = 0.55f) else colors.codeWellBorder
     val boxFill = when (codeStyle) {
         ThemeCodeBlockStyle.well -> wellBg
-        ThemeCodeBlockStyle.outlined -> if (framed) wellBg else scheme.surface.copy(alpha = 0.72f)
+        ThemeCodeBlockStyle.outlined -> if (framed || surfaces.hasWallpaper) wellBg else scheme.surface.copy(alpha = 0.72f)
         ThemeCodeBlockStyle.card -> surfaces.card.effectiveFill(surfaces.blurEnabled)
     }
     val headerFill = when {
         style.components.codeHeaderStyle == ThemeCodeHeaderStyle.plain -> Color.Transparent
-        codeStyle == ThemeCodeBlockStyle.well -> wellHeader
+        surfaces.hasWallpaper -> colors.codeWellHeader.copy(alpha = colors.codeWellHeader.alpha * .20f)
+        codeStyle == ThemeCodeBlockStyle.well -> colors.codeWellHeader
         codeStyle == ThemeCodeBlockStyle.outlined -> colors.codeWellHeader.copy(alpha = 0.45f)
-        else -> colors.codeWellHeader.copy(alpha = if (surfaces.hasWallpaper) 0.50f else 0.70f)
+        else -> colors.codeWellHeader.copy(alpha = 0.70f)
     }
     val boxBorderColor = if (codeStyle == ThemeCodeBlockStyle.outlined) scheme.outlineVariant else wellBorder
     val boxBorderWidth = if (style.pack == null) 0.5.dp else if (codeStyle == ThemeCodeBlockStyle.outlined) {

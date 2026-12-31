@@ -54,7 +54,7 @@ fun ChatComposerAction(
     val shape = DshThemeTokens.style.pillShape(34f)
     Box(
         modifier.widthIn(max = 248.dp).minimumInteractiveComponentSize()
-            .dshGlassSurface(shape, DshThemeTokens.surfaces.chrome, blurEnabled = false)
+            .dshGlassSurface(shape, DshThemeTokens.surfaces.pill)
             .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick)
             .heightIn(min = 34.dp).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,

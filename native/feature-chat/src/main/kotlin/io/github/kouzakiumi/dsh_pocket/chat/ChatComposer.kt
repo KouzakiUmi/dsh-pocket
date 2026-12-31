@@ -799,7 +799,8 @@ fun ChatComposerActionKey(
         else -> style.sendButton ?: when (buttonStyle) {
             ThemeSendButtonStyle.outlined -> Color.Transparent
             ThemeSendButtonStyle.tonal -> colors.primaryContainer
-            else -> colors.primary
+            ThemeSendButtonStyle.ink -> colors.onSurface
+            ThemeSendButtonStyle.primary -> colors.primary
         }
     }
     val ink = when {
@@ -809,7 +810,8 @@ fun ChatComposerActionKey(
         else -> style.onSendButton ?: when (buttonStyle) {
             ThemeSendButtonStyle.outlined -> colors.primary
             ThemeSendButtonStyle.tonal -> colors.onPrimaryContainer
-            else -> colors.onPrimary
+            ThemeSendButtonStyle.ink -> colors.surface
+            ThemeSendButtonStyle.primary -> colors.onPrimary
         }
     }
     val outlined = buttonStyle == ThemeSendButtonStyle.outlined && !secondary && active

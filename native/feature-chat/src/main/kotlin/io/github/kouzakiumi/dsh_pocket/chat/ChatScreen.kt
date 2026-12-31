@@ -997,21 +997,24 @@ fun ChatJumpToBottomButton(
     hasNewContent: Boolean = false, unreadRows: Int = 0, jump: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val chrome = DshThemeTokens.surfaces.chrome
+    val shape = DshThemeTokens.style.pillShape(44f)
     val jumpLabel = if (pendingCount > 0) {
         strings.chatWaitingBackToBottom(pendingCount.toLong())
     } else {
         strings.chatBackToBottom
     }
     val surfaces = DshThemeTokens.surfaces
+    // This control floats over readable rows, outside the faded composer strip.
+    val jumpGlass = surfaces.chrome.copy(fallbackFill = surfaces.sheet.fallbackFill,
+        fill = if (surfaces.chrome.blurs) surfaces.chrome.fill else surfaces.sheet.fallbackFill)
     Box(modifier.padding(end = DshSpace.gutter, bottom = DshSpace.md).fluidJumpEntrance()) {
         Surface(
             onClick = jump,
             modifier = Modifier.height(44.dp).then(if (pendingCount == 0) Modifier.width(44.dp) else Modifier)
-                .dshGlassSurface(CircleShape, chrome, surfaces.blurEnabled)
+                .dshGlassSurface(shape, jumpGlass, surfaces.blurEnabled)
                 .testTag(ChatScreenTags.JumpToBottom)
                 .semantics { contentDescription = jumpLabel },
-            shape = CircleShape,
+            shape = shape,
             color = Color.Transparent,
         ) {
             if (pendingCount > 0) {

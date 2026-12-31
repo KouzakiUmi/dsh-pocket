@@ -8,19 +8,17 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
-import androidx.compose.ui.semantics.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -28,8 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
-import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
-import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import io.github.kouzakiumi.dsh_pocket.settings.rememberWallpaperBackdropState
 import java.io.File
 import kotlinx.coroutines.*
 
@@ -57,6 +54,7 @@ internal fun ThemeStudioSheet(
     var picking by remember { mutableStateOf<StudioAsset?>(null) }
     val available = !busy && picking == null
     val expanded = remember { mutableStateMapOf<StudioSection, Boolean>() }
+    val preview = remember(draft) { StudioPreviewOptions() }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { next ->
         if (next != SheetValue.Hidden) true else when {
             busy || picking != null -> false
@@ -89,6 +87,7 @@ internal fun ThemeStudioSheet(
                     }
                     ensureActive()
                     draft.asset(slot, name, picked = true)
+                    preview.showAsset(slot)
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) {
                     issue = if (slot.font) s.studio("请选择有效的 TTF 或 OTF 字体。", "Choose a valid TTF or OTF font.")
@@ -125,17 +124,32 @@ internal fun ThemeStudioSheet(
     }
     DshBottomSheet(onDismissRequest = ::close, sheetState = sheet, modifier = Modifier.testTag("theme-studio")) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.94f).imePadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(s.studio("主题工坊创作器", "Theme Studio"), Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium, maxLines = 2)
-                StudioKey("undo", 0xe039, s.studio("撤销上一步", "Undo"), available && draft.canUndo, draft::undo)
-                StudioKey("template", 0xe0c1, s.studio("切换起手模板", "Switch starter template"), available) { template = true }
-                StudioKey("randomize", 0xe0d4, s.studio("随机灵感风格", "Random inspiration"), available) { draft.randomize() }
-                StudioKey("json", 0xe09b, s.studio("直接编辑 JSON", "Edit as JSON"), available) { json = true }
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                val fontScale = LocalDensity.current.fontScale
+                val space = maxWidth - 192.dp
+                val title = s.studio("主题工坊", "Theme Studio")
+                val apply = s.studio("保存并启用", "Save & apply")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (space >= 24.dp + (if (s.locale.tag.startsWith("zh")) 154.dp else 192.dp) * fontScale) {
+                        Text(title, Modifier.weight(1f).padding(start = 8.dp),
+                            style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                    } else Spacer(Modifier.weight(1f))
+                    StudioKey("undo", 0xe039, s.studio("撤销上一步", "Undo"), available && draft.canUndo, draft::undo)
+                    StudioKey("template", 0xe0c1, s.studio("切换起手模板", "Switch starter template"), available) { template = true }
+                    StudioKey("randomize", 0xe0d4, s.studio("随机灵感风格", "Random inspiration"), available) { draft.randomize() }
+                    StudioKey("json", 0xe09b, s.studio("直接编辑 JSON", "Edit as JSON"), available) { json = true }
+                    // Keep the sole commit action reachable from every section, including with the IME open.
+                    if (space >= 24.dp + 86.dp * fontScale) {
+                        Button(::commit, Modifier.testTag("theme-studio-save"), enabled = available,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                            Text(apply, maxLines = 1)
+                        }
+                    } else StudioKey("save", 0xe02f, apply, available, ::commit)
+                }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            StudioEditorBody(draft, work.dir, blur, expanded, available, ::pick, ::commit,
-                Modifier.fillMaxWidth().weight(1f), lightweight = lightweight)
+            StudioEditorBody(draft, work.dir, blur, expanded, available, ::pick,
+                Modifier.fillMaxWidth().weight(1f), lightweight = lightweight, preview = preview)
         }
     }
     if (discard) DshConfirmDialog(s.botsDiscardTitle, s.studio("主题尚未保存。", "Your theme has unsaved changes."),
@@ -164,44 +178,99 @@ internal fun ThemeStudioSheet(
         confirmButton = { TextButton({ issue = null }) { Text(s.commonClose) } }) }
 }
 
+@Stable
+internal class StudioPreviewOptions {
+    var newChat by mutableStateOf(false)
+    var wallpaper by mutableStateOf(true)
+
+    fun showAsset(slot: StudioAsset) {
+        when (slot) {
+            StudioAsset.Background -> wallpaper = false
+            StudioAsset.Hero -> newChat = true
+            StudioAsset.Ui -> Unit
+            else -> newChat = false
+        }
+    }
+}
+
 @Composable
 internal fun StudioEditorBody(
     draft: ThemeStudioDraft, folder: File, blur: Boolean, expanded: MutableMap<StudioSection, Boolean>,
-    available: Boolean, pick: (StudioAsset) -> Unit, commit: () -> Unit, modifier: Modifier,
+    available: Boolean, pick: (StudioAsset) -> Unit, modifier: Modifier,
     lightweight: Boolean = false,
+    preview: StudioPreviewOptions = remember(draft) { StudioPreviewOptions() },
 ) {
     val s = draft.s
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     val boundary = remember(list) { SettingsListBoundary(list) }
     val focus = LocalFocusManager.current
-    var dark by remember { mutableStateOf(false) }
-    var newChat by remember { mutableStateOf(false) }
+    val currentDark = DshThemeTokens.isDark
+    var dark by remember(draft) { mutableStateOf(currentDark) }
+    val newChat = preview.newChat
+    var full by remember(draft) { mutableStateOf(false) }
+    var typed by remember(draft) { mutableStateOf(false) }
+    val useWallpaper = preview.wallpaper
+    val wallpaper = rememberWallpaperBackdropState()
+    val moving = wallpaper.moving(!LocalChatPreferences.current.animations, lightweight)
+    fun expand(show: Boolean) {
+        if (show) focus.clearFocus()
+        full = show
+    }
+    if (full) StudioPreview(draft, folder, newChat, dark, blur, lightweight, wallpaper.takeIf { useWallpaper },
+        expanded = true, typed = typed, onExpand = ::expand)
+    @Composable fun controls(compact: Boolean) {
+        @Composable fun option(tag: String, text: String, checked: Boolean, set: (Boolean) -> Unit) {
+            val target = Modifier.testTag("theme-studio-preview-$tag")
+            if (compact) {
+                FilterChip(checked, { set(!checked) }, label = { Text(text, maxLines = 1) }, modifier = target)
+            } else {
+                Row(target.fillMaxWidth().heightIn(min = 44.dp)
+                    .toggleable(checked, role = Role.Switch, onValueChange = set),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(text, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                    DshSwitch(checked, onCheckedChange = null, mergeWithRowSemantics = true)
+                }
+            }
+        }
+        option("dark", s.studio("深色", "Dark"), dark) { dark = it }
+        if (wallpaper.available) option("wallpaper", s.studio("当前壁纸", "Wallpaper"), useWallpaper) { preview.wallpaper = it }
+        option("page", s.commonNewChat, newChat) { preview.newChat = it }
+        option("draft", s.studio("试填文字", "Draft text"), typed) { typed = it }
+    }
     BoxWithConstraints(modifier) {
         // Keep the list's 300dp budget while IME insets animate. Removing a 120dp
         // preview at once resized the focused list in the opposite direction.
-        val room = (maxHeight - 300.dp).coerceIn(0.dp, 250.dp)
+        val room = (maxHeight - 300.dp).coerceIn(0.dp, 324.dp)
+        val compact = room < 164.dp || maxWidth < 300.dp
         Column(Modifier.fillMaxSize()) {
             if (room > 0.dp) Row(Modifier.fillMaxWidth().height(room).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChatTextScale {
-                    StudioPreview(draft, folder, newChat, dark, blur, lightweight, Modifier.weight(1f))
-                }
-                if (room >= 96.dp) Column(Modifier.widthIn(max = 104.dp)) {
-                    FilterChip(newChat, { newChat = !newChat }, label = { Text(s.commonNewChat, maxLines = 1) },
-                        modifier = Modifier.testTag("theme-studio-preview-page"))
-                    FilterChip(dark, { dark = !dark }, label = { Text(s.studio("深色", "Dark")) },
-                        modifier = Modifier.testTag("theme-studio-preview-dark"))
+                if (!full && room >= 48.dp) {
+                    StudioPreview(draft, folder, newChat, dark, blur, lightweight, wallpaper.takeIf { useWallpaper },
+                        expanded = false, typed = typed, onExpand = ::expand, modifier = Modifier.weight(1f))
+                } else Spacer(Modifier.weight(1f))
+                if (!compact) Column(Modifier.width(148.dp).verticalScroll(rememberScrollState())) {
+                    controls(false)
+                    OutlinedButton({ expand(true) }, Modifier.fillMaxWidth().testTag("theme-studio-expand")) {
+                        Text(s.studio("放大预览", "Full preview"))
+                    }
                 }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (compact) {
+                    AssistChip({ expand(true) }, { Text(s.studio("预览", "Preview")) },
+                        Modifier.testTag("theme-studio-expand"))
+                    controls(true)
+                }
                 StudioSection.entries.forEachIndexed { index, group ->
                     AssistChip(onClick = {
                         if (available) {
                             // A focused text field must not pull the list back after a section jump.
                             focus.clearFocus()
-                            if (group == StudioSection.Empty) newChat = true
+                            if (group == StudioSection.Empty) preview.newChat = true
+                            if (group == StudioSection.Surfaces) preview.newChat = false
                             scope.launch { list.scrollToItem(index) }
                         }
                     }, label = { Text(s.studio(group.zh, group.en)) },
@@ -214,13 +283,9 @@ internal fun StudioEditorBody(
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(StudioSection.entries, key = { _, it -> it.id }) { _, group ->
                         val open = expanded[group] == true
-                        StudioFields(draft, group, dark, open, { expanded[group] = !open }, pick)
-                    }
-                    item {
-                        Button(onClick = commit, enabled = available,
-                            modifier = Modifier.fillMaxWidth().testTag("theme-studio-save")) {
-                            Text(s.studio("保存并启用主题包", "Save & Apply Theme Pack"))
-                        }
+                        StudioFields(draft, group, dark, open, { expanded[group] = !open }, pick,
+                            wallpaperGuard = wallpaper.guarded.takeIf { useWallpaper && wallpaper.available },
+                            moving = useWallpaper && moving, hidingWallpaper = !useWallpaper && wallpaper.available)
                     }
                 }
                 if (!available) Box(Modifier.matchParentSize().blockTouches())
@@ -238,79 +303,6 @@ private fun StudioKey(id: String, code: Int, label: String, enabled: Boolean, cl
 
 private fun Modifier.blockTouches() = pointerInput(Unit) {
     awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-}
-
-/** Use a fixed 390x500 logical canvas; impose no screen or engine state on the draft. */
-@Composable
-private fun StudioPreview(
-    draft: ThemeStudioDraft, folder: File, newChat: Boolean, dark: Boolean, blur: Boolean,
-    lightweight: Boolean, modifier: Modifier,
-) {
-    val s = draft.s
-    var pack by remember(draft) { mutableStateOf(draft.pack) }
-    LaunchedEffect(draft) {
-        snapshotFlow { draft.pack }.collect { value ->
-            pack = value
-            delay(80)
-        }
-    }
-    val preview = remember(pack, folder) { pack.copy(id = "draft-preview", folderPath = folder.path) }
-    val lines = remember(s) {
-        listOf(AssistantChatItem("a1", s.studio("## 调好了\n\n看这里的 `inline` 和 [链接](https://example.com)。\n\n- 颜色与材质",
-            "## All set\n\nA reply with `inline code` and a [link](https://example.com).\n\n- Colours and material")
-             + "\n\n~~~dart\nTheme load(String id) {\n  return Theme(id, size: 16);\n}\n~~~", "", 1),
-            UserChatItem(2, 0, s.studio("再换成深色看看", "Now try it in dark mode"), emptyList(), emptyList()))
-    }
-    val labels = remember(s) { buildChatTimelineLabels(s) }
-    val composer = remember(s) { ChatComposerLabels.from(s) }
-    val value = remember(newChat) { TextFieldState(if (newChat) s.studio("你好", "Hello") else "") }
-    // The preview frame sits outside its own DshTheme. Use the draft, independently of the editor theme.
-    val frame = remember(preview.shapes) { DshShapeTokens.materialShapes(preview).medium }
-    BoxWithConstraints(modifier.fillMaxHeight().clip(frame)
-        .clearAndSetSemantics { contentDescription = s.studio("主题预览", "Theme preview") },
-        contentAlignment = Alignment.Center) {
-        val scale = minOf(maxHeight.value / 500f, maxWidth.value / 390f)
-        Box(Modifier.requiredSize(390.dp, 500.dp).graphicsLayer { scaleX = scale; scaleY = scale }) {
-            DshTheme(darkTheme = dark, themePack = preview, blurEnabled = blur) {
-                Box(Modifier.fillMaxSize().dshBackdrop()) {
-                    ThemePackBackdrop(reducedMotion = !LocalChatPreferences.current.animations, lightweight = lightweight)
-                    Column(Modifier.fillMaxSize()) {
-                        val previewStyle = DshThemeTokens.style
-                        val previewSurfaces = DshThemeTokens.surfaces
-                        val headerGlass = previewStyle.headerGlass(MaterialTheme.colorScheme) ?: previewSurfaces.chrome
-                        val headerShape = previewStyle.pillShape(44f)
-                        val headerBorder = if (headerGlass.hairline.alpha > 0f) {
-                            BorderStroke(headerGlass.hairlineWidthDp.dp, headerGlass.hairline)
-                        } else null
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).height(44.dp),
-                            shape = headerShape,
-                            color = headerGlass.effectiveFill(previewSurfaces.blurEnabled),
-                            border = headerBorder,
-                        ) {
-                            Row(
-                                Modifier.fillMaxSize().padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                ChatGlyph(0xe0c5)
-                                Text(
-                                    s.studio("实时预览", "Live preview"),
-                                    Modifier.weight(1f),
-                                    style = previewStyle.headerTitleTextStyle(MaterialTheme.typography.titleMedium),
-                                )
-                                ChatGlyph(0xe004)
-                            }
-                        }
-                        if (newChat) ChatWelcome(s, true, {}, Modifier.weight(1f))
-                        else ChatTimeline(lines, labels, Modifier.weight(1f))
-                        ChatComposer(value, composer, {}, {}, onPlus = {})
-                    }
-                    Box(Modifier.matchParentSize().blockTouches())
-                }
-            }
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

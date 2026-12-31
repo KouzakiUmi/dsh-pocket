@@ -11,7 +11,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -141,7 +143,8 @@ class ThemeStudioSheetTest {
             compose.onNodeWithText(s.botsDiscardTitle).assertDoesNotExist()
         }
         pullPastEdge(1f)
-        list.performScrollToIndex(StudioSection.entries.size)
+        list.performScrollToIndex(StudioSection.Empty.ordinal)
+        compose.onNodeWithTag("theme-studio-more-empty").performScrollTo().assertIsDisplayed()
         pullPastEdge(-1f)
         compose.onNodeWithTag("theme-studio-save").assertIsDisplayed()
         compose.runOnIdle { assertEquals("In progress", draft.pack.name) }
@@ -159,6 +162,52 @@ class ThemeStudioSheetTest {
         compose.runOnIdle { assertEquals("From the keyboard", draft.pack.name) }
     }
 
+    @Test fun materialPreviewTracksOpacityInPlaceAndPersistsBothTintAndPill() {
+        val editor = ThemeStudioDraft(ThemePack.TERMINAL_NOIR, false, emptySet(), s)
+        val sections = mutableStateMapOf<StudioSection, Boolean>()
+        compose.setContent {
+            DshTheme(true, themePack = ThemePack.TERMINAL_NOIR, blurEnabled = false) {
+                StudioEditorBody(editor, work.dir, false, sections, true, {},
+                    Modifier.fillMaxWidth().requiredHeight(610.dp))
+            }
+        }
+        compose.onNodeWithTag("theme-studio-preview-dark").assertIsOn()
+        compose.onNodeWithTag("theme-studio-jump-surfaces").performScrollTo().performClick()
+        val preview = compose.onNodeWithTag("theme-studio-preview")
+        val fields = compose.onNodeWithTag("theme-studio-fields")
+        fun tune(id: String, value: Float) {
+            val tag = "theme-studio-$id"
+            fields.performScrollToNode(hasTestTag(tag))
+            compose.onNodeWithTag(tag).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
+        }
+        tune("pill-opacity", 0f)
+        val bounds = preview.getUnclippedBoundsInRoot()
+        val clear = preview.captureToImage().asAndroidBitmap()
+        tune("pill-opacity", 1f)
+        val opaque = preview.captureToImage().asAndroidBitmap()
+        assertEquals(bounds, preview.getUnclippedBoundsInRoot())
+        // Inspect the quick actions above the composer. A changed label outside the
+        // preview or the active undo button cannot make this pass.
+        assertTrue((clear.height * 3 / 5 until clear.height).any { y ->
+            (0 until clear.width * 2 / 3).any { x -> clear.getPixel(x, y) != opaque.getPixel(x, y) }
+        })
+        tune("chrome-tint", .25f)
+        tune("composer-tint", .56f)
+        preview.performClick()
+        compose.onNodeWithTag("theme-studio-preview-full").assertIsDisplayed().performClick()
+        preview.assertIsDisplayed()
+        val data = compose.runOnIdle { editor.forSave }
+        assertEquals(1.0, data.surfaces.pillOpacity)
+        assertEquals(.25f, Color(requireNotNull(data.palette.dark.chromeFill)).alpha, .005f)
+        assertEquals(.56f, Color(requireNotNull(data.palette.dark.composerFill)).alpha, .005f)
+        assertEquals(ThemePack.TERMINAL_NOIR.palette.light, data.palette.light)
+        val id = library.save(work, data, null) { true }
+        val restored = requireNotNull(library.selected(id))
+        assertEquals(data.palette, restored.palette)
+        assertEquals(data.surfaces, restored.surfaces)
+        assertEquals(data.components, restored.components)
+    }
+
     @Test fun changingImeSpaceAcross420dpKeepsTheSameListHeightAndScrollAnchor() {
         val inset = mutableStateOf(39.dp)
         val expanded = mutableStateMapOf<StudioSection, Boolean>()
@@ -169,7 +218,7 @@ class ThemeStudioSheetTest {
                 CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(
                     animations = !light, textScale = if (light) 1.5f else 1f,
                 )) {
-                    StudioEditorBody(draft, work.dir, false, expanded, true, {}, {},
+                    StudioEditorBody(draft, work.dir, false, expanded, true, {},
                         Modifier.fillMaxWidth().requiredHeight(460.dp).padding(bottom = inset.value),
                         lightweight = light)
                 }
@@ -245,8 +294,12 @@ class ThemeStudioSheetTest {
             assertEquals(original.id, draft.pack.id)
             assertEquals(ThemePaletteSpec(), draft.pack.palette)
         }
-        compose.onNodeWithTag("theme-studio-fields").performScrollToIndex(StudioSection.entries.size)
-        compose.onNodeWithTag("theme-studio-save").performScrollTo().performClick()
+        val save = compose.onNodeWithTag("theme-studio-save")
+        val start = save.assertIsDisplayed().getUnclippedBoundsInRoot()
+        compose.onNodeWithTag("theme-studio-fields").performScrollToIndex(StudioSection.Empty.ordinal)
+        compose.onNodeWithTag("theme-studio-more-empty").performScrollTo().assertIsDisplayed()
+        assertEquals(start, save.assertIsDisplayed().getUnclippedBoundsInRoot())
+        save.performClick()
         compose.runOnIdle { assertEquals(draft.forSave, requireNotNull(saved)) }
     }
 

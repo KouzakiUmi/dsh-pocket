@@ -71,8 +71,9 @@ internal fun TerminalSection(
         else -> scheme.onSurfaceVariant
     }
     val background = when {
-        surfaces.wallpaperGuarded -> accent.copy(alpha = if (command) 0.09f else 0.045f)
-        surfaces.hasWallpaper -> colors.codeWellBg.copy(alpha = 0.72f)
+        surfaces.wallpaperGuarded && !surfaces.wallpaperMoving ->
+            accent.copy(alpha = if (command) 0.09f else 0.045f)
+        surfaces.hasWallpaper -> colors.codeWellBg.copy(alpha = colors.codeWellBg.alpha * .62f)
         else -> colors.codeWellBg
     }
     val border = when {

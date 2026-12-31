@@ -134,16 +134,18 @@ fun UserBubbleSurface(modifier: Modifier, content: @Composable ColumnScope.() ->
     val bubble = if (style.pack == null) {
         val dark = colors.surface.luminance() < 0.5f
         val outlined = modifier.border(0.8.dp, colors.onSurface.copy(alpha = if (dark) 0.11f else 0.08f), shape)
-        if (!surfaces.blurEnabled) outlined.background(base, shape) else {
+        if (!surfaces.blurEnabled && !surfaces.hasWallpaper) outlined.background(base, shape) else {
             val tint = if (dark) base else Color.White.copy(alpha = 0.16f).compositeOver(base)
             val wallpaper = surfaces.hasWallpaper || LocalChatPreferences.current.wallpaper
-            val top = if (wallpaper) 0.86f else if (dark) 0.58f else 0.56f
-            val bottom = if (wallpaper) 0.82f else if (dark) 0.52f else 0.50f
+            val top = if (wallpaper) 0.70f else if (dark) 0.58f else 0.56f
+            val bottom = if (wallpaper) 0.62f else if (dark) 0.52f else 0.50f
             outlined.background(Brush.verticalGradient(listOf(tint.copy(alpha = top), base.copy(alpha = bottom))), shape)
         }
     } else when (style.components.userBubbleStyle) {
-        ThemeUserBubbleStyle.soft -> modifier.background(base, shape)
-        ThemeUserBubbleStyle.outlined -> modifier.background(base.copy(alpha = 0.72f), shape)
+        ThemeUserBubbleStyle.soft -> modifier.background(
+            if (surfaces.hasWallpaper) base.copy(alpha = base.alpha * .72f) else base, shape)
+        ThemeUserBubbleStyle.outlined -> modifier.background(
+            base.copy(alpha = base.alpha * if (surfaces.wallpaperGuarded && !surfaces.wallpaperMoving) .50f else .72f), shape)
             .border(style.borderWidth.coerceIn(0.8.dp, 2.dp), style.userBubbleBorder ?: colors.outlineVariant, shape)
         ThemeUserBubbleStyle.accent -> modifier.background(colors.primaryContainer, shape)
         ThemeUserBubbleStyle.minimal -> modifier.messageRule(style.rule ?: colors.primary, 2.5.dp, end = true)
@@ -168,12 +170,19 @@ fun AssistantSurface(modifier: Modifier, content: @Composable () -> Unit) {
     val rule = style.rule ?: colors.primary.copy(alpha = 0.65f)
     val shape = style.cardShape()
     val cardFill = surfaces.card.effectiveFill(surfaces.blurEnabled)
+    val bubble = style.assistantBubble?.let { tint ->
+        val alpha = style.surfaces.cardOpacity?.toFloat()
+            ?: if (surfaces.hasWallpaper) tint.alpha * 0.48f else tint.alpha
+        tint.copy(alpha = alpha)
+    }
     val body = modifier.fillMaxWidth()
     val variant = style.components.assistantStyle
     val decoration = when (variant) {
         ThemeAssistantStyle.plain -> body
         ThemeAssistantStyle.leftRule -> body
-            .background(if (surfaces.hasWallpaper) style.assistantBubble ?: colors.surface.copy(alpha = 0.36f) else Color.Transparent)
+            .background(if (surfaces.hasWallpaper) bubble ?: colors.surface.copy(
+                alpha = style.surfaces.cardOpacity?.toFloat() ?: 0.26f,
+            ) else Color.Transparent)
             .messageRule(rule, 2.5.dp).padding(start = 12.dp)
         ThemeAssistantStyle.quote -> body
             .clip(shape)
@@ -182,11 +191,11 @@ fun AssistantSurface(modifier: Modifier, content: @Composable () -> Unit) {
             .then(style.assistantBorder?.let { Modifier.border(style.borderWidth, it, shape) } ?: Modifier)
             .padding(start = 15.dp, top = 10.dp, end = 12.dp, bottom = 10.dp)
         ThemeAssistantStyle.card -> body
-            .background(style.assistantBubble ?: cardFill, shape)
+            .background(bubble ?: cardFill, shape)
             .border(style.borderWidth, style.assistantBorder ?: colors.outlineVariant, shape)
             .padding(horizontal = 12.dp, vertical = 10.dp)
         ThemeAssistantStyle.glass -> body
-            .background(style.assistantBubble ?: cardFill, shape)
+            .background(bubble ?: cardFill, shape)
             .border(style.borderWidth, style.assistantBorder ?: surfaces.card.hairline, shape)
             .padding(horizontal = 14.dp, vertical = 11.dp)
     }

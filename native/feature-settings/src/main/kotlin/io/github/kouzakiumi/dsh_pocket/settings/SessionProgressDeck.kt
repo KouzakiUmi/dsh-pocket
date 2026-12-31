@@ -39,8 +39,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 
-private val pill = RoundedCornerShape(18.dp)
-
 @Composable
 internal fun ProgressDeck(
     s: L10n, cards: List<DockCard>, folded: Boolean, onFold: (Boolean) -> Unit,
@@ -64,7 +62,8 @@ internal fun ProgressDeck(
         }
         return true
     }
-    val surface = DshThemeTokens.surfaces.chrome
+    val pill = DshThemeTokens.style.pillShape(36f)
+    val surface = DshThemeTokens.surfaces.pill
     val shown = if (stacked) listOf(cards.dockFront(turns)) else cards
     val peeks = if (stacked) minOf(cards.lastIndex, 2) else 0
     val density = LocalDensity.current.density
@@ -94,15 +93,17 @@ internal fun ProgressDeck(
         for (index in peeks downTo 1) {
             Box(Modifier.align(Alignment.TopCenter).padding(top = (6 * (peeks - index)).dp)
                 .fillMaxWidth(1f - 0.05f * index).height(36.dp)
-                .background(fill.copy(alpha = (fill.alpha * (1f - 0.18f * index)).coerceAtLeast(0.05f)), pill)
-                .border(0.5.dp, surface.hairline, pill))
+                .background(fill.copy(alpha = fill.alpha * (1f - 0.18f * index)), pill)
+                .border(surface.hairlineWidthDp.dp, surface.hairline, pill))
         }
         val sizing = if (stacked) Modifier else Modifier.heightIn(max = limit).verticalScroll(rememberScrollState())
         Column(Modifier.fillMaxWidth().padding(top = (6 * peeks).dp).then(sizing),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((index, card) in shown.withIndex()) key(card) {
                 Row(verticalAlignment = Alignment.Top) {
-                    Column(Modifier.weight(1f).dshGlassSurface(pill, surface, surfaces.blurEnabled)) {
+                    val expanded = card == DockCard.Todos && todoOpen && !stacked
+                    val shape = if (expanded) DshThemeTokens.style.cardShape() else pill
+                    Column(Modifier.weight(1f).dshGlassSurface(shape, if (expanded) surfaces.card else surface)) {
                         when (card) {
                             DockCard.Timeline -> TimelinePill(s, progress, stacked)
                             DockCard.Todos -> if (todos != null) {
@@ -184,9 +185,9 @@ fun SessionChecklist(strings: L10n, rows: List<NativeProgressTodo>, running: Boo
     var open by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val surfaces = DshThemeTokens.surfaces
-    val chrome = surfaces.chrome
+    val shape = if (open) DshThemeTokens.style.cardShape() else DshThemeTokens.style.pillShape(36f)
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)
-        .dshGlassSurface(pill, chrome, surfaces.blurEnabled)) {
+        .dshGlassSurface(shape, if (open) surfaces.card else surfaces.pill, surfaces.blurEnabled)) {
         TodoPill(strings, DockTodos(rows, running, strings), stacked = false, open = open) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             open = !open
@@ -250,6 +251,7 @@ private fun TodoList(s: L10n, todos: DockTodos) {
 
 @Composable
 private fun ProgressLine(fraction: Float) {
+    val pill = RoundedCornerShape(18.dp)
     val color = MaterialTheme.colorScheme.primary
     Box(Modifier.padding(start = 10.dp).size(28.dp, 3.dp).clip(pill).background(color.copy(alpha = 0.15f))) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(color, pill))

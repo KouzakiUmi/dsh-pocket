@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.chat.chatBackdrop
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMotionLabel
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
@@ -256,7 +257,7 @@ fun HiveRoomScreen(
     val colors = MaterialTheme.colorScheme
     val surfaces = DshThemeTokens.surfaces
     Box(modifier.fillMaxSize().chatBackdrop()) {
-        if (!surfaces.hasWallpaper) LocalDshBackdropOverlay.current?.invoke()
+        if (!surfaces.hasWallpaper && !LocalChatPreferences.current.wallpaper) LocalDshBackdropOverlay.current?.invoke()
         HiveRoomFrame(state, roomView, strings, callbacks,
             Modifier.fillMaxSize().imePadding().testTag(HiveRoomTags.Root)) { wide, showDetails ->
         val board = !wide && state.activeTab == HiveRoomTab.Board && !roomView?.tasks.isNullOrEmpty()

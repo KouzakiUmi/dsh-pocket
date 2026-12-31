@@ -151,7 +151,8 @@ internal fun rememberThemePackRows(
     edit?.let { request ->
         val draft = remember(request) { ThemeStudioDraft(request.stage.pack, request.editing, installed.map { it.publicId }.toSet(), s) }
         val options = model.configuration.collectAsState().value?.getOrNull()?.options
-        CompositionLocalProvider(LocalChatPreferences provides (options?.chat ?: LocalChatPreferences.current)) {
+        val preferences = options?.chat?.copy(animations = options.animations) ?: LocalChatPreferences.current
+        CompositionLocalProvider(LocalChatPreferences provides preferences) {
             ThemeStudioSheet(draft, model.localThemes, request.stage, blur = options?.blur != false,
                 lightweight = options?.lightweight == true, onClose = { edit = null }) { data, replacing ->
                 model.editThemes { _, choose -> save(request.stage, data, replacing, choose) }
@@ -208,7 +209,7 @@ internal fun rememberThemePackRows(
         DshSettingsRow(s.studio("自定义并创建主题包", "Create Custom Theme Pack"), Modifier.testTag("theme-pack-studio"),
             subtitle = s.studio("实时预览 · 任意色号、材质、本地字体与背景/插画自由组合",
                 "Live preview · any color, surface, local font & artwork"), leading = { ChatGlyph(0xe0ce) },
-            enabled = enabled, onClick = { open(pack ?: ThemePack.PAPER, false) })
+            enabled = enabled, onClick = { open(pack ?: ThemeStudioDraft.blank, false) })
         DshSettingsRow(s.studio("导入主题包 (.zip)", "Import Theme Pack (.zip)"), Modifier.testTag("theme-pack-import"),
             subtitle = s.studio("导入含 theme.json、自定义字体或插画的主题压缩包",
                 "Load a declarative theme.json archive with fonts or artwork"), leading = { ChatGlyph(0xe02d) },

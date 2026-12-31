@@ -330,7 +330,9 @@ class WallpaperSettingsTest {
         }
         rule.onNodeWithTag("media-preview").performScrollTo().performClick()
         rule.waitUntil(5_000) {
-            rule.onAllNodes(androidx.compose.ui.test.hasText(strings.wallpaperSampleTitle)).fetchSemanticsNodes().isNotEmpty()
+            listOf(strings.wallpaperSampleTitle, strings.wallpaperSampleAnswer).all { text ->
+                rule.onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes().isNotEmpty()
+            }
         }
         rule.onNodeWithText(strings.wallpaperSampleAnswer).assertExists()
         rule.onNodeWithTag("media-preview-done").performClick()

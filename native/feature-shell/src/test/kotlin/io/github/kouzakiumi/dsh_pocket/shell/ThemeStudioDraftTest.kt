@@ -63,6 +63,56 @@ class ThemeStudioDraftTest {
         assertFalse(c.canUndo)
     }
 
+    @Test fun changingMaterialReleasesStarterStylesButPreservesCustomTintsAndUndo() {
+        for (starter in listOf(ThemePack.PAPER, ThemePack.TERMINAL_NOIR)) {
+            val draft = ThemeStudioDraft(starter, false, emptySet(), s)
+            draft.name("Remix")
+            val original = draft.pack
+            assertTrue(draft.hasFixedControls)
+            draft.preset(ThemeSurfacePreset.glass)
+            assertFalse(draft.hasFixedControls)
+            assertEquals(original.name, draft.pack.name)
+            assertEquals(original.id, draft.pack.id)
+            assertEquals(original.shapes.cornerStyle, draft.pack.shapes.cornerStyle)
+            draft.undo()
+            assertEquals(original, draft.pack)
+
+            draft.colors(true) { it.copy(composerFill = 0x40664321, chromeFill = 0x00123456) }
+            val edited = draft.pack
+            draft.preset(ThemeSurfacePreset.glass)
+            assertTrue(draft.hasFixedControls)
+            assertEquals(edited.palette, draft.pack.palette)
+            val changed = draft.pack
+            draft.followMaterial()
+            assertFalse(draft.hasFixedControls)
+            draft.undo()
+            assertEquals(changed, draft.pack)
+            val restored = requireNotNull(checkThemeJson(draft.json()).pack)
+            assertEquals(changed.palette, restored.palette)
+            assertEquals(changed.components, restored.components)
+        }
+    }
+
+    @Test fun liveSurfaceTuningRecordsOneUndoPerDragEvenWhenTheThumbMovesManyTimes() {
+        val draft = editor()
+        val before = draft.pack
+        val id = Any()
+        for (index in 1..90) {
+            val opacity = index / 100.0
+            draft.slide(id) { draft.update { it.copy(surfaces = it.surfaces.copy(pillOpacity = opacity)) } }
+            assertEquals(opacity, draft.pack.surfaces.pillOpacity)
+        }
+        draft.endSlide()
+        val first = draft.pack
+        draft.slide(id) { draft.update { it.copy(surfaces = it.surfaces.copy(pillOpacity = .15)) } }
+        draft.endSlide()
+        draft.undo()
+        assertEquals(first, draft.pack)
+        draft.undo()
+        assertEquals(before, draft.pack)
+        assertFalse(draft.canUndo)
+    }
+
     @Test fun jsonChecksSchemaKeepsEditedIdentityAndBlocksMissingResources() {
         val c = editor()
         assertNull(checkThemeJson("""{"schema":1,"id":"valid","name":"OK","bad":1}""").pack)

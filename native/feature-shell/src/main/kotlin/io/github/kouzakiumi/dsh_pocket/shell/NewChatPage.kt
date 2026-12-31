@@ -1,11 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyRow
@@ -148,16 +145,12 @@ internal fun NewChatPage(
         ChatWelcome(strings, ready, ::insert, Modifier.weight(1f)) {
             @Composable fun option(tag: String, icon: Int, name: String, text: String, open: () -> Unit) {
                 val workspace = tag == "new-chat-workspace"
-                val shape = if (workspace) CircleShape else DshShapeTokens.radiusSm
+                val shape = if (workspace) DshThemeTokens.style.pillShape(36f) else DshShapeTokens.radiusSm
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant
-                val fill = when {
-                    !workspace -> Color.Transparent
-                    DshThemeTokens.style.pack != null -> DshThemeTokens.surfaces.pill.fill
-                    DshThemeTokens.isDark -> Color.White.copy(alpha = .07f)
-                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = .05f)
-                }
+                val material = if (workspace) Modifier.dshGlassSurface(shape, DshThemeTokens.surfaces.pill)
+                    else Modifier.clip(shape)
                 Row(Modifier.widthIn(max = if (workspace) 280.dp else 200.dp)
-                    .heightIn(min = if (workspace) 36.dp else 32.dp).clip(shape).background(fill)
+                    .heightIn(min = if (workspace) 36.dp else 32.dp).then(material)
                     .testTag(tag).clickable(enabled, role = Role.Button, onClickLabel = name, onClick = open)
                     .padding(horizontal = if (workspace) 13.dp else 8.dp, vertical = if (workspace) 6.dp else 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {

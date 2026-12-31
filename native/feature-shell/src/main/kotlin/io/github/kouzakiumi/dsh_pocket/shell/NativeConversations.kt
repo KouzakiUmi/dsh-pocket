@@ -56,7 +56,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import kotlinx.serialization.Serializable
 import io.github.kouzakiumi.dsh_pocket.settings.WorkspaceBrowser
-import io.github.kouzakiumi.dsh_pocket.settings.WallpaperBackdrop
 import io.github.kouzakiumi.dsh_pocket.settings.share.isShareLink
 import io.github.kouzakiumi.dsh_pocket.settings.AgentSettings
 import io.github.kouzakiumi.dsh_pocket.settings.EngineSettings
@@ -638,11 +637,7 @@ private fun HostDestinations(
                         model.foreground(false)
                         onSettings()
                     })
-            } else WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
-                val packBackground = !wallpaper && hasThemeBackdrop()
-                if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
-                    ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
-                }
+            } else ChatPageBackdrop(!options.animations, options.lightweight) { wallpaper ->
                 val catalogs = rememberHeaderCatalog(model)
                 val catalog = catalogs?.state?.collectAsStateWithLifecycle()?.value?.catalog
                 val selected = model.selection
@@ -678,7 +673,7 @@ private fun HostDestinations(
                     LocalChatModelCatalog provides catalogs,
                     LocalChatModelExtras provides extras,
                     LocalChatPreferences provides options.chat.copy(
-                        wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
+                        wallpaper = wallpaper, visualReplies = options.visualReplies, animations = options.animations,
                     ),
                 ) {
                     ChatListContent(
@@ -735,20 +730,16 @@ private fun HostDestinations(
             }
             val hidden = disabled
             if (terminal.showing) terminal.Screen(strings)
-            else WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
-                val packBackground = !wallpaper && hasThemeBackdrop()
-                if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
-                    ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
-                }
+            else ChatPageBackdrop(!options.animations, options.lightweight) { wallpaper ->
                 if (hidden == null) Box(
                     Modifier.fillMaxSize()
-                        .let { if (wallpaper || packBackground) it else it.dshBackdrop() }
+                        .let { if (wallpaper) it else it.dshBackdrop() }
                         .safeDrawingPadding(),
                 ) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else CompositionLocalProvider(
                     LocalChatPreferences provides options.chat.copy(
-                        wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
+                        wallpaper = wallpaper, visualReplies = options.visualReplies, animations = options.animations,
                     ),
                 ) {
                 val member = remember(entry) { model.memberChat(carrier) }
@@ -1059,15 +1050,11 @@ private fun HostDestinations(
                     io.github.kouzakiumi.dsh_pocket.agent.subagentLineage(route.rootId, rows)
                 }
                 fun current() = model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry
-                WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
-                    val packBackground = !wallpaper && hasThemeBackdrop()
-                    if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
-                        ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
-                    }
+                ChatPageBackdrop(!options.animations, options.lightweight) { wallpaper ->
                     CompositionLocalProvider(
                         LocalHeaderCatalog provides model.chatCatalog?.state?.collectAsStateWithLifecycle()?.value?.catalog,
                         LocalChatPreferences provides options.chat.copy(
-                            wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
+                            wallpaper = wallpaper, visualReplies = options.visualReplies, animations = options.animations,
                         ),
                     ) {
                         val hostLabel = agentHostLabel(model.hostKind, strings)
@@ -1446,20 +1433,16 @@ private fun HostDestinations(
                 value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
             }
             val hidden = disabled
-            WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
-                val packBackground = !wallpaper && hasThemeBackdrop()
-                if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
-                    ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
-                }
+            ChatPageBackdrop(!options.animations, options.lightweight) { wallpaper ->
                 if (hidden == null) Box(
                     Modifier.fillMaxSize()
-                        .let { if (wallpaper || packBackground) it else it.dshBackdrop() }
+                        .let { if (wallpaper) it else it.dshBackdrop() }
                         .safeDrawingPadding(),
                 ) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else CompositionLocalProvider(
                     LocalChatPreferences provides options.chat.copy(
-                        wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
+                        wallpaper = wallpaper, visualReplies = options.visualReplies, animations = options.animations,
                     ),
                     LocalHiveHostPreferenceKey provides profile?.replaceFirst(':', '.'),
                 LocalHiveWorkspacePicker provides { cwd, select, dismiss ->

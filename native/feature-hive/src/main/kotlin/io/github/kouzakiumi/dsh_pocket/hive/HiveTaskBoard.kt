@@ -191,7 +191,7 @@ private fun HiveTaskDetails(task: HiveRoomTask, member: HiveRoomSeat?, s: L10n) 
                 else -> tint.ghost.copy(alpha = .13f)
             }) {
                 Text(step, Modifier.padding(horizontal = 9.dp, vertical = 2.dp), style = small,
-                    color = if (active) tint.solid else muted)
+                    color = if (active) tint.onHoney else muted)
             }
         }
     }

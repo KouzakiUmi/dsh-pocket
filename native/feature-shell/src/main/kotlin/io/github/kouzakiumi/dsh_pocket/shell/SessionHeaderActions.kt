@@ -39,12 +39,13 @@ private fun HeaderKey(
     icon: Int, tag: String, label: String, count: Int, dot: Color?, hold: (() -> Unit)? = null, open: () -> Unit,
 ) {
     val surfaces = DshThemeTokens.surfaces
+    val shape = DshThemeTokens.style.pillShape(44f)
     val chrome = DshThemeTokens.style.headerGlass(MaterialTheme.colorScheme, surfaces) ?: surfaces.chrome
     Surface(Modifier.height(44.dp).widthIn(min = 44.dp)
-        .dshGlassSurface(CircleShape, chrome, surfaces.blurEnabled)
+        .dshGlassSurface(shape, chrome, surfaces.blurEnabled)
         .combinedClickable(role = Role.Button, onClick = open, onLongClick = hold)
         .testTag(tag).semantics { contentDescription = label },
-        shape = CircleShape, color = Color.Transparent) {
+        shape = shape, color = Color.Transparent) {
         Box(contentAlignment = Alignment.Center) {
             Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {

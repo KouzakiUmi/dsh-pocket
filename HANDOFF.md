@@ -1,5 +1,9 @@
 # DSH Pocket · 当前交接
 
+## 2026-12-31 · 主题和壁纸工作中断点
+
+用户关机前要求先暂停并推送独立分支 `ux246/mat49`，基线 `07df0e4c0b`。尚未合入 main 或发布。手机只做轻量检查，重型验证交给 CI。继续时先核对分支、工作树及远端，保留未交付的改动。测试情况和下一步见[体验跟踪](docs/design/agent-experience-tracker.md)顶部。先补测主题编辑末批修改和动态壁纸前后台，再做整体验收。
+
 ## 2026-12-31 · 2.3.48 发布交接
 
 手机只做轻量检查，重型验证交给 CI。用户要求暂时收口，剩余问题和本版一并推送发布。功能截止提交为 1d1f48cf12。核对 [发布说明](RELEASE_NOTES.md)、[剩余问题及验证证据](docs/design/agent-experience-tracker.md) 和 [30 项审查](docs/design/ux-review-2026-12-30.md)。签名、正式版与增量包分别查对应推送的 [发布工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/workflows/pocket.yml)，不能用上一版成功记录代替。

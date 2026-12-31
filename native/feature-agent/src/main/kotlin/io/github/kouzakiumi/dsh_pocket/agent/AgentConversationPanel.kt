@@ -104,7 +104,7 @@ private fun PanelActions(items: List<AgentQuickLink>, prefix: String, newEnabled
                 if (footer && !stacked) {
                     AssistChip(onClick = item.open, label = { Text(item.label) },
                         shape = DshThemeTokens.style.pillShape(32f),
-                        colors = AssistChipDefaults.assistChipColors(containerColor = pill.fallbackFill,
+                        colors = AssistChipDefaults.assistChipColors(containerColor = pill.fill,
                             labelColor = MaterialTheme.colorScheme.onSurface),
                         border = BorderStroke(DshThemeTokens.style.borderWidth, pill.hairline),
                         leadingIcon = { ChatGlyph(item.icon, size = 16, color = MaterialTheme.colorScheme.primary) },
