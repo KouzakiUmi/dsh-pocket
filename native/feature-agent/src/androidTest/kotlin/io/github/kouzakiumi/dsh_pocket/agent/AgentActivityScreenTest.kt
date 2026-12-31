@@ -1114,7 +1114,7 @@ private class TestTeamCarrier(private val control: Boolean = false) : DshCarrier
     }
 }
 
-private data class MemberCarrier(override val kind: String) : DshCarrier {
+internal data class MemberCarrier(override val kind: String) : DshCarrier {
     val requests = CopyOnWriteArrayList<String>()
     private val member = """"key":"claude/s","backendId":"claude","sessionId":"s","instanceId":"member""""
 

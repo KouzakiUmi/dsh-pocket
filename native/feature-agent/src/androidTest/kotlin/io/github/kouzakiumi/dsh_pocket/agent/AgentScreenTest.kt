@@ -2299,17 +2299,14 @@ class AgentScreenTest {
     }
 
     @Test fun embeddedAttachedAgentWithOptedOutBackLetsOuterBackHandlerRun() {
-        val carrier = object : DshCarrier {
-            override val kind = "fake"
-            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No session should open")
+        val watch = MemberCarrier("fake")
+        val carrier = object : DshCarrier by watch {
             override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
                 val op = args.getValue("request").jsonObject.getValue("op").jsonPrimitive.content
                 val reply = when (op) {
                     "list" -> """{"backends":[{"id":"claude","label":"Claude","installed":true,"auth":"ok"}]}"""
-                    "sessions" -> """{"sessions":[]}"""
-                    "open" -> """{"key":"claude/s-1","backend":"claude","sessionId":"s-1","title":"Attached"}"""
-                    "watch" -> """{"events":[]}"""
-                    else -> """{}"""
+                    "open" -> """{"key":"claude/s"}"""
+                    else -> error("Unexpected request: $op")
                 }
                 return DshRpcResult.Ok(Json.parseToJsonElement("""{"ok":true,"result":$reply}"""))
             }
@@ -2329,9 +2326,11 @@ class AgentScreenTest {
                 )
             }
         }
+        // Only the watch snapshot supplies the task. The welcome page can appear before attach.
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithTag("chat-welcome").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithTag(AgentActivityTags.Tasks).fetchSemanticsNodes().isNotEmpty()
         }
+        assertEquals(listOf("watch:claude/s"), watch.requests.toList())
         compose.runOnIdle { back.onBackPressed() }
         compose.runOnIdle {
             assertEquals(0, hostBack)

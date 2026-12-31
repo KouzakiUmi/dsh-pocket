@@ -1070,12 +1070,22 @@ class ChatTimelineModelTest {
         assertEquals(6f, timelineRowTopGapDp(rUser2, user2, rUser1, user1, ThemePack.TERMINAL_NOIR.shapes))
     }
 
-    @Test fun unifiedToolHelpersFormatJsonNormalizeAliasesAndReportDeniedProcess() {
+    @Test fun toolArgumentsAndResultsShareIndentationAndKeepUnformattedInputIntact() {
         assertEquals("{\n  \"k\": \"v\"\n}", formatToolArguments("""{"k":"v"}"""))
         assertEquals("", formatToolArguments("{}"))
         assertEquals("[\n  1,\n  2\n]", prettyJsonPayload("[1,2]"))
         assertNull(prettyJsonPayload("plain text"))
+        val nested = """{"items":["one"]}"""
+        val expected = "{\n  \"items\": [\n    \"one\"\n  ]\n}"
+        assertEquals(expected, formatToolArguments(nested))
+        assertEquals(expected, prettyJsonPayload(nested))
+        for (raw in listOf("$nested trailing text", "$nested$nested", "[" + " ".repeat(65_536) + "]")) {
+            assertEquals(raw, formatToolArguments(raw))
+            assertNull(prettyJsonPayload(raw))
+        }
+    }
 
+    @Test fun unifiedToolHelpersNormalizeAliasesAndReportDeniedProcess() {
         val readAlias = ToolChatItem("r", "Read", """{"path":"src/App.kt"}""", ToolStatus.SUCCEEDED)
         assertTrue(ToolOutput(readAlias).code)
         val grepAlias = ToolChatItem("g", "Grep", "{}", ToolStatus.SUCCEEDED,

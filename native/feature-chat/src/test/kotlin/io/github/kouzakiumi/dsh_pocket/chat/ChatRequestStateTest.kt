@@ -346,7 +346,7 @@ class ChatRequestStateTest {
         assertNull(QuestionWaitLogic.apply(failed, QuestionTimeoutEvent.Remaining(9_000L), t0 + 2_000L).remainingAt(t0 + 2_000L))
     }
 
-    @Test fun approvalInputCoversNonCommandToolsAndSingleSelectCanDeselect() {
+    @Test fun approvalInputCoversNonCommandToolsAndFormatsBothMcpSources() {
         val patchReq = ApprovalRequest(
             "e-patch", "s", "apply_patch",
             raw = JSONObject().put("input", "*** Begin Patch\n*** Update File: app/Main.kt\n*** End Patch"),
@@ -367,7 +367,9 @@ class ChatRequestStateTest {
         val preview = checkNotNull(ChatRequestLogic.approvalInput(mcpToolReq, boundTool))
         assertFalse(preview.command)
         assertEquals("{\n  \"topic\": \"tool\"\n}", preview.text)
+    }
 
+    @Test fun tappingTheSelectedSingleOptionClearsIt() {
         val picked = ChatRequestLogic.toggleOption(QuestionDraft(), 1, multiSelect = false)
         assertEquals(setOf(1), picked.selected)
         val cleared = ChatRequestLogic.toggleOption(picked, 1, multiSelect = false)

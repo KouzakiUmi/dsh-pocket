@@ -323,7 +323,7 @@ private fun AssistantMessage(
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (!hideReasoning && item.reasoning.isNotBlank() && !LocalHostUiConfig.current.hides("reasoningDetails")) {
-            ProcessCard(itemKey, item.reasoning, item.streaming, !hasText && item.streaming, labels,
+            ProcessCard(itemKey, item.reasoning, !hasText && item.streaming, labels,
                 onLink, onImage)
         } else if (!hasText && item.streaming) {
             Text(labels.visualStrings?.chatReplying ?: labels.streaming, style = MaterialTheme.typography.labelMedium,
@@ -411,13 +411,12 @@ private fun AssistantMessage(
 private fun ProcessCard(
     itemKey: String,
     content: String,
-    streaming: Boolean,
     active: Boolean,
     labels: ChatTimelineLabels,
     onLink: (String) -> Unit,
     onImage: (String) -> Unit,
 ) {
-    // The saved reader uses a three-line live preview and folds when the turn settles.
+    // Only the live preview folds automatically. Keep manual expansion through the reply.
     var expanded by rememberSaveable(itemKey) { mutableStateOf(false) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     TimelinePinnedBlock(expanded, Modifier.fillMaxWidth(), header = {

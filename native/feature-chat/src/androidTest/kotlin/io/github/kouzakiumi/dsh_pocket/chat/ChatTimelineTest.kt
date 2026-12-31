@@ -36,6 +36,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -1136,7 +1137,7 @@ class ChatTimelineTest {
         assertEquals("nsw", quote)
     }
 
-    @Test fun streamingThoughtsFoldWhenTheReplySettlesAndOnlyThenOfferActions() {
+    @Test fun untouchedThinkingPreviewFoldsOnReplyAndActionsWaitForStreamEnd() {
         val thought = "first detail\nlast detail"
         var item by mutableStateOf(AssistantChatItem("a1", "", thought, streaming = true))
         rule.setContent {
@@ -1145,8 +1146,8 @@ class ChatTimelineTest {
             }
         }
         rule.onNodeWithText("last detail", substring = true).assertIsDisplayed()
-        rule.onNodeWithTag("chat_item-a1-thinking").performClick()
         rule.runOnIdle { item = AssistantChatItem("a1", "reply", thought, streaming = true) }
+        rule.onNodeWithText("last detail", substring = true).assertDoesNotExist()
         rule.onNodeWithTag("chat_item-a1-more").assertDoesNotExist()
         rule.onNodeWithTag("chat_item-a1-fork").assertDoesNotExist()
         rule.runOnIdle { item = AssistantChatItem("a1", "reply", thought, seq = 1) }
@@ -1838,10 +1839,26 @@ class ChatTimelineTest {
         }
     }
 
-    @Test fun nonCommandToolUsesFormattedMaskedCardAndExpandedThinkingSurvivesStreamEnd() {
+    @Test fun manuallyExpandedThinkingSurvivesReplyAndStreamEndUntilCollapsed() {
+        val thought = "first detail\nlast detail"
+        var item by mutableStateOf(AssistantChatItem("a1", "", thought, streaming = true))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(listOf(item), buildChatTimelineLabels(L10n.forTag("en")))
+            }
+        }
+        rule.onNodeWithTag("chat_item-a1-thinking").performClick()
+        rule.runOnIdle { item = AssistantChatItem("a1", "reply", thought, streaming = true) }
+        rule.onNodeWithText("last detail", substring = true).assertIsDisplayed()
+        rule.runOnIdle { item = AssistantChatItem("a1", "reply", thought, seq = 1) }
+        rule.onNodeWithText("last detail", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("chat_item-a1-thinking").performClick()
+        rule.onNodeWithText("last detail", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun nonCommandToolFormatsAndMasksBothArgumentsAndResult() {
         val s = L10n.forTag("en")
         val secret = "sk-" + "12345678".repeat(4)
-        var streaming by mutableStateOf(true)
         val mcp = ToolChatItem(
             "docs",
             "mcp__docs__lookup",
@@ -1851,19 +1868,9 @@ class ChatTimelineTest {
         )
         rule.setContent {
             DshTheme(darkTheme = false) {
-                ChatTimeline(
-                    items = listOf(
-                        AssistantChatItem("a1", "done", "thought line", seq = 1, streaming = streaming),
-                        mcp,
-                    ),
-                    labels = buildChatTimelineLabels(s),
-                )
+                ChatTimeline(listOf(mcp), buildChatTimelineLabels(s))
             }
         }
-        rule.onNodeWithTag("chat_item-a1-thinking").performClick()
-        rule.onNodeWithText("thought line").assertIsDisplayed()
-        rule.runOnIdle { streaming = false }
-        rule.onNodeWithText("thought line").assertIsDisplayed()
 
         rule.onNodeWithTag("chat_item-tdocs-tool").performClick()
         rule.onNodeWithText(s.activityStepArguments).assertExists()
@@ -1871,7 +1878,9 @@ class ChatTimelineTest {
         rule.onNodeWithContentDescription(s.commonCopy + " · " + s.activityStepArguments).assertExists()
         rule.onNodeWithContentDescription(s.commonCopy + " · " + s.activityStepResult).assertExists()
         rule.onNodeWithText(secret, substring = true).assertDoesNotExist()
-        rule.onNodeWithText(chatMaskedText(secret), substring = true).assertExists()
+        rule.onNodeWithText("  \"topic\": \"themes\",").assertExists()
+        rule.onNodeWithText("  \"ok\": true,").assertExists()
+        rule.onAllNodesWithText("  \"token\": \"${chatMaskedText(secret)}\"").assertCountEquals(2)
     }
 
     @Test fun multiFileChangeCardStartsCollapsedEvenForSmallFileCounts() {

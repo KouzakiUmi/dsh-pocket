@@ -30,8 +30,9 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 
 internal class SessionOutput private constructor(
     val plain: String, val document: SessionOutputText.Document,
@@ -49,26 +50,27 @@ internal class SessionOutput private constructor(
     override fun toString() = "SessionOutput(${document.rowCount} rows)"
 }
 
+// Android and the JVM's org.json disagree about indentation for single-entry containers.
+@OptIn(ExperimentalSerializationApi::class)
+private val toolJson = Json {
+    prettyPrint = true
+    prettyPrintIndent = "  "
+}
+
 internal fun formatToolArguments(raw: String): String {
     val trimmed = raw.trim()
     if (trimmed.isEmpty() || trimmed == "{}") return ""
-    if (trimmed.length > 65_536) return trimmed
-    val formatted = when {
-        trimmed.startsWith('{') -> runCatching { JSONObject(trimmed).toString(2) }.getOrNull()
-        trimmed.startsWith('[') -> runCatching { JSONArray(trimmed).toString(2) }.getOrNull()
-        else -> null
-    }
-    return formatted ?: trimmed
+    return prettyJsonPayload(trimmed) ?: trimmed
 }
 
 internal fun prettyJsonPayload(text: String): String? {
     val trimmed = text.trim()
     if (trimmed.isEmpty() || trimmed.length > 65_536) return null
-    return when {
-        trimmed.startsWith('{') && trimmed.endsWith('}') -> runCatching { JSONObject(trimmed).toString(2) }.getOrNull()
-        trimmed.startsWith('[') && trimmed.endsWith(']') -> runCatching { JSONArray(trimmed).toString(2) }.getOrNull()
-        else -> null
-    }
+    if (!(trimmed.startsWith('{') && trimmed.endsWith('}')) &&
+        !(trimmed.startsWith('[') && trimmed.endsWith(']'))) return null
+    return runCatching {
+        toolJson.encodeToString(JsonElement.serializer(), toolJson.parseToJsonElement(trimmed))
+    }.getOrNull()
 }
 
 @Composable
