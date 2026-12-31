@@ -166,10 +166,20 @@ class PluginInventoryTest {
         assertEquals(listOf(s.pluginsError, s.stateBundleBuiltIn + " · 1.0", s.stateConfigFile), groups.map { it.first })
         assertEquals("b", system.single().title)
         assertEquals(listOf("minimal"), system.single().enabledIn)
-        val component = data.groups(s, "组件   INCLUDE:A").first.single().second.single()
+        val component = data.groups(s, "A   INCLUDE:A").first.single().second.single()
         assertEquals("a", component.rowId)
+        assertEquals("A", component.title)
         assertEquals(ComponentState.Running, component.state)
         assertTrue(component.enabledIn.isEmpty())
+        val zh = L10n.of(L10nLocale.Zh)
+        val zhData = inventoryOf(snapshot, bundles, emptyList(), zh)
+        assertEquals("组件", zhData.groups(zh, "组件   INCLUDE:A").first.single().second.single().title)
+        val enOnlySnapshot = Json.parseToJsonElement("""{"entries":[
+            {"entryId":"include:en","moduleName":"en-plugin","enabled":true,"meta":{"title":{"en":"English Tool"}}}
+        ]}""").jsonObject
+        val enOnly = inventoryOf(enOnlySnapshot, emptyList(), emptyList(), s).global.single()
+        assertFalse(enOnly.system)
+        assertEquals("English Tool", enOnly.title)
         val preset = data.presets.first()
         assertTrue(preset.isDefault)
         assertEquals(listOf(ComponentState.Conditional, ComponentState.Failed), preset.rows.map { it.state })

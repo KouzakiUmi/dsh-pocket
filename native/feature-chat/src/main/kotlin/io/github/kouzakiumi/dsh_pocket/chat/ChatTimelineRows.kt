@@ -168,11 +168,11 @@ private fun ToolChatItem.hasMeta(name: String) = when (val data = meta) {
 // An interactive result must never be lost behind a collapsed tool group or turn.
 private fun ToolChatItem.hasVisibleCard() =
     hasMeta("dsh-go/media") ||
-        name == "ask_user_question" || name == "peers" || name.startsWith("peers_") ||
+        chatToolName(name) == "ask_user_question" || name == "peers" || name.startsWith("peers_") ||
         resultParts.any { it is FilePart }
 
 private val fileTools = setOf("write", "edit", "apply_patch", "str_replace_editor")
-private val ToolChatItem.edit: Boolean get() = status == ToolStatus.SUCCEEDED && name in fileTools
+private val ToolChatItem.edit: Boolean get() = status == ToolStatus.SUCCEEDED && chatToolName(name) in fileTools
 
 internal fun List<SessionTurn>.owner(item: ChatItem): SessionTurn? {
     if (isEmpty()) return null

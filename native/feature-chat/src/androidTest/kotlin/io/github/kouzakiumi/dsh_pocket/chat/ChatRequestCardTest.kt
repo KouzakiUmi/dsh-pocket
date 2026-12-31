@@ -130,10 +130,11 @@ class ChatRequestCardTest {
             }
         }
 
-        // Default silence checkbox is ticked: one click on the 48dp confirm key grants and silences.
+        // Default silence checkbox is unticked: confirming without ticking grants once without silencing.
         rule.onNodeWithTag("approval-allow-chat").performClick()
         rule.waitForIdle()
         assertEquals(0, granted)
+        rule.onNodeWithTag("chat-risk-silence").assertIsDisplayed().performClick()
         rule.onNodeWithTag("chat-risk-confirm").assertIsDisplayed().assertIsEnabled()
             .assertHeightIsAtLeast(48.dp).performClick()
         rule.waitForIdle()
@@ -173,7 +174,7 @@ class ChatRequestCardTest {
 
         rule.onNodeWithTag("approval-allow-chat").performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("chat-risk-silence").assertIsDisplayed().performClick()
+        rule.onNodeWithTag("chat-risk-silence").assertIsDisplayed()
         rule.onNodeWithTag("chat-risk-confirm").performClick()
         rule.waitForIdle()
         assertEquals(1, granted)

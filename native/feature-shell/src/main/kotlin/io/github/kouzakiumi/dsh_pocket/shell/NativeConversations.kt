@@ -1869,10 +1869,21 @@ private fun ChatListContent(
             }
         }
         val draft = model.newChat ?: return@Surface
-        val images = rememberChatImageInput(chat?.inputKey ?: draft.key, view.attachmentDrafts,
-            draftKey = if (chat == null) "new/" + draft.key else "session/" + chat.id) {
-            if (model.selection === chat && model.drawer === shell) model.error = strings.stateChatAttachmentInvalid
-        }
+        val images = rememberChatImageInput(
+            chat?.inputKey ?: draft.key,
+            view.attachmentDrafts,
+            draftKey = if (chat == null) "new/" + draft.key else "session/" + chat.id,
+            onFailure = {},
+            onFailureDetail = { reason ->
+                if (model.selection === chat && model.drawer === shell) {
+                    model.error = when (reason) {
+                        ChatAttachmentFailure.CountLimit -> strings.hiveFilesTooMany(MaxChatImages.toLong())
+                        ChatAttachmentFailure.SizeLimit -> strings.agentImagesTooLarge
+                        ChatAttachmentFailure.CameraPermission, ChatAttachmentFailure.ReadFailed -> strings.stateChatAttachmentInvalid
+                    }
+                }
+            },
+        )
         val voiceKey = chat?.inputKey ?: draft.key
         var call by remember(voiceKey) { mutableStateOf(false) }
         if (call) SessionVoiceCall(model, strings, voiceKey, images, reducedMotion) { call = false }
@@ -1904,7 +1915,7 @@ private fun ChatListContent(
         val catalogueOpen = features && details == null && !managing
         // Keep the video wallpaper still while the catalogue covers it, including
         // a cancelled back gesture or the exit animation back to the conversation.
-        val catalogueVisibility = remember { androidx.compose.animation.MutableTransitionState(false) }
+        val catalogueVisibility = remember { androidx.compose.animation.core.MutableTransitionState(false) }
         catalogueVisibility.targetState = catalogueOpen
         val catalogueCovered = catalogueVisibility.currentState || catalogueVisibility.targetState
         LaunchedEffect(catalogueCovered) { onCovered(catalogueCovered) }

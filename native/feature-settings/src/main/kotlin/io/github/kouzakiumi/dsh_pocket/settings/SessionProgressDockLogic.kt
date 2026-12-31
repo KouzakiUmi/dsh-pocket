@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.chat.chatToolName
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 
@@ -114,8 +115,8 @@ internal fun dockActivity(
         }
     }
     if (tool != null) {
-        val verb = when (tool.name) {
-            "bash", "shell", "exec_command" -> s.activityVerbRun
+        val verb = when (chatToolName(tool.name)) {
+            "bash", "pwsh", "shell", "exec_command" -> s.activityVerbRun
             "write" -> s.activityVerbWrite
             "edit", "apply_patch" -> s.activityVerbEdit
             "read_image" -> s.activityVerbImage

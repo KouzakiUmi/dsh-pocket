@@ -337,7 +337,7 @@ private fun ApprovalRequestCardBody(
 
             if (onAllowForChat != null) {
                 var riskOpen by remember(request) { mutableStateOf(false) }
-                var silence by remember(request) { mutableStateOf(true) }
+                var silence by remember(request) { mutableStateOf(false) }
                 LaunchedEffect(busyKind) { if (busyKind != null) riskOpen = false }
                 val noticeId = ALLOW_FOR_CHAT_RISK_ID
                 val noticeTitle = strings.riskAllowForChatTitle
@@ -401,6 +401,10 @@ private fun ApprovalRequestCardBody(
                                 onTrigger(ChatRequestBusy.AllowForChat) { onAllowForChat() }
                             },
                             enabled = enabled,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DshThemeTokens.colors.danger,
+                                contentColor = DshThemeTokens.colors.onDanger,
+                            ),
                             shape = MaterialTheme.shapes.medium,
                             modifier = Modifier
                                 .padding(horizontal = DshSpace.gutter, vertical = DshSpace.md)

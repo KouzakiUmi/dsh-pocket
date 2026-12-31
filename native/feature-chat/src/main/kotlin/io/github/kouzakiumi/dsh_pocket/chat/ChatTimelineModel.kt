@@ -113,7 +113,7 @@ val LocalChatChildren = androidx.compose.runtime.compositionLocalOf<ChatChildOpe
 
 private val startedChild = Regex("""^started subagent ([\w:./-]+)(?:$|\s)""")
 
-internal fun ToolChatItem.childId(): String? = when (name) {
+internal fun ToolChatItem.childId(): String? = when (chatToolName(name)) {
     "subagent", "subagent_fork" -> (meta.field("subagentId") as? String)?.takeIf { it.isNotBlank() }
         ?: (meta.field("name") as? String)?.takeIf { meta.field("kind") == "activation" && it.isNotBlank() }
         ?: startedChild.find(resultText.trim())?.groupValues?.get(1)
@@ -125,6 +125,7 @@ internal fun ToolChatItem.childId(): String? = when (name) {
 
 /** Best-effort one-line tool summary without interpreting tool output. */
 fun chatToolSummary(tool: ToolChatItem): ChatToolSummary {
+    val canonical = chatToolName(tool.name)
     val args = tool.arguments.toJsonObjectOrNull()
     val path = args?.nonBlankString("file_path") ?: args?.nonBlankString("path")
     val file = path?.replace('\\', '/')?.trimEnd('/')?.let { full ->
@@ -132,9 +133,24 @@ fun chatToolSummary(tool: ToolChatItem): ChatToolSummary {
         val parent = full.substringBeforeLast('/', "")
         if (parent.isEmpty()) name else "$name · $parent"
     }
-    val detail = file?.takeIf { chatToolName(tool.name) in FILE_TOOLS || chatToolName(tool.name) in setOf("read", "read_image") }
+    val patchDetail = if (canonical == "apply_patch") {
+        val paths = args?.string("input")?.let(::chatPatchPaths)?.takeIf { it.isNotEmpty() }
+            ?: chatFileChanges(tool, includeDiff = false).map { it.path }.takeIf { it.isNotEmpty() }
+        paths?.let { list ->
+            val first = list.first().replace('\\', '/').trimEnd('/').substringAfterLast('/')
+            if (list.size > 1) "$first +${list.size - 1}" else first
+        }
+    } else null
+    val mcpServer = if (tool.name.startsWith("mcp__")) {
+        val body = tool.name.removePrefix("mcp__")
+        val server = body.substringBefore("__")
+        val leaf = tool.name.substringAfterLast("__")
+        server.takeIf { it.isNotBlank() && it != body && it != leaf }
+    } else null
+    val detail = file?.takeIf { canonical in FILE_TOOLS || canonical in setOf("read", "read_image") }
+        ?: patchDetail
         ?: args?.nonBlankString("command")
-        ?: (if (chatToolName(tool.name) in setOf("bash", "pwsh") || tool.agentShellInput != null) {
+        ?: (if (canonical in setOf("bash", "pwsh") || tool.agentShellInput != null) {
             tool.toolCommand()?.text ?: tool.agentShellInput?.title
         } else null)
         ?: args?.nonBlankString("pattern")
@@ -144,6 +160,7 @@ fun chatToolSummary(tool: ToolChatItem): ChatToolSummary {
         ?: args?.nonBlankString("title")
         ?: args?.nonBlankString("name")
         ?: file
+        ?: mcpServer
     return ChatToolSummary(tool.name, detail?.let(::toolSummaryLine))
 }
 
@@ -313,7 +330,7 @@ internal fun chatWorkspaceFiles(items: List<ChatItem>, cwd: String?, presented: 
     val latest = linkedMapOf<String, Boolean>()
     val tools = items.asReversed().asSequence().filterIsInstance<ToolChatItem>()
         .filter { it.status == ToolStatus.SUCCEEDED &&
-            (it.name == "present" || it.name in FILE_TOOLS || it.meta.field(MEDIA_KEY) != null) }
+            (it.name == "present" || chatToolName(it.name) in FILE_TOOLS || it.meta.field(MEDIA_KEY) != null) }
     for (tool in tools.take(64)) {
         if (latest.size >= 64) break
         chatMediaResult(tool, cwd)?.files?.forEach { latest.putIfAbsent(it, true) }
@@ -336,8 +353,9 @@ fun chatFileChanges(tool: ToolChatItem): List<ChatFileChange> = chatFileChanges(
 
 internal fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<ChatFileChange> {
     if (tool.status != ToolStatus.SUCCEEDED) return emptyList()
+    val canonical = chatToolName(tool.name)
     val diffs = tool.meta.diffEntries()
-    if (tool.name !in FILE_TOOLS && diffs.isEmpty()) return emptyList()
+    if (canonical !in FILE_TOOLS && diffs.isEmpty()) return emptyList()
     val args = tool.arguments.toJsonObjectOrNull()
     val recorded = if (includeDiff) null else when (val meta = tool.meta) {
         is JSONObject -> meta.nonBlankString("path")
@@ -345,7 +363,7 @@ internal fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<Cha
         else -> null
     }
     val argumentPath = recorded ?: args?.nonBlankString("file_path") ?: args?.nonBlankString("path") ?: args?.nonBlankString("Path")
-    val patchFiles = if (tool.name == "apply_patch") {
+    val patchFiles = if (canonical == "apply_patch") {
         args?.string("input")?.let(::parsePatchFiles).orEmpty()
     } else emptyList()
     val patchOperations = patchFiles.associateBy { it.path.patchName() }
@@ -465,7 +483,7 @@ internal fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<Cha
         val newStart = diff.positiveLine("newStart")
         add(path, old, diff.string("newText"), explicitOldStart = oldStart, explicitNewStart = newStart, fullFile = fullFileMeta)
     }
-    if (tool.name == "apply_patch") {
+    if (canonical == "apply_patch") {
         for ((key, file) in patchOperations) if (key !in grouped) add(file.path, null, null)
     } else if (grouped.isEmpty() && recorded != null && command != "view") {
         add(recorded, null, null)
@@ -505,10 +523,11 @@ private fun String.looksLikeUnifiedDiff(): Boolean {
 
 internal fun ToolChatItem.codePreview(text: String, changes: List<ChatFileChange>): ToolCodePreview? {
     if (status != ToolStatus.SUCCEEDED) return null
+    val canonical = chatToolName(name)
     if (!needsMessageReader(text) && text.looksLikeUnifiedDiff()) {
         return ToolCodePreview(MarkdownBlock.CodeBlock("diff", text), replacesResult = true)
     }
-    if (name != "read" && name !in FILE_TOOLS) return null
+    if (canonical != "read" && canonical !in FILE_TOOLS) return null
     val args = arguments.toJsonObjectOrNull()
     fun metadata(key: String) = when (val source = meta) {
         is JSONObject -> source.nonBlankString(key)
@@ -520,8 +539,8 @@ internal fun ToolChatItem.codePreview(text: String, changes: List<ChatFileChange
     val hint = metadata("lang")?.takeIf { it.length <= 64 }
     val language = path?.let(::languageForCodePath) ?: normalizeCodeLanguage(hint)
     val content = when {
-        name == "write" -> args?.string("content") ?: args?.string("Content")
-        name == "str_replace_editor" && args?.string("command") == "create" -> args.string("file_text")
+        canonical == "write" -> args?.string("content") ?: args?.string("Content")
+        canonical == "str_replace_editor" && args?.string("command") == "create" -> args.string("file_text")
         else -> null
     }
     // Use only computed, complete hunks. A patch request alone is not proof of an applied edit.
@@ -540,7 +559,7 @@ internal fun ToolChatItem.codePreview(text: String, changes: List<ChatFileChange
         }
         return ToolCodePreview(MarkdownBlock.CodeBlock("diff", diff), path)
     }
-    if (name == "read" && !needsMessageReader(text)) {
+    if (canonical == "read" && !needsMessageReader(text)) {
         val window = sessionReadWindow()
         val code = window?.lines?.joinToString("\n") ?: text.takeIf { it.isNotBlank() } ?: return null
         return ToolCodePreview(MarkdownBlock.CodeBlock(language.orEmpty(), code), path, window?.first, true)

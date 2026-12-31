@@ -716,9 +716,9 @@ internal fun HiveConnected(
                         else -> null
                     },
                     messageDraft = roomId?.let { drafts[it] }.orEmpty(),
-                    sending = owner == null || roomId == null || room == null || room.records.isEmpty() ||
-                        listOf("say", roomId) in pending ||
-                        recipient != null && room?.seats?.get(recipient)?.let { host.canReceiveInRoom(it, disabledLocally) } != true,
+                    sending = roomId != null && listOf("say", roomId) in pending,
+                    canSend = owner != null && roomId != null && room != null && room.records.isNotEmpty() &&
+                        (recipient == null || room.seats[recipient]?.let { host.canReceiveInRoom(it, disabledLocally) } == true),
                     recipient = recipient,
                     inactiveAsks = asks.filterTo(mutableSetOf()) {
                         val destination = askOwners.getValue(it.nodeId)
@@ -837,6 +837,7 @@ internal fun HiveConnected(
                         retry++
                         network?.refresh() ?: client.refresh()
                     },
+                    onDismissError = if (actionError != null) ({ actionError = null }) else null,
                     onBack = ::goBack,
                 ),
             )

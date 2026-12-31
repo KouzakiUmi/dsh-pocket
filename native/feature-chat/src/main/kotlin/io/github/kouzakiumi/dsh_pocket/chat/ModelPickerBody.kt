@@ -241,9 +241,9 @@ private fun Channels(
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ChatGlyph(0xe077, size = 14, color = colors.primary)
             key(shown.id) {
-                Text(shown.name.ifBlank { shown.id }, Modifier.weight(1f, fill = false)
-                    .horizontalScroll(rememberScrollState()), style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(shown.name.ifBlank { shown.id }, Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(Modifier.rotate(rotation)) {
                 ChatGlyph(0xe007, size = 12, color = colors.onSurfaceVariant)
@@ -430,7 +430,7 @@ private fun EffortBar(
         val widest = remember(labels, style, measurer) {
             labels.maxOf { measurer.measure(it, style, maxLines = 1).size.width }.coerceAtLeast(1)
         }
-        val scale = ((px - 6) / widest).coerceIn(0.25f, 1f)
+        val scale = ((px - 6) / widest).coerceIn(0.72f, 1f)
         var drag by remember(model, target, enabled) { mutableStateOf<Float?>(null) }
         val at = drag ?: target.toFloat()
         val animate = LocalChatPreferences.current.animations && systemMotionAllowed()

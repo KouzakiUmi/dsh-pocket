@@ -179,13 +179,19 @@ internal fun SessionSpan.label(s: L10n): String = when (kind) {
     }
     SpanKind.Approval -> if (end == null) s.commonWaitingApproval else s.activityWaitingApproval
     SpanKind.Question -> if (end == null) s.commonWaitingAnswer else s.activityWaitingAnswer
-    SpanKind.Tool -> when (name) {
-        "bash", "shell", "exec_command" -> s.activityVerbRun
+    SpanKind.Tool -> when (name?.let(::chatToolName)) {
+        "bash", "pwsh", "shell", "exec_command" -> s.activityVerbRun
         "write" -> s.activityVerbWrite
         "read" -> s.activityVerbRead
+        "read_image" -> s.activityVerbImage
         "edit", "apply_patch", "str_replace_editor" -> s.activityVerbEdit
+        "grep" -> s.activityVerbSearch
+        "glob" -> s.activityVerbFind
+        "web_fetch" -> s.activityVerbWebView
+        "web_search" -> s.activityVerbWebSearch
+        "todo_write" -> s.activityVerbTodo
         "subagent", "subagent_fork" -> s.activityVerbSubagent
-        else -> name ?: s.activityTools
+        else -> name?.let { toolHeading(it, s, "").label } ?: s.activityTools
     }
 }
 
@@ -221,7 +227,7 @@ private fun SessionSpanRow(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ChatGlyph(when (span.kind) {
                 SpanKind.Model -> 0xe0c4
-                SpanKind.Tool -> 0xe04d
+                SpanKind.Tool -> span.name?.let { toolHeading(it, s, "").icon } ?: 0xe04d
                 SpanKind.Question -> 0xe063
                 SpanKind.Approval -> 0xe085
             }, size = 16, color = color)

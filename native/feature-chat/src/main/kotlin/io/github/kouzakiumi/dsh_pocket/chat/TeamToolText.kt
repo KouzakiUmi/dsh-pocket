@@ -25,7 +25,8 @@ private fun decodeTeam(text: String) = if (text.length > 512 * 1024 || !text.tri
 /** 2.3.25 team_tool_display.dart. This is a historical receipt, including deleted tasks.
  * The current team board cannot supply revision and paging data for an earlier call. */
 internal fun teamToolText(item: ToolChatItem, s: L10n): LocalizedToolText? {
-    if (item.name !in teamTools) return null
+    val canonical = chatToolName(item.name)
+    if (canonical !in teamTools) return null
     fun status(value: String) = when (value) {
         "pending" -> s.botsTodo
         "in_progress" -> s.commonInProgress
@@ -106,7 +107,7 @@ internal fun teamToolText(item: ToolChatItem, s: L10n): LocalizedToolText? {
     if (item.status == ToolStatus.SUCCEEDED) {
         val text = item.resultText.trim()
         when {
-            item.name == "list_agents" && text.length <= 512 * 1024 -> {
+            canonical == "list_agents" && text.length <= 512 * 1024 -> {
                 val lines = text.lineSequence().iterator()
                 val cap = capacity.matchEntire(lines.next())?.groupValues
                 val running = cap?.get(1)?.toLongOrNull()
@@ -125,14 +126,14 @@ internal fun teamToolText(item: ToolChatItem, s: L10n): LocalizedToolText? {
                     }
                 }
             }
-            item.name.startsWith("team_task_") || item.name == "wait_agent" -> {
+            canonical.startsWith("team_task_") || canonical == "wait_agent" -> {
                 val body = decodeTeam(text)
                 val rows = body?.optJSONArray("tasks")
                 val timeout = body?.opt("timedOut") as? Boolean
-                if (item.name == "wait_agent" && timeout != null) {
+                if (canonical == "wait_agent" && timeout != null) {
                     result = if (timeout) s.teamToolTimedOut else s.teamToolPendingInput
                     headline = result
-                } else if (item.name == "team_task_list" && body != null && rows != null) {
+                } else if (canonical == "team_task_list" && body != null && rows != null) {
                     val tasks = (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.let(::task)?.second }
                     if (tasks.size == rows.length()) {
                         headline = s.teamToolCount(tasks.size.toLong())

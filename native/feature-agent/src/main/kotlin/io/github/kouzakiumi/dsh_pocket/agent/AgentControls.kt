@@ -279,7 +279,15 @@ internal fun ControlsDialog(
                             }
                         }
                     }
-                    if (chat.needsModelOptions && !chat.configuring) item {
+                    if (chat.configuring && models.isEmpty()) item {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text(strings.stateLoading, style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else if (chat.needsModelOptions && !chat.configuring) item {
                         DshSettingsRow(strings.engineSubagentNoModels, Modifier.testTag(AgentControlTags.RetryModels),
                             value = strings.commonRetry, enabled = enabled, showChevron = false,
                             onClick = actions.onRefresh)

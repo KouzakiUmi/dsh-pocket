@@ -79,13 +79,14 @@ internal fun toolGroupLabel(tools: List<ToolChatItem>, s: L10n): ToolGroupLabel 
             ToolStatus.DENIED, ToolStatus.FAILED, ToolStatus.CANCELLED -> false
             else -> true
         }
-        when (tool.name) {
+        val canonical = chatToolName(tool.name)
+        when (canonical) {
             "bash", "pwsh", "shell", "exec_command" -> commands++
             "read", "read_image", "write", "edit", "str_replace_editor" -> if (happened) {
                 val args = runCatching { JSONObject(tool.arguments) }.getOrNull()
                 val path = (args?.opt("path") as? String ?: args?.opt("file_path") as? String ?: args?.opt("Path") as? String)
                     ?.sessionPath()?.takeIf { it.isNotBlank() } ?: "#" + tool.key
-                if (tool.name == "read" || tool.name == "read_image" || args?.opt("command") == "view") read.add(path)
+                if (canonical == "read" || canonical == "read_image" || args?.opt("command") == "view") read.add(path)
                 else edited.add(path)
             }
             "apply_patch" -> if (tool.status == ToolStatus.SUCCEEDED) {
@@ -121,7 +122,7 @@ internal fun toolGroupLabel(tools: List<ToolChatItem>, s: L10n): ToolGroupLabel 
 
 internal fun processLabel(row: TimelineDisclosure.Process, labels: ChatTimelineLabels): ToolGroupLabel {
     val s = labels.visualStrings
-    val failures = row.calls.count { it.status == ToolStatus.FAILED }
+    val failures = row.calls.count { it.status == ToolStatus.FAILED || it.status == ToolStatus.DENIED }
     val summary = if (s == null) labels.process else buildList {
         // The assistant can finish a turn even when a command failed.
         if (failures == 0) add(s.commonCompleted)
@@ -161,7 +162,13 @@ internal fun TimelineDisclosureRow(
         Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).then(action),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (summary.failures > 0) TimelineGlyph(0xe060, DshThemeTokens.colors.danger)
-            else TimelineGlyph(if (row is TimelineDisclosure.Process) 0xe053 else 0xe04d, muted)
+            else {
+                val icon = when (row) {
+                    is TimelineDisclosure.Process -> 0xe053
+                    is TimelineDisclosure.Tools -> if (row.calls.all { chatToolName(it.name) in setOf("bash", "pwsh") }) 0xe04d else 0xe0b4
+                }
+                TimelineGlyph(icon, muted)
+            }
             Text(summary.text, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = muted,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (summary.failures > 0) {

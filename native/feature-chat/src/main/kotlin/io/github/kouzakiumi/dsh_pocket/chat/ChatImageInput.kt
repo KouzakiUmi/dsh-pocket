@@ -57,12 +57,14 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /* Limits from Flutter `attachments.dart`; the total is tighter because base64 stays on the heap. */
-internal const val MaxChatImages = 9
+const val MaxChatImages = 9
 internal const val MaxChatImageBytes = 20 * 1024 * 1024
 internal const val MaxChatImagesTotalBytes = 32 * 1024 * 1024
 internal const val MaxChatImageSide = 2560
 private const val ThumbnailSide = 128
 private const val JpegQuality = 88
+
+enum class ChatAttachmentFailure { CountLimit, SizeLimit, CameraPermission, ReadFailed }
 
 /** Create once per live registration. Never resolve message text as a URL or a local file. */
 fun chatImageLoader(
@@ -163,11 +165,17 @@ class ChatImageInput internal constructor(
     private var queue = Mutex()
     private var closed = false
     internal var onFailure: (() -> Unit)? = null
+    internal var onFailureDetail: ((ChatAttachmentFailure) -> Unit)? = null
     internal var openPicker: (() -> Unit)? = null
     internal var openCamera: (() -> Unit)? = null
     internal var cameraFile: File? = null
     internal var openFiles: (() -> Unit)? = null
     internal val pickerKey = UUID.randomUUID().toString()
+
+    internal fun fail(reason: ChatAttachmentFailure) {
+        onFailureDetail?.invoke(reason)
+        onFailure?.invoke()
+    }
 
     val attachments: List<ChatComposerAttachment> by derivedStateOf { entries.map { it.attachment } }
     val images: List<PromptImage> by derivedStateOf { entries.mapNotNull { (it.loaded as? LoadedChatImage)?.image } }
@@ -180,7 +188,7 @@ class ChatImageInput internal constructor(
 
     fun pickFiles() {
         if (closed) return
-        if (entries.size >= MaxChatImages) onFailure?.invoke() else openFiles?.invoke()
+        if (entries.size >= MaxChatImages) fail(ChatAttachmentFailure.CountLimit) else openFiles?.invoke()
     }
 
     /** True while picks are still being read. Hold sending until it is false. */
@@ -189,11 +197,16 @@ class ChatImageInput internal constructor(
     /** Called from the camera action in this chat's attachment menu. */
     fun takePhoto() {
         if (closed || cameraFile != null) return
-        if (entries.size >= MaxChatImages) onFailure?.invoke() else openCamera?.invoke()
+        if (entries.size >= MaxChatImages) fail(ChatAttachmentFailure.CountLimit) else openCamera?.invoke()
     }
 
     /** A different input or a cleared tray cannot consume the old camera result. */
-    internal fun finishPhoto(file: File, image: Uri?, failed: Boolean = false) {
+    internal fun finishPhoto(
+        file: File,
+        image: Uri?,
+        failed: Boolean = false,
+        reason: ChatAttachmentFailure = ChatAttachmentFailure.ReadFailed,
+    ) {
         if (cameraFile != file) {
             file.delete()
             return
@@ -203,7 +216,7 @@ class ChatImageInput internal constructor(
             enqueue(listOf(image), files = false, photo = file)
         } else {
             file.delete()
-            if (failed) onFailure?.invoke()
+            if (failed) fail(reason)
         }
     }
 
@@ -211,7 +224,7 @@ class ChatImageInput internal constructor(
     fun pick() {
         if (closed) return
         if (entries.size >= MaxChatImages) {
-            onFailure?.invoke()
+            fail(ChatAttachmentFailure.CountLimit)
             return
         }
         openPicker?.invoke()
@@ -257,7 +270,14 @@ class ChatImageInput internal constructor(
             !file.name.endsWith(".md") || file.name.length !in 4..128 ||
             file.name.any { it == '/' || it == '\\' || it.isISOControl() } ||
             file.bytes.size !in 1..minOf(MaxChatImageBytes, remaining)) {
-            if (!closed) onFailure?.invoke()
+            if (!closed) {
+                val reason = when {
+                    entries.size >= MaxChatImages -> ChatAttachmentFailure.CountLimit
+                    remaining <= 0 || file.bytes.size > minOf(MaxChatImageBytes, remaining) -> ChatAttachmentFailure.SizeLimit
+                    else -> ChatAttachmentFailure.ReadFailed
+                }
+                fail(reason)
+            }
             return false
         }
         val chip = ChatComposerAttachment(UUID.randomUUID().toString(), file.name)
@@ -334,24 +354,32 @@ class ChatImageInput internal constructor(
         val turn = queue
         pending++
         scope.launch {
-            var failed = false
+            var failure: ChatAttachmentFailure? = null
             try {
                 // One decode at a time bounds memory.
                 turn.withLock {
                     for (uri in uris) {
                         if (owner != generation) break
                         if (entries.size >= MaxChatImages) {
-                            failed = true
+                            failure = failure ?: ChatAttachmentFailure.CountLimit
                             break
                         }
                         val remaining = MaxChatImagesTotalBytes - entries.sumOf { it.loaded.byteCount }
-                        val loaded = if (uri.scheme == ContentResolver.SCHEME_CONTENT && remaining > 0) {
+                        if (remaining <= 0) {
+                            failure = failure ?: ChatAttachmentFailure.SizeLimit
+                            continue
+                        }
+                        val loaded = if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
                             load(uri, files, minOf(MaxChatImageBytes, remaining))
                         } else null
                         // A clear or session change while reading discards the result.
                         if (owner != generation) break
                         if (loaded == null || loaded.byteCount !in 1..minOf(MaxChatImageBytes, remaining)) {
-                            failed = true
+                            failure = failure ?: if (loaded != null && loaded.byteCount > minOf(MaxChatImageBytes, remaining)) {
+                                ChatAttachmentFailure.SizeLimit
+                            } else {
+                                ChatAttachmentFailure.ReadFailed
+                            }
                             continue
                         }
                         val id = UUID.randomUUID().toString()
@@ -366,7 +394,7 @@ class ChatImageInput internal constructor(
                 photo?.delete()
                 if (owner == generation) pending--
             }
-            if (failed && owner == generation) onFailure?.invoke()
+            failure?.let { reason -> if (owner == generation) fail(reason) }
         }
     }
 
@@ -516,7 +544,11 @@ internal class ChatImageHolder : ViewModel() {
  * A changed key always invalidates reads and pending system picker results. */
 @Composable
 fun rememberChatImageInput(
-    sessionKey: String, drafts: ChatDraftMedia? = null, draftKey: String = sessionKey, onFailure: () -> Unit,
+    sessionKey: String,
+    drafts: ChatDraftMedia? = null,
+    draftKey: String = sessionKey,
+    onFailure: () -> Unit,
+    onFailureDetail: ((ChatAttachmentFailure) -> Unit)? = null,
 ): ChatImageInput {
     val app = LocalContext.current.applicationContext
     val holder: ChatImageHolder = viewModel { ChatImageHolder() }
@@ -544,11 +576,11 @@ fun rememberChatImageInput(
     var capture by rememberSaveable { mutableStateOf<UUID?>(null) }
     fun output() = capture?.let { File(app.cacheDir, "chat-camera/$it.jpg") }
     fun uri(file: File) = FileProvider.getUriForFile(app, "${app.packageName}.files", file)
-    fun finish(saved: Boolean, failed: Boolean = false) {
+    fun finish(saved: Boolean, failed: Boolean = false, reason: ChatAttachmentFailure = ChatAttachmentFailure.ReadFailed) {
         val file = output() ?: return
         capture = null
         val image = if (saved) runCatching { uri(file) }.getOrNull() else null
-        input.finishPhoto(file, image, failed || (saved && image == null))
+        input.finishPhoto(file, image, failed || (saved && image == null), reason)
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved -> finish(saved) }
     fun launchCamera() {
@@ -563,7 +595,7 @@ fun rememberChatImageInput(
         }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) launchCamera() else finish(false, failed = true)
+        if (granted) launchCamera() else finish(false, failed = true, reason = ChatAttachmentFailure.CameraPermission)
     }
     input.openCamera = {
         if (capture == null) {
@@ -579,13 +611,14 @@ fun rememberChatImageInput(
         }
     }
     input.onFailure = onFailure
+    input.onFailureDetail = onFailureDetail
     input.openFiles = {
         filesFor = input.pickerKey
         try {
             documents.launch(arrayOf("*/*"))
         } catch (_: RuntimeException) {
             filesFor = null
-            input.onFailure?.invoke()
+            input.fail(ChatAttachmentFailure.ReadFailed)
         }
     }
     input.openPicker = {
@@ -594,12 +627,13 @@ fun rememberChatImageInput(
             launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         } catch (_: RuntimeException) {
             pickingFor = null
-            input.onFailure?.invoke()
+            input.fail(ChatAttachmentFailure.ReadFailed)
         }
     }
     DisposableEffect(input) {
         onDispose {
             input.onFailure = null
+            input.onFailureDetail = null
             input.openPicker = null
             input.openCamera = null
             input.openFiles = null

@@ -317,7 +317,10 @@ fun DshSettingsRow(
     ) {
         if (leading != null) {
             Box(
-                modifier = Modifier.size(DshSettingsMetrics.iconSlot),
+                modifier = Modifier.defaultMinSize(
+                    minWidth = DshSettingsMetrics.iconSlot,
+                    minHeight = DshSettingsMetrics.iconSlot,
+                ),
                 contentAlignment = Alignment.Center,
             ) {
                 leading()

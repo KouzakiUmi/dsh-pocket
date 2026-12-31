@@ -109,16 +109,17 @@ private const val SANDBOX_UNAVAILABLE = "no sandbox backend is usable"
 private const val INCOMPLETE_SEARCH = "(Incomplete result: ripgrep reported an error for part of this search"
 
 internal class ToolOutput(item: ToolChatItem) {
+    private val canonical = chatToolName(item.name)
     private val raw = item.resultText
     val blocked = item.status == ToolStatus.FAILED &&
         (SANDBOX_UNAVAILABLE in raw || item.failure?.reason?.contains(SANDBOX_UNAVAILABLE) == true)
-    val incomplete = item.status == ToolStatus.SUCCEEDED && item.name in setOf("grep", "glob") &&
+    val incomplete = item.status == ToolStatus.SUCCEEDED && canonical in setOf("grep", "glob") &&
         INCOMPLETE_SEARCH in raw
     val text = if (incomplete) {
         val from = raw.indexOf(INCOMPLETE_SEARCH)
         val until = raw.indexOf(')', from)
         (raw.take(from) + if (until < 0) "" else raw.substring(until + 1)).trimEnd()
     } else raw
-    val code = item.name in setOf("bash", "pwsh", "read", "write", "edit", "str_replace_editor",
+    val code = canonical in setOf("bash", "pwsh", "read", "write", "edit", "apply_patch", "str_replace_editor",
         "read_image", "grep", "glob", "job_output", "job_kill")
 }

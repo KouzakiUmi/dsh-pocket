@@ -80,7 +80,7 @@ internal fun HiveFileTray(s: L10n, enabled: Boolean) {
                 // Tapping or scrolling a preview must not remove it. Only its close key does.
                 FilledIconButton(
                     onClick = { if (binding.valid()) binding.change(binding.files - file) }, enabled = enabled,
-                    modifier = Modifier.align(Alignment.TopEnd).size(24.dp).testTag("hive-remove-$index")
+                    modifier = Modifier.align(Alignment.TopEnd).minimumInteractiveComponentSize().size(24.dp).testTag("hive-remove-$index")
                         .semantics { contentDescription = s.hiveFilesRemove(file.name) },
                 ) { Text("×", style = MaterialTheme.typography.labelMedium) }
             }

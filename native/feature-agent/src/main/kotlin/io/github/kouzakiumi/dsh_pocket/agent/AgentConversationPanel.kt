@@ -97,7 +97,7 @@ private fun PanelActions(items: List<AgentQuickLink>, prefix: String, newEnabled
         val allowance = with(androidx.compose.ui.platform.LocalDensity.current) { (if (footer) 52.dp else 44.dp).roundToPx() }
         val stacked = items.size <= 3 && needed + allowance * items.size > constraints.maxWidth
         Row(if (stacked) Modifier.fillMaxWidth() else Modifier.align(Alignment.Center)
-            .horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(if (footer) 6.dp else 0.dp)) {
+            .preferHorizontalChild().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(if (footer) 6.dp else 0.dp)) {
             for (item in items) {
                 val enabled = item.id != "new-chat" || newEnabled
                 val tag = Modifier.testTag(prefix + item.id)

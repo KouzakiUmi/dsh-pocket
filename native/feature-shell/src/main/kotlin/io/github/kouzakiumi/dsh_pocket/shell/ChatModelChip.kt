@@ -128,12 +128,12 @@ internal fun ModelPickerButton(
     }
     val measure = rememberTextMeasurer()
     val em = with(LocalDensity.current) { 13.sp.toDp() }
-    Row(Modifier.widthIn(max = 180.dp).heightIn(min = 36.dp).testTag("chat-model-picker")
+    Row(Modifier.widthIn(max = 220.dp).heightIn(min = 36.dp).testTag("chat-model-picker")
         .semantics { contentDescription = if (pending == null) full.text else "${full.text} · ${strings.shellPending}" }
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(start = 6.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        BoxWithConstraints(Modifier.weight(1f, fill = false).padding(end = 3.dp).widthIn(max = em * 10f)) {
+        BoxWithConstraints(Modifier.weight(1f, fill = false).padding(end = 3.dp)) {
             if (maxWidth >= em * 2.5f) {
                 val label = if (effort != null && measure.measure(full, style, maxLines = 1).size.width > constraints.maxWidth)
                     AnnotatedString(name) else full
@@ -142,6 +142,8 @@ internal fun ModelPickerButton(
                     if (pending != null) Text(strings.shellPending, color = colors.tertiary,
                         style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
+            } else {
+                ChatGlyph(0xe0c4, size = 14, color = muted)
             }
         }
         ChatGlyph(0xe007, size = 16, color = muted)

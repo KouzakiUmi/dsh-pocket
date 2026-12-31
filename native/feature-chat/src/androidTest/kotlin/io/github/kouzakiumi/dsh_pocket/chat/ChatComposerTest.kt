@@ -598,6 +598,18 @@ class ChatComposerTest {
         assertEquals(listOf("voice:false", "voice:true", "release:false"), userEvents())
     }
 
+    @Test fun liveDictationShowsPartialAndStatusWhenDraftIsNotEmpty() {
+        val partial = mutableStateOf("")
+        draft.edit { replace(0, length, "existing draft") }
+        compose.setContent {
+            Composer(voice = voice(ComposerVoiceState.Listening).copy(partial = partial.value))
+        }
+        compose.onNodeWithText(labels.listening).assertIsDisplayed()
+        compose.runOnIdle { partial.value = "dictated more words" }
+        compose.onNodeWithText("dictated more words").assertIsDisplayed()
+        assertEquals("existing draft", text())
+    }
+
     @Test fun dictationOffersStopAndCancel() {
         compose.setContent { Composer(voice = voice(ComposerVoiceState.Listening)) }
         compose.onNodeWithText(labels.listening).assertExists()

@@ -50,6 +50,11 @@ internal fun NewChatPage(
         draft.field.setTextAndPlaceCursorAtEnd(text)
         focus.requestFocus()
     }
+    fun suggest(text: String) {
+        if (!current() || draft.busy) return
+        draft.field.setTextAndPlaceCursorAtEnd(mergeGuideText(draft.field.text.toString(), text))
+        focus.requestFocus()
+    }
     LaunchedEffect(draft, draft.repair, ready, host) {
         val repair = draft.repair ?: return@LaunchedEffect
         if (!ready) return@LaunchedEffect
@@ -140,9 +145,10 @@ internal fun NewChatPage(
                 subtitle = if (ready) hostLabel else strings.viewEmptyConnecting),
             strings, onOpenDrawer = drawer, onNavigateBack = memberBack, menuTag = "open-session-list",
             headerActions = hive, modelPicker = if (enabled) chooseModel else null,
+            compactModel = true,
             onCall = if (voice.showCallButton && enabled) ::beginCall else null,
         )
-        ChatWelcome(strings, ready, ::insert, Modifier.weight(1f)) {
+        ChatWelcome(strings, ready, ::suggest, Modifier.weight(1f)) {
             @Composable fun option(tag: String, icon: Int, name: String, text: String, open: () -> Unit) {
                 val workspace = tag == "new-chat-workspace"
                 val shape = if (workspace) DshThemeTokens.style.pillShape(36f) else DshShapeTokens.radiusSm
@@ -248,7 +254,7 @@ internal fun NewChatPage(
                 voice::start, voice::release, voice::stop, voice::cancel, partial = voice.partial, holdToTalk = false),
             placeholder = draft.generation?.hint(strings, images.images.isNotEmpty()),
             onPreviewKey = candidates::key, onExpand = { candidates.expanded = it },
-            focusRequester = focus, onSlashQuery = { slash = it }, footer = chooseModel.takeIf { viewport.composerOpens })
+            focusRequester = focus, onSlashQuery = { slash = it }, footer = null)
     }
     when (picker) {
         Picker.Attachments -> ChatAttachmentSheet(strings, images, includeFiles = host.acceptsGuide(), onDismiss = { picker = null },
@@ -271,8 +277,11 @@ internal fun NewChatPage(
         }
         Picker.Preset, Picker.Permission -> {
             val preset = picker == Picker.Preset
+            val choices = if (preset) draft.presets.orEmpty() else draft.permissions.orEmpty()
+            val selectedId = if (preset) draft.effectivePreset()
+                else (draft.permission ?: choices.firstOrNull { it.isDefault } ?: choices.firstOrNull())?.id
             NewChatChoiceSheet(strings, if (preset) strings.viewNewChatPresetTitle else strings.viewNewChatPermissionTitle,
-                if (preset) draft.presets.orEmpty() else draft.permissions.orEmpty(), { picker = null }) {
+                choices, selectedId, { picker = null }) {
                 if (current() && !draft.busy) {
                     if (preset) draft.preset = it else draft.permission = it
                 }
@@ -286,17 +295,31 @@ internal fun NewChatPage(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NewChatChoiceSheet(
-    strings: L10n, title: String, rows: List<NewChatChoice>, dismiss: () -> Unit, select: (NewChatChoice) -> Unit,
+    strings: L10n, title: String, rows: List<NewChatChoice>, selectedId: String?,
+    dismiss: () -> Unit, select: (NewChatChoice) -> Unit,
 ) {
     var confirm by remember(rows) { mutableStateOf<NewChatChoice?>(null) }
     DshBottomSheet(onDismissRequest = dismiss, title = title, closeContentDescription = strings.commonClose) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             rows.forEach { choice ->
+                val selected = selectedId != null && choice.id == selectedId
                 Surface(onClick = { if (choice.hold) confirm = choice else select(choice) },
-                    enabled = choice.enabled, color = MaterialTheme.colorScheme.surface) {
-                    ListItem(headlineContent = { Text(choice.title) },
+                    enabled = choice.enabled,
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        else MaterialTheme.colorScheme.surface) {
+                    ListItem(
+                        headlineContent = { Text(choice.title) },
                         supportingContent = choice.detail?.let { { Text(it) } },
-                        trailingContent = if (choice.isDefault) ({ Text(strings.viewNewChatDefault) }) else null)
+                        trailingContent = {
+                            if (selected || choice.isDefault) Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (choice.isDefault) Text(strings.viewNewChatDefault)
+                                if (selected) ChatGlyph(0xe02f, size = 16, color = MaterialTheme.colorScheme.primary)
+                            }
+                        },
+                    )
                 }
             }
         }

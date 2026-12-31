@@ -500,7 +500,7 @@ fun ChatScreen(
                     ChatTopBar(
                         onTitle = callbacks.onOpenDetails, onHive = callbacks.onHive, onCall = callbacks.onCall,
                         modelPicker = callbacks.modelPicker, headerActions = callbacks.headerActions, schedule = callbacks.schedule,
-                        compactModel = callbacks.compactHeaderModel,
+                        compactModel = callbacks.compactHeaderModel || !viewport.composerOpens,
                         state = state,
                         strings = strings,
                         onNavigateBack = callbacks.onNavigateBack?.let { back ->

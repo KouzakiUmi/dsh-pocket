@@ -206,8 +206,8 @@ private fun ReplayRow(row: ReplayEntry, s: L10n, beat: ReplayBeat, position: Dou
                         shape = DshThemeTokens.style.bubbleShape(),
                         modifier = Modifier.widthIn(max = 320.dp),
                     ) { SelectionContainer { Text(text, Modifier.padding(horizontal = 15.dp, vertical = 10.dp)) } }
-                    row.type == "reply" && complete && '!' !in text ->
-                        ChatMarkdown(text, labels = ChatMarkdownLabels.fromL10n(s))
+                    row.type == "reply" && complete ->
+                        ChatMarkdown(text.replace("![", "["), labels = ChatMarkdownLabels.fromL10n(s))
                     else -> SelectionContainer { Text(text) }
                 }
             }

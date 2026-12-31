@@ -632,7 +632,7 @@ private fun Sidebar(
             val pending = remember(rows, pendingIds) { rows.count { it.sessionId in pendingIds } }
             val unread = remember(rows, unreadIds) { rows.count { it.sessionId in unreadIds } }
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                Modifier.fillMaxWidth().preferHorizontalChild().horizontalScroll(rememberScrollState())
                     .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -866,7 +866,7 @@ private fun AgentEngineBar(
                 Spacer(Modifier.width(6.dp))
             }
             Row(
-                Modifier.weight(1f).horizontalScroll(scroll),
+                Modifier.weight(1f).preferHorizontalChild().horizontalScroll(scroll),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

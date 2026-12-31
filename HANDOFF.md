@@ -1,5 +1,11 @@
 # DSH Pocket · 当前交接
 
+## 2026-12-31 · 2.3.49 补修并重发（编译阻断 + UX 统一修复）
+
+前次 `5434c270b` 的 CI 运行 `52902849121` 因 `NativeConversations.kt:1907` 缺失 `.core.` 包名编译失败，签名与发布任务已跳过，故 `2.3.49` 尚未发布。本次在同一版本号 `2.3.49+1` 上一并修复该编译错误并落地全端 UX 审计的核心高优项（Batch 0/1/2 及 Batch 3/4 的关键 P0：统一非命令工具卡片渲染与脱敏/复制/Pretty JSON、升级全屏阅读器、8 处工具别名归一化、审批参数预览与高危确认默认不勾选、模型入口单源规则、听写实时状态条、手势冲突与展开图标、附件分类报错、Hive `sending`/`canSend` 拆分与可关闭报错条、托管模式深色模式路由与预览态清理、`ReplayPage` `'!'` 渲染修复、`PluginInventory` 多语言与英文插件分类修复、`DshHoldToConfirmDialog`/`DshSettingsRow` 组件修复），并补齐/更新对应回归测试。
+
+手机只做轻量检查（导入/括号/diff 校验、发布说明核对、Python 工具单测）；全部 Kotlin/Android/Flutter 编译、单测、模拟器设备测试、签名与正式 Release 产物均**待 CI 验证**。其余审计项（设置多页 `BackHandler`/草稿防丢、「全部功能」回流陷阱、`ConversationDetails` 切页卸载、`SessionLibrary` 弹窗重置、终端按键栏/直输模式、工作区备份与 SSH/手机控制表单保护）继续留待后续批次跟进。
+
 ## 2026-12-31 · 2.3.49 发布交接（主题、壁纸与页面切换）
 
 `ux246-mat49` 已完成审查并修复 5 项问题（共享视频壁纸生命周期不再被栈内已覆盖聊天页阻塞、视频失败重试标记随设置同步清除避免覆盖新配置、`LocalDshBackdropOverlay` 回调稳定化、`WallpaperBackdropStateTest` 补齐并接入 `tooling/check_native_results.py`、`NativeChatDeviceTest` 改为读取 Activity 语言配置），已合入本地 `main`（`e9a8ee794`），临时工作树与本地分支已清理。版本升至 `2.3.49+1`，已更新 `RELEASE_NOTES.md` 并推送 `origin/main` 触发构建发布。

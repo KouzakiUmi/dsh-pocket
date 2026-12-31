@@ -1836,6 +1836,42 @@ class ChatTimelineTest {
         }
     }
 
+    @Test fun nonCommandToolUsesFormattedMaskedCardAndExpandedThinkingSurvivesStreamEnd() {
+        val s = L10n.forTag("en")
+        val secret = "sk-" + "12345678".repeat(4)
+        var streaming by mutableStateOf(true)
+        val mcp = ToolChatItem(
+            "docs",
+            "mcp__docs__lookup",
+            """{"topic":"themes","token":"$secret"}""",
+            ToolStatus.SUCCEEDED,
+            resultParts = listOf(TextPart("""{"ok":true,"token":"$secret"}""")),
+        )
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(
+                    items = listOf(
+                        AssistantChatItem("a1", "done", "thought line", seq = 1, streaming = streaming),
+                        mcp,
+                    ),
+                    labels = buildChatTimelineLabels(s),
+                )
+            }
+        }
+        rule.onNodeWithTag("chat_item-a1-thinking").performClick()
+        rule.onNodeWithText("thought line").assertIsDisplayed()
+        rule.runOnIdle { streaming = false }
+        rule.onNodeWithText("thought line").assertIsDisplayed()
+
+        rule.onNodeWithTag("chat_item-tdocs-tool").performClick()
+        rule.onNodeWithText(s.activityStepArguments).assertExists()
+        rule.onNodeWithText(s.activityStepResult).assertExists()
+        rule.onNodeWithContentDescription(s.commonCopy + " · " + s.activityStepArguments).assertExists()
+        rule.onNodeWithContentDescription(s.commonCopy + " · " + s.activityStepResult).assertExists()
+        rule.onNodeWithText(secret, substring = true).assertDoesNotExist()
+        rule.onNodeWithText(chatMaskedText(secret), substring = true).assertExists()
+    }
+
     @Test fun multiFileChangeCardStartsCollapsedEvenForSmallFileCounts() {
         val rows = (1..3).map { ChatFileChange("edit-$it.kt", 1, 1, false, false) }
         rule.setContent {

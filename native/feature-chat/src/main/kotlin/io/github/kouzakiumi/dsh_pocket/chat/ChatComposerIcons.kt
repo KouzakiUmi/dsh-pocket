@@ -20,6 +20,21 @@ internal object ChatComposerIcons {
         }
     }
 
+    val Expand: ImageVector by lazy {
+        stroked("ChatExpand") {
+            moveTo(14f, 4f)
+            lineTo(20f, 4f)
+            lineTo(20f, 10f)
+            moveTo(20f, 4f)
+            lineTo(13f, 11f)
+            moveTo(10f, 20f)
+            lineTo(4f, 20f)
+            lineTo(4f, 14f)
+            moveTo(4f, 20f)
+            lineTo(11f, 13f)
+        }
+    }
+
     val Done: ImageVector by lazy {
         stroked("ChatDone") {
             moveTo(4f, 12f)

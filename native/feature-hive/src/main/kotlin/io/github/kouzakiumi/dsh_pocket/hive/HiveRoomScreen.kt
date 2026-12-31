@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -76,6 +77,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshBackdropOverlay
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveRecipientKey
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveEverybody
@@ -119,6 +121,7 @@ data class HiveRoomScreenState(
     val error: String? = null,
     val messageDraft: String = "",
     val sending: Boolean = false,
+    val canSend: Boolean = true,
     val recipient: String? = null,
     val inactiveAsks: Set<HiveAskKey> = emptySet(),
     val inactiveTasks: Set<String> = emptySet(),
@@ -144,6 +147,7 @@ data class HiveRoomCallbacks(
     val onAddTask: ((String) -> Unit)? = null,
     val onAssign: ((String, String) -> Unit)? = null,
     val onRetry: (() -> Unit)? = null,
+    val onDismissError: (() -> Unit)? = null,
     val onBack: (() -> Unit)? = null,
     val onManageMember: ((roomId: String, seatId: String) -> Unit)? = null,
     val onClearRecipient: ((roomId: String) -> Unit)? = null,
@@ -343,6 +347,11 @@ fun HiveRoomScreen(
                             Text(text = strings.commonRetry, color = colors.error)
                         }
                     }
+                    if (callbacks.onDismissError != null) {
+                        IconButton(onClick = { currentCallbacks.onDismissError?.invoke() }) {
+                            Icon(DshIcons.Close, strings.commonClose, tint = colors.error)
+                        }
+                    }
                 }
             }
         }
@@ -398,7 +407,7 @@ private fun HiveRoomComposer(
     room: String, view: HiveRoomView?, state: HiveRoomScreenState, callbacks: HiveRoomCallbacks, s: L10n,
 ) {
     val files = LocalHiveFiles.current
-    val ready = !state.sending && (state.messageDraft.isNotBlank() || !files?.files.isNullOrEmpty())
+    val ready = state.canSend && !state.sending && (state.messageDraft.isNotBlank() || !files?.files.isNullOrEmpty())
     // A local function reference compares equal across edits. The shared key remembers
     // its callback, so give both IME and touch a lambda bound to the current draft.
     val send: () -> Unit = { if (ready) callbacks.onSendMessage?.invoke(room, state.messageDraft) }
@@ -441,7 +450,7 @@ private fun HiveRoomComposer(
                     onValueChange = { text -> callbacks.onMessageDraftChange(room, text) },
                     minLines = 1, maxLines = 5,
                     textStyle = typed.copy(color = colors.onSurface),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { send() }),
                     cursorBrush = SolidColor(colors.primary),
                     modifier = Modifier.weight(1f).preferHorizontalChild()

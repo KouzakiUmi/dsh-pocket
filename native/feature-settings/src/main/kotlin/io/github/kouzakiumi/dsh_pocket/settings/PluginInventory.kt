@@ -68,13 +68,8 @@ internal fun PluginInventory.groups(s: L10n, query: String): Pair<List<Pair<Stri
     return groups to system
 }
 
-private val chinese = Regex("[\\u3400-\\u9fff]")
-private fun LocalizedPluginText?.inventoryName(): String? {
-    val texts = this?.values ?: return null
-    return texts.entries.firstOrNull { (tag, value) ->
-        (tag == "zh" || tag.startsWith("zh-")) && value.isNotBlank()
-    }?.value?.trim() ?: texts[""]?.trim()?.takeIf(chinese::containsMatchIn)
-}
+private fun LocalizedPluginText?.inventoryName(localeTag: String): String? =
+    this?.resolve(localeTag)?.trim()?.takeIf { it.isNotEmpty() }
 
 private val prefixes = listOf("cordis:", "cordis-plugin-", "dsh-host-", "dsh-client-", "dsh-")
 private fun shortModule(raw: String): String {
@@ -119,7 +114,7 @@ internal fun inventoryOf(
         val entryId = row.field("entryId")
         val ownerId = if (preset) entryId?.let { "include:$it" } else entryId
         val owner = ownerId?.let(byEntry::get) ?: byModule[module]
-        val title = entry.meta?.title.inventoryName()
+        val title = entry.meta?.title.inventoryName(s.locale.tag)
         val status = when {
             entry.fiberPhase == "failed" -> ComponentState.Failed
             preset && row.field("enabled") == "conditional" -> ComponentState.Conditional
@@ -130,7 +125,7 @@ internal fun inventoryOf(
             else -> ComponentState.Idle
         }
         return InventoryComponent(
-            entryId ?: module, module, title ?: shortModule(module), entry.meta?.description.inventoryName(),
+            entryId ?: module, module, title ?: shortModule(module), entry.meta?.description.inventoryName(s.locale.tag),
             title == null, status, owner?.sourceLabel(s) ?: s.stateConfigFile.takeIf { configEntryId.matches(ownerId.orEmpty()) },
             owner?.version, row.field("condition"), entry.meta?.error,
             if (!preset && !entry.enabled) provided[module].orEmpty() else emptyList(),

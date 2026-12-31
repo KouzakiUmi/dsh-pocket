@@ -1,5 +1,14 @@
 # Agent 与 Go 插件体验跟踪
 
+## 2026-12-31 · UX 审计修复合并进 2.3.49（待 CI 验证）
+
+- `5434c270b` 的 CI `52902849121` 因 `NativeConversations.kt` 中 `androidx.compose.animation.MutableTransitionState` 漏写 `.core.` 编译失败（未发布）。本次随 `2.3.49+1` 一并修复并合入以下高优 UX 改动：
+  - **Batch 1（工具调用渲染与时间线）**：抽出 `formatToolArguments`、`prettyJsonPayload`、`ToolSectionCard`，所有非命令工具参数/结果/原文统一接入壁纸底衬卡片、复制、脱敏与 Pretty JSON；`LongMessageReader` 补齐行字数摘要、首尾跳转、复制全文、统一选区与 `SecureOn`；8 处工具别名归一化及 `apply_patch`/MCP 服务名摘要；审批卡全参数预览与单选可取消；`ProcessCard` 展开态不再随流结束合拢；并行工具 shimmer 与失败/拒绝态着色、非终端报错去重脱敏。
+  - **Batch 2（主聊天与 Hive 高频交互）**：修复横屏/分屏模型入口消失与新对话页重复按钮、模型胶囊/渠道省略/推理条 `0.72f` 缩放下限/Agent 模型加载态；新增语音听写最多 3 行实时状态条（草稿非空也可见）；DSH「本次对话全部允许」默认不勾选「不再提示」并危险色化；补齐输入框/横向滚动条 `.preferHorizontalChild()`、`+` 长按展开图标、发送长按无障碍提示；附件分类报错与欢迎页建议语合并、新对话选中态高亮；Hive `sending`/`canSend` 拆分、错误条关闭键、审批卡壁纸材质与 48dp 热区。
+  - **Batch 3/4 关键 P0**：托管模式 `ShellPage.Theme` 指向新版外观页且旧页返回/保存清 `preview`；`ReplayPage` 移除 `'!'` 禁用 Markdown 的限制（仅屏蔽 `![`）；`PluginInventory` 按当前 locale 解析且英文插件不再误归系统组件；`DshHoldToConfirmDialog` 支持正文滚动与 48dp/2 行按钮，`DshSettingsRow` 改用 `defaultMinSize` 不再压扁大磁贴/头像。
+  - **回归测试**：更新 `ChatRequestCardTest`、`PluginInventoryTest`，并在 `ChatTimelineModelTest`、`ChatRequestStateTest`、`ChatTimelineTest`、`ChatComposerTest` 补齐用例。全部原生编译、单测、设备测试与签名发布均**待 CI 验证**。
+- **后续批次待办**：`AllFeaturesPage` 返回流阻断、4s 归档切引擎冲突、`ConversationDetails` 切页卸载、`SessionLibrary` 弹窗随刷新消失、设置子页 `BackHandler` 与编辑防丢、主题工坊 JPEG/Redo/工具栏标签/多语言、终端按键栏/直输模式/选字手柄、工作区备份返回拦截、SSH/手机控制表单保护及 Agent/子代理/Hive 时间线能力对齐。
+
 ## 2026-12-31 · 主题、壁纸和页面切换（已合入 2.3.49，待 CI 验证）
 
 - 以极夜终端配壁纸为样例，调整会话标题栏、按钮、药丸、时间线、行内代码和输入框的材质、透明度及阴影，覆盖 Agent 和蜂群共用入口。主题编辑器改用真实聊天组件预览，支持临时切换当前壁纸、深浅色和新会话，提供全屏预览。窗口坐标绘制背景以避免壁纸随菜单滑入。
