@@ -1,11 +1,10 @@
 # Agent 与 Go 插件体验跟踪
 
-## 2026-12-31 · 主题、壁纸和页面切换（ux246/mat49，继续中）
+## 2026-12-31 · 主题、壁纸和页面切换（已合入 2.3.49，待 CI 验证）
 
 - 以极夜终端配壁纸为样例，调整会话标题栏、按钮、药丸、时间线、行内代码和输入框的材质、透明度及阴影，覆盖 Agent 和蜂群共用入口。主题编辑器改用真实聊天组件预览，支持临时切换当前壁纸、深浅色和新会话，提供全屏预览。窗口坐标绘制背景以避免壁纸随菜单滑入。
-- Windows 隔离模拟器 Android 11、17 的中间构建已检查纯色背景采样、预览保存、设置页进退和返回滑至 42% 后取消。主入口抽测 Android 17 为 7/7，Android 11 为 5/7，NativeChatDeviceTest 的 hostPillShowsHiveAgentChoiceAndManagementBeforeRemoteDirectory 和 drawerSettingsReturnsToTheConversationWithBothBackControls 均找不到英文 Back 节点，待核验语言、导航和实际按钮。尚无本轮真机结论。
-- 恢复时检查最后一批深色气泡配色、选图后的预览切换、撤销和材质调节项（尚未重新编译）。核查视频壁纸的页面生命周期，避免返回手势取消、能力菜单覆盖时提前播放，确保解码失败后下次进入可以恢复。用正常构建复验。手机只做轻量检查，重型验证交给 CI。最终版本待 CI 验证。
-- 2026-12-31 继续处理（独立工作树，手机只做轻量检查，未运行编译、单测或设备测试，未推送）：`StudioEditorBody` 的预览选项改为可空后再 `remember`，滑块结束回调改为 lambda；`NativeChatDeviceTest` 三项返回按钮按当前应用语言取 `commonBack`；共享壁纸记录层按页面生命周期恢复与能力页覆盖（含退出动画）暂停播放，离开页面时恢复失败降级的视频以便下次进入重试；新增 `WallpaperBackdropStateTest`。以上均待 Windows 正常构建编译与模拟器复验，最终由 CI 验证，真机无结论。
+- Windows 隔离模拟器 Android 11、17 的中间构建已检查纯色背景采样、预览保存、设置页进退和返回滑至 42% 后取消。主入口抽测 Android 17 为 7/7，Android 11 为 5/7，NativeChatDeviceTest 的 hostPillShowsHiveAgentChoiceAndManagementBeforeRemoteDirectory 和 drawerSettingsReturnsToTheConversationWithBothBackControls 均找不到英文 Back 节点，已改为按当前应用语言取 `commonBack`（Activity 配置）。尚无本轮真机结论。
+- 2026-12-31 审查修复并合入 `main`（`e9a8ee794`），随 `2.3.49` 推送发布：移除全局 `coverCount` 改由未覆盖页面各自挂载 `LifecycleResumeEffect` 避免栈内聊天页阻塞蜂群/Agent 视频壁纸播放；`WallpaperBackdropState.sync` 与精确相等校验避免失败重试覆盖新设置；`FixedPageBackdrops` 稳定 `LocalDshBackdropOverlay` 引用减少整树重组；补齐 `WallpaperBackdropStateTest` 并接入 `tooling/check_native_results.py`；清理 `ux246-mat49` 工作树与本地分支。手机只做轻量检查，全部编译、单测、模拟器设备测试、签名及发布均**待 CI 验证**，真机无结论。
 
 2026-12-29。用户希望边使用边改进，主代理负责集成、复查和后续跟进。手机只做轻量检查，重型验证交给 CI。单测、模拟主机、隔离模拟器和用户真实账号的结果分开记录。未获授权不发布，不清空设备数据，不删除用户的 CLI 历史。
 

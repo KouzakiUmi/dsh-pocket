@@ -1,5 +1,11 @@
 # DSH Pocket · 当前交接
 
+## 2026-12-31 · 2.3.49 发布交接（主题、壁纸与页面切换）
+
+`ux246-mat49` 已完成审查并修复 5 项问题（共享视频壁纸生命周期不再被栈内已覆盖聊天页阻塞、视频失败重试标记随设置同步清除避免覆盖新配置、`LocalDshBackdropOverlay` 回调稳定化、`WallpaperBackdropStateTest` 补齐并接入 `tooling/check_native_results.py`、`NativeChatDeviceTest` 改为读取 Activity 语言配置），已合入本地 `main`（`e9a8ee794`），临时工作树与本地分支已清理。版本升至 `2.3.49+1`，已更新 `RELEASE_NOTES.md` 并推送 `origin/main` 触发构建发布。
+
+手机只做轻量检查（`git diff --check`、发布说明与版本号核对、Python 工具单测）；全部 Kotlin/Android/Flutter 编译、单测、模拟器设备测试、签名与正式 Release 产物均**待 CI 验证**（以对应推送提交的 GitHub Actions 工作流为准）。尚无真机结论。
+
 ## 2026-12-31 · 主题和壁纸继续（ux246/mat49）
 
 在独立工作树 `.agents/worktrees/ux246-mat49`（分支 `ux246-mat49`，基线 `79d6c0b8f`）继续。手机只做轻量检查，未运行编译、单测或设备测试，重型验证交给 CI。未推送、未合入 main。
