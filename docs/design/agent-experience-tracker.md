@@ -1,5 +1,12 @@
 # Agent 与 Go 插件体验跟踪
 
+## 2027-01-01 · 本地 main a7ec6b577c，Run 53035735796 待 CI 验证
+
+- `verify` 因 `675cf4f077` 修改 `sdk/plugin-kit` messages 与 view schema 后未同步 `app/assets/skills/dsh-go-plugin` 产物而失败；`3ef87f9bc0` 已同步 `kit-lib-messages.json` 与 `kit-schema-view.schema.json`，本地 `sync-skill.mjs --check` 退出码为 0。
+- `settings-ui (settings)` 在下载 `emulator-linux_x64-169` 时遇到损坏压缩包，属于基础设施偶发；`smoke` 的 83 项中仅重命名用例在 `NativeChatDeviceTest.kt:1257` 失败，`chat`、`platform` 与 `build` 成功，其余后续任务因验证失败跳过。
+- `0d3cd943ed` 合入 Worker `task_0d63ab2015ee` 的 smoke 加固：`WorkspaceCalls` 提供 workspace 请求记录、pending/consumed/replies/heldRename 诊断与清理断言；重命名 404 确定性挂起并校验双 confirm 禁用及重试语义；搜索往返等待稳定状态并保留列表滚动位置。
+- 新增 `WorkspaceCallsTest` 两个清理与迟到请求回归用例，smoke 预期由 83 项增至 85 项；本轮未改生产代码，手机未运行 Kotlin/Android 编译或设备测试，全部待 CI 验证。下一轮重点复核 verify、settings、smoke 及随后 `sign`/`release`/`sidecar` 资产。
+
 ## 2027-01-01 · 本地 main f080975f30，待 CI 验证
 
 - [Run 52963881564](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52963881564) 的 5 项失败已由 `cb1d226567` 修复：工具与审批 JSON 统一使用 `kotlinx.serialization` 两空格缩进，拆分并修正 `ChatRequestStateTest`/`ChatTimelineModelTest`；`ChatTimelineTest` 分别验证自动折叠、手动展开与参数/结果两处脱敏；`AgentScreenTest` 改用 `MemberCarrier` 的 watch 快照并等待 Tasks 节点。
