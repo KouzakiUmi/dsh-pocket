@@ -28,6 +28,25 @@
 
 Windows 隔离模型、Pi 1.10.0 和 pi-acp 0.0.36 已对照命令、错误、选择题和模型参数。Windows 上运行的 Android 11 模拟器通过提问与命令 3 项、消息回执和主聊天 10 项、引擎与提供商设置 28 项。启用旧上传偏好的临时配置经 RC2 两种启动覆盖层，正常请求、标题和模拟 400 只观察到本机模型地址，手动日志下载组件仍启用。实际 DeepSeek 适配器的模拟请求未带会话日志、插件清单和追踪头。设备端真实账户、全体第三方扩展与云端模型不在本次隔离测试范围内。未更改真实账号与会话。
 
+### 上游同步评估（upstream/main · 8f17d2cd32）
+
+当前上游同步点已从 `8d197d8a9f` 更新为 `8f17d2cd32`（新增 `f23b35dda1`、`ec90b5c829`、`8f17d2cd32`）。手机只做轻量检查，重型验证交给 CI；本轮仅精确移植同源 10 文件，未推送、发布或安装。
+
+- **已移植（`f23b35dda1` 同源 10 文件）**：
+  - `runtime/session-deletion/core.mjs`、`runtime/tests/session-deletion-core.test.mjs`：Android Direct 硬链接被拒（`EACCES`/`EPERM`）时，确认目标缺失后改用同目录 `rename` 发布 marker；拒绝删除的 blocker 携带 `subagent`、`schedule`、`goal`。
+  - `runtime/direct/dns.mjs`、`runtime/direct/proot-dns.mjs`、`runtime/tests/direct/dns.test.mjs`：PRoot 绑定挂载漏目录事件时，查缓存前按 `IFACE_CACHE_TTL_MS` TTL 按需检查 `resolv.conf` 变更并刷新解析器与缓存。
+  - `runtime/media/dsh-media/src/budget.js`：预留费用审批说明补充本次请求的生成详情（数量、视频时长/分辨率/尺寸/宽高比/质量）。
+  - `sdk/plugin-kit/bin/preview.mjs`、`sdk/plugin-kit/lib/messages.json`、`sdk/plugin-kit/schema/view.schema.json`、`sdk/plugin-kit/test/preview.test.js`：preview 区分启动失败与部分渲染（未生成任何 PNG 时提示等待并发 Flutter 测试并用新 `--out` 目录重试，Windows 非 ASCII 路径追加 `shaderc` 提示）；`messages.json` 补齐 `plot`/`quiz`/`replyForm` 及提交状态中英文文案与参数；`view.schema.json` 更新描述区分插件组件目录与聊天实时 `dsh-ui` 卡片目录。
+- **未移植项与原因**：
+  - 7 个同源 `runtime/patches` 补丁（`dsh-session-query.diff`、`dsh-session-query-sqlite.diff`、`dsh-session-projection-cache.diff`、`dsh-session-turn-outline.diff`、`dsh-subprocess-local.diff`、`dsh-system-prompt.diff`、`ohos/dsh-attachment-local.diff`）：本地 `pins.json` 覆盖 `0.3.0-rc.1..0.4.0-rc.2`，改补丁后必须用真实 DSH rc.1/rc.2 前缀重新执行 `patch-dsh --record` 重录 pins，暂缓。
+  - `runtime/agent-host`、`runtime/bridge`、`app/lib`、`app/android`、`packages/dsh_*` 等目录分叉大，不整树覆盖，后续按模块/符号评估。
+  - `runtime/session-deletion/generate.py`、`runtime/tests/session-deletion-route.test.mjs`、`runtime/media/dsh-media/src/media-engine.js`、`stream-staging.js` 及对应测试（`completed-video-errors`/`media-v2`/`stream-staging` 与 fixture）、`sdk/plugin-kit` 其余 `lib`/`bridge`/`check`/`effects`/`testing`/`schema`/`types`/`skill` 文件及 `testing.test.js`：本地已分叉，未覆盖。
+  - `runtime/tests/direct-runtime-pty.test.mjs` 及 `runtime/tests/direct/{launch-stop-probe/RuntimeController.kt.in,cleanup-probe/AndroidOs.kt}`：虽同源但属于与本地无关的 Linux scope containment/启动探针，未移植。
+  - `ec90b5c829` 与 `8f17d2cd32`：上游 CI/工具链优化，本地不适用。
+- **本轮验证记录**：
+  - 已通过（本机轻量检查）：8 个改动 `.mjs`/`.js` 文件 `node --check`、2 个 `.json` 解析、`git diff --check`；`node --test sdk/plugin-kit/test/preview.test.js` 8/8 通过；`node --test runtime/tests/direct/dns.test.mjs` 19/20 通过（含新增 PRoot TTL 复检用例）；`node --test runtime/tests/session-deletion-core.test.mjs` 4/32 通过（含新增既有 marker 保护与 `subagent`/`schedule` blocker 断言）。
+  - 待 CI 验证：`dns.test.mjs` 1 项 `proot-dns.mjs` `--import` 绝对盘符路径在 Windows 触发 `ERR_UNSUPPORTED_ESM_URL_SCHEME`，`session-deletion-core.test.mjs` 28 项在 Windows 触发目录 `fsync`（27 项）与 `symlink`（1 项）`EPERM`，以及未在本机执行的 Gradle/Flutter/全量回归，均交 Linux CI 验证。
+
 ## 验收清单
 
 | 优先级 | 用户动作和期望 | 负责人、来源和待验范围 |
@@ -52,7 +71,7 @@ Windows 隔离模型、Pi 1.10.0 和 pi-acp 0.0.36 已对照命令、错误、�
 
 ## 基线
 
-同步前本地 main 为 0a45c9518f，快进至 origin/main 的 89f3207d93。upstream/main 为 8d197d8a9f，运行环境修补已移植于 2c7e7e3adc。已查全部分支、工作树和相关符号、测试历史。原有 pocket-hive-disable 工作树的 Hive 改动及 pocket-release-220 未跟踪日志原样保留。设备复核按实际版本记。
+同步前本地 main 为 0a45c9518f，快进至 origin/main 的 89f3207d93；原 upstream/main 基线为 8d197d8a9f（运行环境修补已移植于 2c7e7e3adc），当前上游同步点已更新为 `8f17d2cd32`（详见上方「上游同步评估」）。已查全部分支、工作树和相关符号、测试历史。原有 pocket-hive-disable 工作树的 Hive 改动及 pocket-release-220 未跟踪日志原样保留。设备复核按实际版本记。
 
 ## 分批验收记录
 
