@@ -1,5 +1,14 @@
 # DSH Pocket · 当前交接
 
+## 2027-01-01 · 本地 main a7ec6b577c 修复 verify 并加固 smoke 测试，待 CI 验证
+
+本地 `main` 代码提交 `a7ec6b577c` 相对 `origin/main`（`9dd9c6782d`）领先 4 个代码提交（另含本次文档提交），尚未推送、发布或安装。包含 `3ef87f9bc0` 的 verify 技能产物同步修复，以及 `0d3cd943ed` 的 smoke 测试加固。
+
+- [Run 53035735796](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53035735796)（head `9dd9c6782d`）中，`verify` 在 `sdk/plugin-kit/test/skill.test.js:11` 发现 `app/assets/skills/dsh-go-plugin` 过期：`675cf4f077` 修改 `sdk/plugin-kit` 的 messages 与 view schema 后未同步 Flutter 技能产物；`3ef87f9bc0` 已同步 `kit-lib-messages.json`（+45 行）和 `kit-schema-view.schema.json`，本地 `node sdk/plugin-kit/scripts/sync-skill.mjs --check` 退出码为 0。`settings-ui (settings)` 是 Android Emulator SDK 下载损坏（`emulator-linux_x64-169`，`unknown archive`）的基础设施偶发，约 15 秒失败且未执行测试。
+- 同一 Run 的 `settings-ui (smoke)` 83 项中仅 `rejectedTitleStaysEditableAndAnAcknowledgedRenameRetriesOnlyTheList` 在 `NativeChatDeviceTest.kt:1257` 因 `assertTrue(workspaceCalls.isEmpty())` 失败；上一次 [Run 53026054698](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53026054698)（`e77d24ed3c`）smoke 失败的是 `catalogueSearchBackKeepsTheListButChoosingTheCurrentChatRevealsItsDraft`（`NativeChatDeviceTest.kt:1993` 超时）。`chat`、`platform`、`build` 成功，`android-tests`、`native-package`、`sign`、`release`、`sidecar` 因验证失败跳过。
+- `0d3cd943ed` 合入 Worker `task_0d63ab2015ee` 的 smoke 加固（仅 `NativeChatDeviceTest.kt`，+167/-28，未改生产代码）：`WorkspaceCalls` 提供 workspace 请求记录、pending/consumed/replies/heldRename 诊断与清理断言；重命名 404 确定性挂起并校验双 confirm 禁用及重试语义；搜索往返等待稳定状态并保留列表滚动位置；新增 `WorkspaceCallsTest` 两个清理与迟到请求回归用例，smoke 预期由 83 项增至 85 项。已知非阻塞文案瑕疵：`NativeChatDeviceTest.kt:2022` 断言消息写“Catalogue returned to the top after search”，实际断言保持滚动位置。
+- 手机只做轻量检查，未运行 Kotlin/Android 编译或设备测试，全部**待 CI 验证**。下一轮推送本地 `main` 触发全新 Run，重点复核 verify、settings、smoke（含新增两用例）及随后 `sign`/`release`/`sidecar` 与最新 Release 资产。
+
 ## 2027-01-01 · 本地 main f080975f30 合并低余额、目录鉴权与 2.3.49 修复，待 CI 验证
 
 本地 `main` 已合并 Worker 任务 `task_9340161e9d9d` 的 6 个 Kotlin 文件改动（+153/-17），以及上游同源同步的 11 个文件；代码提交 `f080975f30` 相对 `origin/main`（`e77d24ed3c`）领先 4 个提交（另含本次文档提交），尚未推送、发布或安装。
