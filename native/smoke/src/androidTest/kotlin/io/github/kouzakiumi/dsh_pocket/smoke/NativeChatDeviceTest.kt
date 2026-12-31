@@ -34,6 +34,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import io.github.kouzakiumi.dsh_pocket.shell.NativeShellBackgroundService
 import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -119,8 +120,7 @@ class NativeChatDeviceTest {
     private val eventStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
     private val followStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
     private val workspaceStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
-    private val workspaceCalls = LinkedBlockingQueue<Pair<String, JSONObject>>()
-    private val workspaceReplies = LinkedBlockingQueue<JSONObject>()
+    private val workspaceCalls = WorkspaceCalls()
     // The default fixture snapshot is empty. A recheck can include the prompt in the baseline.
     private var followSeq = 0
     private val controlStreams = LinkedBlockingQueue<String>()
@@ -282,7 +282,7 @@ class NativeChatDeviceTest {
         agents: AgentPickerHost? = null,
         childLineage: Boolean = false,
         exercise: (Int) -> Unit,
-    ) {
+    ) = workspaceCalls.use {
         val app = compose.activity.application
         check(app.packageName == "io.github.kouzakiumi.dsh_pocket.smoke")
         val prefs = app.getSharedPreferences("FlutterSharedPreferences", 0)
@@ -538,11 +538,11 @@ class NativeChatDeviceTest {
                             JSONObject()
                         }
                         else -> {
-                            if (request.method != "POST" || path == null ||
+                            val httpMethod = request.method
+                            if (httpMethod != "POST" || path == null ||
                                 (path != "/api/directoryPicker/list" && path != "/api/session/rename" && !path.startsWith("/api/workspace/"))
                             ) return MockResponse().setResponseCode(404)
-                            workspaceCalls.add(path to rpc)
-                            workspaceReplies.poll() ?: return MockResponse().setResponseCode(404)
+                            workspaceCalls.record(path, httpMethod, rpc) ?: return MockResponse().setResponseCode(404)
                         }
                     }
                     return MockResponse().setBody(JSONObject().put("type", "server-response")
@@ -570,8 +570,6 @@ class NativeChatDeviceTest {
             assertTrue(decisions.isEmpty())
             assertTrue(claims.isEmpty())
             assertTrue(replies.isEmpty())
-            assertTrue(workspaceCalls.isEmpty())
-            assertTrue(workspaceReplies.isEmpty())
             assertTrue(draftCreates.isEmpty())
         }
     }
@@ -591,13 +589,20 @@ class NativeChatDeviceTest {
         return compose.onNodeWithTag(tag)
     }
 
+    private fun takeWorkspaceArgs(method: String): JSONObject {
+        try {
+            compose.waitUntil(10_000) { !workspaceCalls.isEmpty() }
+        } catch (timeout: ComposeTimeoutException) {
+            throw AssertionError("Waiting for $method: $workspaceCalls", timeout)
+        }
+        return workspaceCalls.expectArgs(method)
+    }
+
     private fun workspaceRpc(tag: String, method: String, reply: JSONObject): JSONObject {
-        workspaceReplies.add(reply)
-        enabledNode(tag).performClick()
-        val (path, rpc) = take(workspaceCalls)
-        assertEquals("/api/$method", path)
-        assertEquals(method, rpc.getString("method"))
-        return rpc.getJSONObject("payload").getJSONObject("args")
+        val button = enabledNode(tag)
+        workspaceCalls.queueReply(method, reply)
+        button.performClick()
+        return takeWorkspaceArgs(method)
     }
 
     private fun writeWorkspace(tag: String, method: String, reply: JSONObject, vararg fields: Pair<String, String>) {
@@ -1242,34 +1247,54 @@ class NativeChatDeviceTest {
     }
 
     @Test fun rejectedTitleStaysEditableAndAnAcknowledgedRenameRetriesOnlyTheList() = withMainChat(1) {
+        fun assertRename(args: JSONObject, title: String) {
+            val request = args.optJSONObject("request")
+            val trace = workspaceCalls.toString()
+            assertEquals(trace, "main", request?.optString("sessionId"))
+            assertEquals(trace, title, request?.optString("title"))
+        }
         workspacePublisher()
         node("composer-field").performTextReplacement("still my draft")
         node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
         node("home-session-main").performSemanticsAction(SemanticsActions.OnLongClick)
         enabledNode("home-rename").performClick()
-        node("session-title").performTextReplacement("Saved title")
+        node("session-title").performTextReplacement("Rejected title")
         val confirm = checkNotNull(enabledNode("session-rename").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-        // With no queued reply the fixture refuses this one write.
-        compose.runOnIdle { confirm(); confirm() }
-        assertEquals("/api/session/rename", take(workspaceCalls).first)
+        // Keep the first HTTP 404 in flight through both callbacks and the saving frame.
+        val release = workspaceCalls.holdRenameRejection()
+        try {
+            compose.runOnIdle { confirm(); confirm() }
+            assertRename(takeWorkspaceArgs("session/rename"), "Rejected title")
+            node("session-rename").assertIsNotEnabled()
+            node("session-title").assertIsNotEnabled()
+            workspaceCalls.assertDrained("while double confirm is in flight")
+        } finally {
+            release.countDown()
+        }
         node("session-edit-error").assertExists()
-        node("session-title").assert(hasText("Saved title")).assertIsEnabled()
-        assertTrue(workspaceCalls.isEmpty())
+        enabledNode("session-rename").assertIsEnabled()
+        node("session-title").assert(hasText("Rejected title")).assertIsEnabled()
+        workspaceCalls.assertDrained("after rejected double confirm")
+        // A delayed replay of the rejected payload must not satisfy the next intentional write.
+        node("session-title").performTextReplacement("Saved title")
+        compose.waitUntil(10_000) { gone("session-edit-error") }
         val reads = listRequests.get()
         listStatus.set(503)
         val saved = workspaceRpc("session-rename", "session/rename", JSONObject().put("title", "Saved title"))
-            .getJSONObject("request")
-        assertEquals("main", saved.getString("sessionId"))
-        assertEquals("Saved title", saved.getString("title"))
+        assertRename(saved, "Saved title")
         compose.waitUntil(10_000) { gone("session-cancel") && listRequests.get() > reads }
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntil(10_000) { gone("home-sidebar") }
         node("directory-retry").assertIsEnabled()
+        workspaceCalls.assertDrained("after acknowledged rename and failed list")
+        val beforeRetry = listRequests.get()
         listStatus.set(200)
         node("directory-retry").performClick()
+        compose.waitUntil(10_000) { listRequests.get() > beforeRetry && gone("directory-retry") }
         node("directory-ready").assertExists()
         compose.runOnIdle { confirm() }
-        assertTrue(workspaceCalls.isEmpty())
+        compose.waitForIdle()
+        workspaceCalls.assertDrained("after list retry and stale confirm")
         node("composer-field").assert(hasText("still my draft"))
         assertWorkspaceChatUnchanged()
     }
@@ -1982,15 +2007,34 @@ class NativeChatDeviceTest {
     }
 
     @Test fun catalogueSearchBackKeepsTheListButChoosingTheCurrentChatRevealsItsDraft() = withMainChat(3) {
+        fun openSearch(wasScrolled: Boolean = false): Boolean {
+            val catalogue = compose.onNodeWithTag("all-features")
+            val list = compose.onNodeWithTag("feature-list")
+            val search = compose.onNodeWithTag("feature-search")
+            fun isScrolled(): Boolean {
+                val range = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+                return compose.runOnIdle { range.value() > 0f }
+            }
+            compose.waitUntil(15_000) {
+                gone("session-library") && catalogue.isDisplayed() && list.isDisplayed()
+            }
+            // Check before scrolling: the IME can change which rows are composed on return.
+            if (wasScrolled) assertTrue("Catalogue returned to the top after search", isScrolled())
+            if (gone("feature-search")) list.performScrollToNode(hasTestTag("feature-search"))
+            search.performScrollTo()
+            compose.waitUntil(10_000) { search.isDisplayed() }
+            val scrolled = isScrolled()
+            search.assertIsDisplayed().assertIsEnabled().performClick()
+            compose.waitUntil(10_000) { gone("all-features") && compose.onNodeWithTag("session-library").isDisplayed() }
+            return scrolled
+        }
         node("composer-field").performTextInput("keep catalogue draft")
         node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
         node("home-features").performClick()
-        node("feature-list").performScrollToNode(hasTestTag("feature-search"))
-        node("feature-search").performScrollTo().performClick()
+        val wasScrolled = openSearch()
         node("session-library-prompt").assertIsDisplayed()
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.waitUntil(10_000) { gone("session-library") }
-        node("feature-search").assertIsDisplayed().performClick()
+        openSearch(wasScrolled)
         node("session-library-search").performTextInput("needle")
         node("session-library-row:main").performClick()
         compose.waitUntil(10_000) { gone("session-library") && gone("all-features") }
@@ -3321,4 +3365,99 @@ class NativeChatDeviceTest {
                 setServiceState(original)
             }
         }
+}
+
+// Per-test fixture. Only the test thread consumes requests; the server can dispatch concurrently.
+private class WorkspaceCalls : AutoCloseable {
+    private class Call(val path: String, val httpMethod: String, val rpc: JSONObject) {
+        private val receivedNs = SystemClock.elapsedRealtimeNanos()
+        override fun toString() = "receivedNs=$receivedNs method=$httpMethod path=$path rpcId=${rpc.optString("rpcId")} body=$rpc"
+    }
+
+    private val pending = LinkedBlockingQueue<Call>()
+    private val consumed = mutableListOf<Call>()
+    private val replies = LinkedBlockingQueue<JSONObject>()
+    private var heldRename: CountDownLatch? = null
+
+    @Synchronized fun holdRenameRejection(): CountDownLatch {
+        assertDrained("before double confirm")
+        return CountDownLatch(1).also { heldRename = it }
+    }
+
+    @Synchronized fun queueReply(method: String, reply: JSONObject) {
+        assertDrained("before $method")
+        replies.add(reply)
+    }
+
+    fun record(path: String, httpMethod: String, rpc: JSONObject): JSONObject? {
+        val release = synchronized(this) {
+            // Claim the first rename's gate in the same order as the recorded requests.
+            val call = Call(path, httpMethod, rpc)
+            val reply = replies.poll()
+            val gate = if (path == "/api/session/rename") heldRename else null
+            if (gate != null) heldRename = null
+            pending.add(call)
+            if (gate == null) return reply
+            gate
+        }
+        // Keep accepting duplicates and allow the test to inspect the queue while the 404 is held.
+        check(release.await(20, java.util.concurrent.TimeUnit.SECONDS)) { "Rename rejection not released" }
+        return null
+    }
+
+    fun isEmpty() = pending.isEmpty()
+
+    fun expectArgs(method: String): JSONObject {
+        val call = checkNotNull(pending.poll()) { "Missing $method: $this" }
+        consumed.add(call)
+        val trace = toString()
+        assertEquals(trace, "/api/$method", call.path)
+        assertEquals(trace, method, call.rpc.optString("method"))
+        return call.rpc.optJSONObject("payload")?.optJSONObject("args")
+            ?: throw AssertionError("Missing args for $method: $trace")
+    }
+
+    @Synchronized fun assertDrained(stage: String) {
+        if (!isEmpty() || replies.isNotEmpty() || heldRename != null) fail("$stage: $this")
+    }
+
+    // The outer use block checks even late arrivals after MockWebServer closes, including on failure.
+    override fun close() = assertDrained("after disconnect")
+
+    @Synchronized override fun toString() =
+        "consumed=$consumed remaining=$pending unusedReplies=$replies unusedRenameRejection=${heldRename != null}"
+}
+
+class WorkspaceCallsTest {
+    @Test fun anUnusedReplyFailsCleanupEvenWhenNoRequestArrived() {
+        val failure = assertThrows(AssertionError::class.java) {
+            WorkspaceCalls().use { it.queueReply("session/rename", JSONObject().put("title", "unclaimed")) }
+        }
+        assertTrue(failure.message.orEmpty().contains("unclaimed"))
+    }
+
+    @Test fun lateRequestsCannotPassAsTheNextClickOrDisappearFromTheFailureReport() {
+        val calls = WorkspaceCalls()
+        fun post(id: String, method: String) = calls.record("/api/$method", "POST", JSONObject()
+            .put("rpcId", id).put("method", method)
+            .put("payload", JSONObject().put("args", JSONObject().put("title", "fixture title"))))
+
+        assertNull(post("first", "session/rename"))
+        calls.expectArgs("session/rename")
+        assertNull(post("first", "session/rename"))
+        assertNull(post("second", "session/rename"))
+        assertNull(post("other", "directoryPicker/list"))
+        val failure = assertThrows(AssertionError::class.java) { calls.queueReply("session/rename", JSONObject()) }
+        val trace = failure.message.orEmpty()
+        assertTrue(trace, trace.substringBefore("remaining=").contains("rpcId=first"))
+        val remaining = trace.substringAfter("remaining=", "")
+        for (detail in listOf("method=POST", "/api/session/rename", "rpcId=first", "rpcId=second",
+            "/api/directoryPicker/list", "rpcId=other", "fixture title")) {
+            assertTrue(trace, remaining.contains(detail))
+        }
+        calls.expectArgs("session/rename")
+        calls.expectArgs("session/rename")
+        calls.expectArgs("directoryPicker/list")
+        calls.assertDrained("after inspection")
+    }
 }
