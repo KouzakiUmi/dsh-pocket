@@ -28,13 +28,17 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
+@OptIn(ExperimentalTestApi::class)
 class ChildPromptScreenTest {
-    @get:Rule val rule = createComposeRule()
+    // ChildPrompt uses flowOn(Dispatchers.Default); keep collection on the test dispatcher so
+    // a background emission cannot write Compose state concurrently and corrupt the SlotTable.
+    @get:Rule val rule = createComposeRule(effectContext = StandardTestDispatcher())
     private val s = L10n.forTag("zh")
     private val prompts = CopyOnWriteArrayList<JsonObject>()
     private val opened = AtomicInteger()
