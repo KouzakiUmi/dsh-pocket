@@ -174,6 +174,33 @@ class AccountSettingsTest {
         }
     }
 
+    @Test fun openingChatAndFinishingATurnWithAlertsOffWaitForExplicitBalanceView() {
+        val s = L10n.forTag("en")
+        val running = mutableStateOf(false)
+        val viewing = mutableStateOf(false)
+        var calls = 0
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                BalanceController(scope, { true }, { null }, {
+                    calls++
+                    balanceReply(200, """{"balance_infos":[{"currency":"CNY","total_balance":1}]}""")
+                }, { 0.0 }, {}, { 0L })
+            }
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalBalance provides controller) {
+                    LowBalanceBanner(s, running.value)
+                    if (viewing.value) BalanceCard(s)
+                }
+            }
+        }
+        rule.runOnIdle { running.value = true }
+        rule.runOnIdle { running.value = false }
+        rule.runOnIdle { assertEquals(0, calls); viewing.value = true }
+        rule.onNodeWithText(s.viewBalanceNoAlert).assertExists()
+        rule.runOnIdle { assertEquals(1, calls) }
+    }
+
     @Test fun quotaRefreshDisablesTheButtonThenClearsFiguresWhenTheHostFails() {
         val s = L10n.forTag("en")
         val retry = kotlinx.coroutines.CompletableDeferred<Unit>()

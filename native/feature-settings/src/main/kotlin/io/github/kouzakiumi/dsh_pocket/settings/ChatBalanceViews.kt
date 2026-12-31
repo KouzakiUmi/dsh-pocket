@@ -83,7 +83,7 @@ fun LowBalanceBanner(s: L10n, running: Boolean) {
     val owner = LocalBalance.current ?: return
     var entered by remember(owner) { mutableStateOf(false) }
     LaunchedEffect(owner, running) {
-        if (!entered || !running) owner.refresh()
+        if (!entered || !running) owner.refresh(BalanceRead.Reminder)
         entered = true
     }
     val state = owner.state
@@ -125,7 +125,7 @@ fun LowBalanceBanner(s: L10n, running: Boolean) {
 @Composable
 internal fun BalanceSettingsLine(s: L10n) {
     val owner = LocalBalance.current ?: return
-    LaunchedEffect(owner) { owner.refresh(keyOnly = true) }
+    LaunchedEffect(owner) { owner.refresh(BalanceRead.AccountKey) }
     val state = owner.state
     if (!state.hasKey) return
     var sheet by remember(owner) { mutableStateOf(false) }

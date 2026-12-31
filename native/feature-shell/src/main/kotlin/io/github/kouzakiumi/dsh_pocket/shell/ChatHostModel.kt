@@ -1324,11 +1324,20 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             refreshQueued = true
             return
         }
-        val rows = try { source.directory.listSessions() }
-        catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { return }
+        // A late refusal is just as stale as a late list after a retry or a grant change.
+        fun ownsRead() = directoryHost === source && workspaceActions === grant &&
+            directoryTask === before && current(chat, registration)
+        val rows = try {
+            source.directory.listSessions()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (failure is DshHttpException && failure.requiresSignIn && ownsRead()) requireDirectorySignIn()
+            return
+        }
         currentCoroutineContext().ensureActive()
-        if (directoryHost === source && workspaceActions === grant && directoryTask === before && current(chat, registration)) {
+        if (ownsRead()) {
             hostSessions = rows
             sessions = rows.filterNot { it.isSubagent }
         }

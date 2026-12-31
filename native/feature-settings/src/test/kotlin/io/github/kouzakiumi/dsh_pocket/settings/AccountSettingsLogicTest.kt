@@ -105,6 +105,54 @@ class AccountSettingsLogicTest {
         assertEquals(3, checks)
     }
 
+    @Test fun disabledRemindersSkipBothWalletsWithoutThrottlingManualReads() {
+        for (key in listOf(null, "sample")) {
+            var reads = 0
+            var accounts = 0
+            var keys = 0
+            var now = 0L
+            val reply = balanceReply(200, """{"balance_infos":[{"currency":"CNY","total_balance":1}]}""")
+            val balance = BalanceController(CoroutineScope(Dispatchers.Unconfined), { true }, { reads++; key },
+                { accounts++; reply }, { 0.0 }, {}, { now }) { keys++; reply }
+            balance.refresh(BalanceRead.Reminder)
+            assertEquals(0, reads)
+            assertEquals(0, accounts + keys)
+            balance.refresh()
+            assertEquals(if (key == null) 1 else 0, accounts)
+            assertEquals(if (key == null) 0 else 1, keys)
+            assertFalse(balance.state.showBanner)
+            now += 60_000L
+            balance.refresh(BalanceRead.Reminder)
+            assertEquals(1, accounts + keys)
+            balance.setThreshold(5.0)
+            balance.refresh(BalanceRead.Reminder)
+            assertEquals(2, accounts + keys)
+            assertTrue(balance.state.showBanner)
+        }
+    }
+
+    @Test fun manualBalanceCanJoinAColdReminderAndTurningOffDuringKeyReadPreventsDispatch() {
+        val threshold = CompletableDeferred<Double>()
+        val key = CompletableDeferred<String>()
+        var calls = 0
+        var now = 0L
+        val balance = BalanceController(CoroutineScope(Dispatchers.Unconfined), { true },
+            { if (now == 0L) "first" else key.await() }, { error("unexpected account") },
+            { threshold.await() }, {}, { now }) { calls++; BalanceReply(BalanceStatus.Invalid) }
+        balance.refresh(BalanceRead.Reminder)
+        balance.refresh()
+        threshold.complete(0.0)
+        assertEquals(1, calls)
+        balance.setThreshold(5.0)
+        now += 60_000L
+        balance.refresh(BalanceRead.Reminder)
+        balance.setThreshold(0.0)
+        key.complete("second")
+        assertEquals(1, calls)
+        balance.refresh(BalanceRead.AccountKey)
+        assertEquals(2, calls)
+    }
+
     @Test fun concurrentReadersShareOneRequestAndIgnoreRepliesForReplacedKeysAndHosts() {
         val replies = listOf(CompletableDeferred<BalanceReply>(), CompletableDeferred<BalanceReply>())
         var active = true

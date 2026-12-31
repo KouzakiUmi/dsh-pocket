@@ -2902,6 +2902,44 @@ class NativeChatDeviceTest {
         assertEquals(4, listRequests.get())
     }
 
+    @Test fun statusRefreshRevokesOnlyTheRefusedDirectoryAndKeepsTheOpenEditor() = withMainChat(1) {
+        val (socket, stream) = take(eventStreams)
+        val draft = "unsent during refresh"
+        node("composer-field").performTextReplacement(draft)
+        fun refreshWith(status: Int) {
+            val before = listRequests.get()
+            listStatus.set(status)
+            val statusEvent = JSONObject().put("type", "emit").put("event", "api-session/status")
+                .put("args", JSONArray().put("other").put(false))
+            assertTrue(socket.send(JSONObject().put("type", "item").put("streamId", stream)
+                .put("value", statusEvent).toString()))
+            compose.waitUntil(10_000) { listRequests.get() > before }
+        }
+
+        refreshWith(503)
+        for (refusal in listOf(401, 403)) {
+            node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+            node("home-session-main").assertIsSelected().performSemanticsAction(SemanticsActions.OnLongClick)
+            val archive = checkNotNull(enabledNode("session-archive").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            refreshWith(refusal)
+            compose.waitUntil(10_000) { gone("session-cancel") && gone("home-session-main") }
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(10_000) { gone("home-sidebar") }
+            node("composer-field").assert(hasText(draft))
+            compose.onNodeWithTag("directory-sign-in").assertDoesNotExist()
+            listStatus.set(200)
+            node("directory-retry").performClick()
+            node("directory-ready").assertExists()
+            compose.runOnIdle { archive() }
+        }
+        node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+        node("home-session-main").assertIsSelected().performClick()
+        compose.waitUntil(10_000) { gone("home-sidebar") }
+        node("composer-field").assert(hasText(draft))
+        assertEquals(1, logins.get())
+        assertTrue(workspaceCalls.isEmpty())
+    }
+
     @Test fun refusedReconnectRequiresManualLoginAndIsolatesTheSameAddressAndCookie() = withMainChat(
         expectedConnections = 2,
         refuseFirstDecision = true,

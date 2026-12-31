@@ -34,6 +34,7 @@ internal class ChatBalance(
 }
 
 internal enum class BalanceStatus { Unknown, Ready, Invalid, Unavailable, NoKey }
+internal enum class BalanceRead { Reminder, AccountKey, Wallet }
 internal data class BalanceReply(val status: BalanceStatus, val balance: ChatBalance? = null)
 internal data class BalanceState(
     val status: BalanceStatus = BalanceStatus.Unknown,
@@ -121,6 +122,7 @@ internal class BalanceController(
     var state by mutableStateOf(BalanceState())
         private set
     private var request: Job? = null
+    private var purpose = BalanceRead.Reminder
     private var writing: Job? = null
     private var loaded = false
     private var retired = false
@@ -146,20 +148,30 @@ internal class BalanceController(
         if (!retired && current()) state = state.copy(dismissed = true)
     }
 
-    fun refresh(keyOnly: Boolean = false) {
-        if (retired || !current() || request?.isActive == true) return
-        request = scope.launch {
+    fun refresh(read: BalanceRead = BalanceRead.Wallet) {
+        if (retired || !current()) return
+        if (request?.isActive == true) {
+            // An explicit visit while preferences load must not be lost to a skipped reminder.
+            if (read > purpose) purpose = read
+            return
+        }
+        purpose = read
+        fun disabled() = purpose == BalanceRead.Reminder && (!loaded || state.threshold == 0.0)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 if (!loaded) {
-                    val value = try { readThreshold() } catch (cancelled: CancellationException) {
+                    try {
+                        val value = readThreshold()
+                        if (!current()) return@launch
+                        if (!loaded && value != null && value.isFinite() && value >= 0) state = state.copy(threshold = value)
+                        loaded = true
+                    } catch (cancelled: CancellationException) {
                         throw cancelled
-                    } catch (_: Exception) { null }
-                    if (!current()) return@launch
-                    if (!loaded && value != null && value.isFinite() && value >= 0) state = state.copy(threshold = value)
-                    loaded = true
+                    } catch (_: Exception) { /* Retry the preference before the next automatic check. */ }
                 }
+                if (!current() || disabled()) return@launch
                 val key = readKey()?.trim()?.takeIf { it.isNotEmpty() }
-                if (!current()) return@launch
+                if (!current() || disabled()) return@launch
                 // Keep no copy of the access token in the long-lived controller.
                 val fingerprint = key?.let { MessageDigest.getInstance("SHA-256").digest(it.toByteArray()) }
                 if (!fingerprint.contentEquals(keyFingerprint)) {
@@ -168,7 +180,7 @@ internal class BalanceController(
                     state = BalanceState(hasKey = key != null, threshold = state.threshold)
                 }
                 // AccountSettings already loads both wallets. Its API-key line only needs key data.
-                if (keyOnly && key == null) return@launch
+                if (purpose == BalanceRead.AccountKey && key == null) return@launch
                 val now = clock()
                 if (lastAttempt?.let { now - it in 0L until 60_000L } == true) return@launch
                 lastAttempt = now
@@ -181,7 +193,7 @@ internal class BalanceController(
                     state = BalanceState(threshold = state.threshold)
                     lastAttempt = null
                     request = null
-                    refresh()
+                    refresh(purpose)
                     return@launch
                 }
                 if (current()) state = state.copy(
@@ -194,6 +206,8 @@ internal class BalanceController(
                 if (current()) state = state.copy(status = BalanceStatus.Unavailable, loading = false, balance = null)
             }
         }
+        request = job
+        job.start()
     }
 
     fun retire() {
