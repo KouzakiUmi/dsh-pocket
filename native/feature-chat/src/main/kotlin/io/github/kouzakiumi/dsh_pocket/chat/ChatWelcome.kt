@@ -272,7 +272,8 @@ private fun WelcomeSuggestions(
     val card = surfaces.card
     val chrome = surfaces.chrome
     val fill = when {
-        variant == ThemeSuggestionCardStyle.paper -> palette.surfaceContainerLow
+        variant == ThemeSuggestionCardStyle.paper -> if (surfaces.hasWallpaper || style.surfaces.cardOpacity != null)
+            card.effectiveFill(surfaces.blurEnabled) else palette.surfaceContainerLow
         !glass -> Color.Transparent
         themed -> card.effectiveFill(surfaces.blurEnabled)
         surfaces.hasWallpaper -> chrome.fallbackFill

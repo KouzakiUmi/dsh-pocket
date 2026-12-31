@@ -30,6 +30,9 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 
 internal class SessionOutput private constructor(
     val plain: String, val document: SessionOutputText.Document,
@@ -45,6 +48,83 @@ internal class SessionOutput private constructor(
     }
 
     override fun toString() = "SessionOutput(${document.rowCount} rows)"
+}
+
+// Android and the JVM's org.json disagree about indentation for single-entry containers.
+@OptIn(ExperimentalSerializationApi::class)
+private val toolJson = Json {
+    prettyPrint = true
+    prettyPrintIndent = "  "
+}
+
+internal fun formatToolArguments(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed == "{}") return ""
+    return prettyJsonPayload(trimmed) ?: trimmed
+}
+
+internal fun prettyJsonPayload(text: String): String? {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty() || trimmed.length > 65_536) return null
+    if (!(trimmed.startsWith('{') && trimmed.endsWith('}')) &&
+        !(trimmed.startsWith('[') && trimmed.endsWith(']'))) return null
+    return runCatching {
+        toolJson.encodeToString(JsonElement.serializer(), toolJson.parseToJsonElement(trimmed))
+    }.getOrNull()
+}
+
+@Composable
+internal fun ToolSectionCard(
+    title: String, copyText: String, s: L10n, error: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val colors = DshThemeTokens.colors
+    val scheme = MaterialTheme.colorScheme
+    val accent = if (error) colors.danger else scheme.onSurfaceVariant
+    val background = when {
+        surfaces.wallpaperGuarded && !surfaces.wallpaperMoving -> accent.copy(alpha = 0.045f)
+        surfaces.hasWallpaper -> colors.codeWellBg.copy(alpha = colors.codeWellBg.alpha * .62f)
+        else -> colors.codeWellBg
+    }
+    val border = when {
+        error -> accent.copy(alpha = 0.4f)
+        surfaces.wallpaperGuarded -> scheme.onSurface.copy(alpha = 0.12f)
+        surfaces.hasWallpaper -> colors.codeWellBorder.copy(alpha = 0.55f)
+        else -> colors.codeWellBorder
+    }
+    val context = LocalContext.current
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    fun copy() {
+        val label = try {
+            clipboard.setText(AnnotatedString(copyText))
+            s.commonCopied
+        } catch (_: RuntimeException) { s.commonFailedTryAgain }
+        Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
+    }
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = DshShapeTokens.cornerShape(style.codeRadius, style = style.shapes.cornerStyle),
+        color = background,
+        border = BorderStroke(style.borderWidth, border),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = accent,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                IconButton(::copy) { Icon(MarkdownIcons.Copy, s.commonCopy + " · " + title) }
+            }
+            content()
+        }
+    }
 }
 
 /** Callers decide whether this is a real command or a permission's generic detail. */
@@ -71,8 +151,9 @@ internal fun TerminalSection(
         else -> scheme.onSurfaceVariant
     }
     val background = when {
-        surfaces.wallpaperGuarded -> accent.copy(alpha = if (command) 0.09f else 0.045f)
-        surfaces.hasWallpaper -> colors.codeWellBg.copy(alpha = 0.72f)
+        surfaces.wallpaperGuarded && !surfaces.wallpaperMoving ->
+            accent.copy(alpha = if (command) 0.09f else 0.045f)
+        surfaces.hasWallpaper -> colors.codeWellBg.copy(alpha = colors.codeWellBg.alpha * .62f)
         else -> colors.codeWellBg
     }
     val border = when {

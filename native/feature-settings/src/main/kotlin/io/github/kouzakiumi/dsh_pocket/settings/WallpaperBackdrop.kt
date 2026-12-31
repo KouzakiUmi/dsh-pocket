@@ -33,6 +33,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
+import java.lang.ref.WeakReference
+import kotlin.math.roundToInt
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -59,6 +65,9 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSurfaces
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshColors
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshSurfaces
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshGlassBackdrop
+import io.github.kouzakiumi.dsh_pocket.core.design.recordGlassBackdrop
+import io.github.kouzakiumi.dsh_pocket.core.design.rememberDshGlassBackdrop
 import io.github.kouzakiumi.dsh_pocket.core.design.Oklch
 import io.github.kouzakiumi.dsh_pocket.core.design.relativeLuminanceArgb
 import kotlinx.coroutines.Dispatchers
@@ -66,42 +75,141 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 
+@Stable
+class WallpaperBackdropState internal constructor() {
+    private var selected by mutableStateOf<WallpaperMedia?>(null)
+    internal var media: WallpaperMedia?
+        get() = selected
+        set(value) {
+            failedSource = null
+            if (selected == value) return
+            selected = value
+            previewFrame = null
+            lastFrame = null
+            lastMask = null
+        }
+    val available get() = media != null
+    val guarded get() = media?.guard == true
+    fun moving(reducedMotion: Boolean, lightweight: Boolean) =
+        media?.motionEnabled(reducedMotion, lightweight) == true
+
+    // Owned by this editor visit only. A dialog cannot reuse the thumbnail's drawing
+    // layer, but it can immediately draw the same decoded photo or silent poster.
+    internal var previewFrame: Painter? = null
+    // When the last chat closes, don't pin a full-resolution image just for a possible Back.
+    internal var lastFrame: WeakReference<Painter>? = null
+    internal var lastMask: Pair<Boolean, ImageBitmap>? = null
+
+    private var activeCount by mutableIntStateOf(0)
+    private var failedSource: WallpaperMedia? = null
+    internal val canPlay get() = activeCount > 0
+
+    internal fun sync(value: WallpaperMedia?) {
+        media = value
+    }
+
+    internal fun resume() { activeCount++ }
+    internal fun pause() { activeCount = (activeCount - 1).coerceAtLeast(0) }
+
+    // Keep a failed video as a still for this visit only. Leaving the page restores
+    // the original item so the next entry tries the player again.
+    internal fun failure(item: WallpaperMedia) {
+        if (media !== item) return
+        if (item.video && item.play) {
+            media = item.copy(play = false)
+            failedSource = item
+        } else media = null
+    }
+
+    internal fun retryFailed() {
+        val original = failedSource ?: return
+        failedSource = null
+        if (media == original.copy(play = false)) media = original
+    }
+}
+
+@Composable
+fun rememberWallpaperBackdropState(): WallpaperBackdropState {
+    val context = LocalContext.current
+    val files = remember(context) { WallpaperFiles(context, MediaSlot.Wallpaper) }
+    val state = remember(files) { WallpaperBackdropState() }
+    LaunchedEffect(files) {
+        suspend fun refresh() {
+            val next = withContext(Dispatchers.IO) { runCatching { files.load()?.takeIf { it.on } }.getOrNull() }
+            state.sync(next)
+        }
+        files.prefs.changes(setOf(files.slot.key)).onStart { refresh() }
+            .catch { state.sync(null) }.collect { refresh() }
+    }
+    return state
+}
+
+@Composable
+internal fun WallpaperBackdropState.Picture(
+    item: WallpaperMedia, reducedMotion: Boolean, lightweight: Boolean, previewOnly: Boolean = false,
+    playAllowed: Boolean = true,
+) {
+    WallpaperSurface(item, reducedMotion || launchVisible, lightweight, muted = reducedMotion,
+        cache = this, previewOnly = previewOnly, playAllowed = playAllowed, onFailure = { failure(item) })
+}
+
+/** Share the same wallpaper precedence and rendering in the editor, DSH, Agent and Hive. */
 @Composable
 fun WallpaperBackdrop(
     reducedMotion: Boolean = false,
     lightweight: Boolean = false,
+    wallpaper: WallpaperBackdropState? = rememberWallpaperBackdropState(),
+    themeBackdrop: (@Composable () -> Unit)? = null,
+    previewOnly: Boolean = false,
+    covered: Boolean = false,
     content: @Composable (Boolean) -> Unit,
 ) {
-    val context = LocalContext.current
-    val files = remember(context) { WallpaperFiles(context, MediaSlot.Wallpaper) }
-    var media by remember(files) { mutableStateOf<WallpaperMedia?>(null) }
-    LaunchedEffect(files) {
-        suspend fun refresh() {
-            media = withContext(Dispatchers.IO) { runCatching { files.load()?.takeIf { it.on } }.getOrNull() }
-        }
-        files.prefs.changes(setOf(files.slot.key)).onStart { refresh() }
-            .catch { media = null }.collect { refresh() }
-    }
+    val item = wallpaper?.media
+    val visible = item != null || themeBackdrop != null
+    val pack = DshThemeTokens.style.pack
+    val themeImage = themeBackdrop != null && pack?.folderPath != null &&
+        pack.surfaces.backdropImage != null && pack.surfaces.backdropOpacity > 0
+    val surfaces = DshThemeTokens.surfaces
+    val backdrop = rememberDshGlassBackdrop(
+        enabled = visible && surfaces.blurEnabled && surfaces.chrome.blurs,
+    )
     Box(Modifier.fillMaxSize()) {
-        val activeMedia = media
-        activeMedia?.let { item ->
-            WallpaperSurface(item, reducedMotion || launchVisible, lightweight, onFailure = {
-                if (media === item) media = if (item.video && item.play) item.copy(play = false) else null
-            })
+        if (visible) Box(Modifier.fillMaxSize().recordGlassBackdrop(backdrop)) {
+            if (item != null) {
+                val shared = LocalSharedWallpaper.current
+                if (!previewOnly && wallpaper != null && shared != null && shared.state === wallpaper &&
+                    shared.owner === LocalView.current) {
+                    shared.artwork.Paint()
+                    // A shared artwork is recorded above the navigator, so its player
+                    // follows each visible, uncovered page's lifecycle without blocking other destinations.
+                    if (!covered) LifecycleResumeEffect(wallpaper) {
+                        wallpaper.resume()
+                        onPauseOrDispose { wallpaper.pause() }
+                    }
+                } else wallpaper.Picture(item, reducedMotion, lightweight, previewOnly)
+            } else themeBackdrop?.invoke()
         }
-        WallpaperContent(activeMedia) { content(activeMedia != null) }
+        CompositionLocalProvider(LocalDshGlassBackdrop provides backdrop) {
+            WallpaperContent(item, themeImage, moving = item?.motionEnabled(reducedMotion || launchVisible, lightweight) == true) {
+                content(visible)
+            }
+        }
     }
 }
 
 /** Keep the content in the same composition slot while the preference loads or changes. */
 @Composable
-internal fun WallpaperContent(media: WallpaperMedia?, content: @Composable () -> Unit) {
+internal fun WallpaperContent(
+    media: WallpaperMedia?, themeImage: Boolean = false, moving: Boolean = false, content: @Composable () -> Unit,
+) {
     val base = DshThemeTokens.surfaces
     val dark = DshThemeTokens.isDark
     val pack = DshThemeTokens.style.pack
-    val preserve = pack?.let { if (dark) it.palette.dark.cardFill else it.palette.light.cardFill } != null
     val guarded = media?.guard == true
-    val surfaces = if (media == null) base else base.forWallpaper(dark, preserve, guarded)
+    val artwork = media != null || themeImage
+    val surfaces = remember(base, artwork, dark, guarded, moving, pack) {
+        if (!artwork) base else base.forWallpaper(dark, guarded = guarded, pack = pack, moving = moving)
+    }
     val scheme = MaterialTheme.colorScheme
     val colors = DshThemeTokens.colors
     val ink = remember(scheme, colors, guarded, dark) {
@@ -149,7 +257,9 @@ private fun wallpaperResumed(): Boolean {
 @Composable
 internal fun WallpaperSurface(
     item: WallpaperMedia, reducedMotion: Boolean, lightweight: Boolean, muted: Boolean = false,
-    onReady: () -> Unit = {}, onEnd: () -> Unit = {}, onFailure: () -> Unit,
+    onReady: () -> Unit = {}, onEnd: () -> Unit = {},
+    cache: WallpaperBackdropState? = null, previewOnly: Boolean = false, playAllowed: Boolean = true,
+    onFailure: () -> Unit,
 ) {
     val page = MaterialTheme.colorScheme.surface
     val base = if (!item.launch) page else when (item.backdrop) {
@@ -160,7 +270,7 @@ internal fun WallpaperSurface(
     }
     // Static files also default to play=true. They have no playback lifecycle to observe.
     val motion = item.motionEnabled(reducedMotion, lightweight)
-    val livePlay = motion && wallpaperResumed()
+    val livePlay = motion && !previewOnly && playAllowed && wallpaperResumed()
     val blurRadius = if (item.launch || lightweight || Build.VERSION.SDK_INT < 31) 0.dp else (24 * item.blur).dp
     val blur = if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
     Box(Modifier.fillMaxSize().clipToBounds().background(base)) {
@@ -174,7 +284,16 @@ internal fun WallpaperSurface(
             // Keep the uncached still or video poster attached across a Home gesture.
             // A switch to still-only mode after a player failure must still retry the poster.
             key(item.file, item.poster, motion) {
-                WallpaperPicture(item, livePlay, onReady, onEnd, onFailure)
+                // Only stills are reusable. GIF drawables belong to one playback lifecycle.
+                val still = remember(item, cache, livePlay) {
+                    if (livePlay && item.animated) null else cache?.previewFrame ?: cache?.lastFrame?.get()
+                }
+                if (still != null) Image(still, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                else WallpaperPicture(item, livePlay, onReady, onEnd, onFailure) { decoded ->
+                    if (cache?.media === item && !(livePlay && item.animated)) {
+                        if (previewOnly) cache.previewFrame = decoded else cache.lastFrame = WeakReference(decoded)
+                    }
+                }
                 if (item.video && livePlay) {
                     val volume = when {
                         muted || !item.audio -> 0f
@@ -188,7 +307,7 @@ internal fun WallpaperSurface(
         if (!item.launch) {
             val dark = DshThemeTokens.isDark
             val tone = if (dark) item.dim else item.lighten
-            val alpha = wallpaperVeilAlpha(dark, tone, item.guard, livePlay)
+            val alpha = wallpaperVeilAlpha(dark, tone, item.guard, livePlay || (previewOnly && motion))
             // A disabled animation or video displays a still frame. Protect that frame
             // just like a photo instead of permanently covering it with the loading tint.
             val spatial = item.guard && !motion
@@ -200,14 +319,18 @@ internal fun WallpaperSurface(
                     if (dark) DshSurfaces.dark(accent) else DshSurfaces.light(accent)
                 }
                 val density = LocalDensity.current
-                var viewport by remember { mutableStateOf(IntSize.Zero) }
-                Box(Modifier.fillMaxSize().onSizeChanged { viewport = it })
-                // Match Flutter's viewPadding. The keyboard is above the wallpaper and
-                // must neither move the protected edge nor restart sampling as it animates.
+                // In the scaled editor use the final window's sampling grid. Insets are
+                // already in physical pixels. This keeps the crop and guard identical.
+                val scale = if (previewOnly) density.density / LocalView.current.resources.displayMetrics.density else 1f
+                val viewport = if (previewOnly) LocalWindowInfo.current.containerSize else {
+                    var measured by remember { mutableStateOf(IntSize.Zero) }
+                    Box(Modifier.fillMaxSize().onSizeChanged { measured = it })
+                    measured
+                }
                 val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
                 val topPx = insets.getTop(density)
                 val bottomPx = insets.getBottom(density)
-                val cellPx = with(density) { 8.dp.roundToPx() }.coerceAtLeast(4)
+                val cellPx = with(density) { (8.dp.toPx() / scale).roundToInt() }.coerceAtLeast(4)
                 val secondaryLum = MaterialTheme.colorScheme.onSurfaceVariant.luminance().toDouble()
                 val topArgb = surfaces.backdropTop.toArgbInt()
                 val bottomArgb = surfaces.backdropBottom.toArgbInt()
@@ -223,7 +346,7 @@ internal fun WallpaperSurface(
                         }
                     }
                 }
-                val blurSamples = with(density) { (blurRadius.toPx() * 2 / cellPx).toInt() }
+                val blurSamples = with(density) { (blurRadius.toPx() * 2 / (cellPx * scale)).toInt() }
                 val grid by key(samples, dark, accent) {
                     produceState<WallpaperGrid?>(null, blurSamples, topPx, bottomPx, secondaryLum) {
                         val source = samples ?: return@produceState
@@ -234,8 +357,12 @@ internal fun WallpaperSurface(
                 }
                 // A tone drag only changes the minimum opacity, never the source pixels.
                 val mask = remember(grid, tone) { grid?.mask(tone) }
-                if (mask != null) {
-                    Image(mask, contentDescription = null, modifier = Modifier.fillMaxSize().testTag("wallpaper-guard-mask"),
+                if (mask != null && cache != null) SideEffect {
+                    if (cache.media === item) cache.lastMask = dark to mask
+                }
+                val visibleMask = mask ?: cache?.lastMask?.takeIf { it.first == dark }?.second
+                if (visibleMask != null) {
+                    Image(visibleMask, contentDescription = null, modifier = Modifier.fillMaxSize().testTag("wallpaper-guard-mask"),
                         contentScale = ContentScale.FillBounds)
                 } else if (alpha > 0f) {
                     Box(Modifier.fillMaxSize().background(page.copy(alpha = alpha)))
@@ -602,6 +729,7 @@ private fun sampleWallpaper(
 @Composable
 private fun WallpaperPicture(
     item: WallpaperMedia, play: Boolean, onReady: () -> Unit, onEnd: () -> Unit, onFailure: () -> Unit,
+    onStill: (Painter) -> Unit,
 ) {
     if (item.animated && !play) {
         // Coil's GIF request starts animating as soon as it becomes visible. Decode one sampled frame instead.
@@ -611,6 +739,7 @@ private fun WallpaperPicture(
                 while (maxOf(item.width, item.height) / opts.inSampleSize > 1920) opts.inSampleSize *= 2
                 BitmapFactory.decodeFile(item.file.path, opts)?.asImageBitmap()
             }
+            value?.let { onStill(BitmapPainter(it)) }
             if (value == null) onFailure() else onReady()
         }
         still?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
@@ -627,7 +756,10 @@ private fun WallpaperPicture(
             .build()
     }
     AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds,
-        onSuccess = { if (!item.video || !play) onReady() },
+        onSuccess = {
+            if (!item.animated) onStill(it.painter)
+            if (!item.video || !play) onReady()
+        },
         onError = { if (!item.video || !play) onFailure() })
 }
 

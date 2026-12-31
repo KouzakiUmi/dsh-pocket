@@ -223,11 +223,29 @@ internal fun PhoneDialog(
     enabled: Boolean = true,
     onConfirm: () -> Unit = {},
     danger: Boolean = false,
+    unsaved: L10n? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    var discarding by remember(unsaved) { mutableStateOf(false) }
+    val dismiss = { if (unsaved != null) discarding = true else onDismiss() }
+    val secure = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)
+    if (discarding && unsaved != null) {
+        // Keep the secure window policy even while the pairing fields are hidden.
+        AlertDialog(
+            properties = secure, onDismissRequest = { discarding = false },
+            title = { Text(unsaved.botsDiscardTitle) }, text = { Text(unsaved.pluginConfigUnsaved) },
+            confirmButton = {
+                Button(onClick = onDismiss, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
+                    Text(unsaved.botsDiscard)
+                }
+            },
+            dismissButton = { TextButton({ discarding = false }) { Text(unsaved.botsKeepEditing) } },
+        )
+        return
+    }
     AlertDialog(
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        onDismissRequest = onDismiss,
+        properties = secure,
+        onDismissRequest = dismiss,
         title = { Text(title) },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -242,7 +260,7 @@ internal fun PhoneDialog(
                     else ButtonDefaults.buttonColors(),
             ) { Text(confirm) }
         },
-        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("phone-dialog-cancel")) { Text(cancel) } },
+        dismissButton = { TextButton(onClick = dismiss, modifier = Modifier.testTag("phone-dialog-cancel")) { Text(cancel) } },
     )
 }
 

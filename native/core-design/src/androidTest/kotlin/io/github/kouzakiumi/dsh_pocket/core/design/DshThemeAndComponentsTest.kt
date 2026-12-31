@@ -1,6 +1,13 @@
 package io.github.kouzakiumi.dsh_pocket.core.design
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +58,29 @@ class DshThemeAndComponentsTest {
 
     @get:Rule
     val rule = createComposeRule()
+
+    @Test
+    fun translucentSurfaceKeepsItsCentreClearOfShadowsAndOpaqueFallbacks() {
+        val tint = mutableStateOf(Color.Transparent)
+        rule.setContent {
+            DshTheme(darkTheme = true) {
+                val style = DshThemeTokens.surfaces.chrome.copy(
+                    fill = tint.value, fallbackFill = Color.Black, blurSigmaDp = 0f,
+                )
+                Box(Modifier.size(96.dp).testTag("wall").background(Color.White),
+                    contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    Box(Modifier.size(60.dp).dshGlassSurface(CircleShape, style, blurEnabled = false))
+                }
+            }
+        }
+        fun centre() = rule.onNodeWithTag("wall").captureToImage().toPixelMap().let {
+            it[it.width / 2, it.height / 2]
+        }
+        assertEquals(1f, centre().red, .02f)
+        rule.runOnIdle { tint.value = Color.Red.copy(alpha = .50f) }
+        assertEquals(1f, centre().red, .02f)
+        assertEquals(.50f, centre().green, .02f)
+    }
 
     @Test
     fun narrowSettingsRowStacksOnlyLongValuesAndKeepsLabelsReadableAtLargeFontScale() {

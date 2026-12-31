@@ -345,4 +345,34 @@ class ChatRequestStateTest {
         assertNull(failed.remainingAt(t0 + 1_000L))
         assertNull(QuestionWaitLogic.apply(failed, QuestionTimeoutEvent.Remaining(9_000L), t0 + 2_000L).remainingAt(t0 + 2_000L))
     }
+
+    @Test fun approvalInputCoversNonCommandToolsAndFormatsBothMcpSources() {
+        val patchReq = ApprovalRequest(
+            "e-patch", "s", "apply_patch",
+            raw = JSONObject().put("input", "*** Begin Patch\n*** Update File: app/Main.kt\n*** End Patch"),
+        )
+        assertEquals("app/Main.kt", ChatRequestLogic.approvalPreview(patchReq))
+        val fetchReq = ApprovalRequest("e-fetch", "s", "web_fetch", raw = JSONObject().put("url", "https://example.com"))
+        assertEquals("https://example.com", ChatRequestLogic.approvalPreview(fetchReq))
+        val searchReq = ApprovalRequest("e-search", "s", "web_search", raw = JSONObject().put("query", "compose"))
+        assertEquals("compose", ChatRequestLogic.approvalPreview(searchReq))
+        val mcpRaw = ApprovalRequest(
+            "e-mcp-raw", "s", "mcp__docs__lookup",
+            raw = JSONObject().put("arguments", JSONObject().put("topic", "themes")),
+        )
+        assertEquals("{\n  \"topic\": \"themes\"\n}", ChatRequestLogic.approvalPreview(mcpRaw))
+        val mcpToolReq = ApprovalRequest("e-mcp-tool", "s", "mcp__docs__lookup", callId = "call-1")
+        val boundTool = ToolChatItem("call-1", "mcp__docs__lookup", """{"topic":"tool"}""",
+            ToolStatus.AWAITING_APPROVAL, pendingApproval = mcpToolReq)
+        val preview = checkNotNull(ChatRequestLogic.approvalInput(mcpToolReq, boundTool))
+        assertFalse(preview.command)
+        assertEquals("{\n  \"topic\": \"tool\"\n}", preview.text)
+    }
+
+    @Test fun tappingTheSelectedSingleOptionClearsIt() {
+        val picked = ChatRequestLogic.toggleOption(QuestionDraft(), 1, multiSelect = false)
+        assertEquals(setOf(1), picked.selected)
+        val cleared = ChatRequestLogic.toggleOption(picked, 1, multiSelect = false)
+        assertTrue(cleared.selected.isEmpty())
+    }
 }

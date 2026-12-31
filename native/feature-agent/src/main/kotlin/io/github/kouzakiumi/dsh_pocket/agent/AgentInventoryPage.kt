@@ -179,7 +179,7 @@ internal fun AgentInventoryPage(
                 }
             }, bottomBar = {
                 error?.let { failure ->
-                    Surface(color = DshThemeTokens.surfaces.chrome.fallbackFill) {
+                    Surface(color = DshThemeTokens.surfaces.sheet.fallbackFill) {
                         DshSettingsRow(failure, Modifier.navigationBarsPadding().testTag("agent-inventory-retry"),
                             value = s.commonRetry, showChevron = false,
                             leading = { Icon(DshIcons.Warning, null, tint = DshThemeTokens.colors.warning) },

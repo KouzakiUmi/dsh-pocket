@@ -28,6 +28,7 @@ internal fun PhoneSkills(scope: PhoneScope, use: ((String) -> Unit)?, source: ((
     var editor by remember { mutableStateOf<SkillEdit?>(null) }
     var fingerprint by remember { mutableStateOf<String?>(null) }
     var baseline by remember { mutableStateOf<SkillEdit?>(null) }
+    var discardEdit by remember(state.resumed) { mutableStateOf(false) }
     var scriptOpen by remember { mutableStateOf(false) }
     var drafts by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -42,6 +43,7 @@ internal fun PhoneSkills(scope: PhoneScope, use: ((String) -> Unit)?, source: ((
     fun close() {
         if (saving) return
         when {
+            editor != null && editor != baseline -> discardEdit = true
             editor != null -> editor = null
             scriptOpen -> scriptOpen = false
             selected != null -> selected = null
@@ -178,6 +180,7 @@ internal fun PhoneSkills(scope: PhoneScope, use: ((String) -> Unit)?, source: ((
                                             var next by remember { mutableStateOf(parameter.name) }
                                             PhoneDialog(strings.phoneSkillScriptRenameTitle, strings.commonCancel, { rename = false },
                                                 strings.commonSave, enabled = next.isNotBlank() && next != parameter.name,
+                                                unsaved = strings.takeIf { next != parameter.name },
                                                 onConfirm = {
                                                     rename = false
                                                     perform(skill.name) {
@@ -339,6 +342,15 @@ internal fun PhoneSkills(scope: PhoneScope, use: ((String) -> Unit)?, source: ((
                 }
             }
         }
+    }
+    if (discardEdit && editing != null && state.resumed) {
+        DshConfirmDialog(strings.botsDiscardTitle, strings.pluginConfigUnsaved,
+            strings.botsDiscard, strings.botsKeepEditing, destructive = true,
+            onConfirm = {
+                // Leave the local editor only. Discarding a learned draft is a separate action.
+                if (!saving && editor === editing) editor = null
+                discardEdit = false
+            }, onDismiss = { discardEdit = false })
     }
     val pending = approval
     if (pending != null && state.resumed) DshConfirmDialog(pending.title, pending.message, pending.action,

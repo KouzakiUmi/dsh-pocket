@@ -6,6 +6,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -232,12 +233,18 @@ internal fun ColumnScope.ChildTimeline(
         }
         content
     }
+    val uris = LocalUriHandler.current
+    fun openWebPage(url: String) {
+        if ((url.startsWith("https://") || url.startsWith("http://")) && ChatMarkdownParser.isSafeLinkUrl(url)) {
+            runCatching { uris.openUri(url) }
+        }
+    }
     Box(Modifier.fillMaxWidth().weight(1f)) {
         if (items.isEmpty()) Column {
             historyHeader?.invoke()
             Text(strings.chatTimelineChronicleEmpty, Modifier.padding(16.dp))
         } else ChatTimeline(items, remember(strings) { buildChatTimelineLabels(strings) }, state = timeline,
-            diffOwner = timeline, historyHeader = historyHeader)
+            diffOwner = timeline, historyHeader = historyHeader, onLink = ::openWebPage, onImage = ::openWebPage)
         if (!timeline.pinned) ChatJumpToBottom(timeline, strings, 0, Modifier.align(Alignment.BottomEnd))
     }
 }

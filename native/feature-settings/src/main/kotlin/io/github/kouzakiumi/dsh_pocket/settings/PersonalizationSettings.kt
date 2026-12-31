@@ -76,12 +76,13 @@ fun PersonalizationSettings(
         return
     }
     if (local != null && importing) {
+        BackHandler { importing = false }
         strings.ShareScreen(onBack = { importing = false }, current = live, personalization = local)
         return
     }
     var summary by remember(local) { mutableStateOf(strings.stateLoading) }
-    LaunchedEffect(local) {
-        if (local == null || !live()) return@LaunchedEffect
+    LaunchedEffect(local, editing) {
+        if (editing || local == null || !live()) return@LaunchedEffect
         summary = try {
             withContext(Dispatchers.IO) {
                 val text = local.read(live).text.orEmpty()

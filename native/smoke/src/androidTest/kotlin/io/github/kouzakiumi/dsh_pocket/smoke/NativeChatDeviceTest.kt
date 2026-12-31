@@ -28,6 +28,9 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import io.github.kouzakiumi.dsh_pocket.shell.NativeShellBackgroundService
 import java.net.InetAddress
@@ -50,6 +53,16 @@ import org.junit.Test
 
 class NativeChatDeviceTest {
     @get:Rule val compose = createAndroidComposeRule<NativeMainActivity>()
+
+    // Match the activity's own language resolution instead of assuming English.
+    private val strings: L10n
+        get() {
+            val app = compose.activity.application
+            val prefs = app.getSharedPreferences("FlutterSharedPreferences", 0)
+            val locales = compose.activity.resources.configuration.locales
+            return L10n.of(L10nLocale.resolve(prefs.getString("flutter.app_language", null),
+                List(locales.size()) { locales[it].language }))
+        }
 
     private fun node(tag: String): SemanticsNodeInteraction {
         compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
@@ -1801,14 +1814,14 @@ class NativeChatDeviceTest {
                 }
                 node("new-chat-engine").assertExists()
                 assertDraft(draft)
-                // Back keeps this engine selected. Browsing another installed CLI must not
-                // open a blank session. Only an explicit DSH selection restores its draft.
+                // Open the drawer explicitly via its top-bar button. System Back at the
+                // embedded Agent conversation root delegates to the host/OS instead of opening the drawer.
                 enabledNode("new-chat-engine").performScrollTo().performClick()
                 pickMissingAgent(host).performClick()
                 assertEquals("claude", take(host.opens).getString("backend"))
                 assertEquals(host.key, take(host.watches))
                 node("agent-workspace").assertExists()
-                UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+                node("open-session-list").performSemanticsAction(SemanticsActions.OnClick)
                 node("home-engine-claude").assertIsSelected()
                 node("home-engine-codex").performClick()
                 node("home-engine-codex").assertIsSelected()
@@ -1942,7 +1955,7 @@ class NativeChatDeviceTest {
         }
         assertEquals(1, follows.get())
         node("remote-hosts").assertExists()
-        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription(strings.commonBack).performClick()
         node("composer-field").assert(hasText("hold draft"))
         assertSame(take(eventStreams).first, take(followStreams).first)
         if (!gone("home-sidebar")) {
@@ -1968,6 +1981,23 @@ class NativeChatDeviceTest {
         assertTrue(prompts.isEmpty())
     }
 
+    @Test fun catalogueSearchBackKeepsTheListButChoosingTheCurrentChatRevealsItsDraft() = withMainChat(3) {
+        node("composer-field").performTextInput("keep catalogue draft")
+        node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+        node("home-features").performClick()
+        node("feature-list").performScrollToNode(hasTestTag("feature-search"))
+        node("feature-search").performScrollTo().performClick()
+        node("session-library-prompt").assertIsDisplayed()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(10_000) { gone("session-library") }
+        node("feature-search").assertIsDisplayed().performClick()
+        node("session-library-search").performTextInput("needle")
+        node("session-library-row:main").performClick()
+        compose.waitUntil(10_000) { gone("session-library") && gone("all-features") }
+        node("composer-field").assert(hasText("keep catalogue draft"))
+        assertTrue(prompts.isEmpty())
+    }
+
     @Test fun drawerSettingsReturnsToTheConversationWithBothBackControls() = withMainChat(3) {
         node("composer-field").performTextInput("keep settings draft")
         repeat(2) { visit ->
@@ -1979,7 +2009,7 @@ class NativeChatDeviceTest {
                 // be consumed by the IME left over from typing the draft.
                 compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             } else {
-                compose.onNode(hasContentDescription("Back") and hasAnyAncestor(hasTestTag("settings-home")))
+                compose.onNode(hasContentDescription(strings.commonBack) and hasAnyAncestor(hasTestTag("settings-home")))
                     .performClick()
             }
             compose.waitUntil(10_000) { gone("settings-home") }
@@ -2004,7 +2034,7 @@ class NativeChatDeviceTest {
         assertEquals(1, follows.get())
         node("result-Remote").performScrollTo().performClick()
         node("remote-hosts").assertExists()
-        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription(strings.commonBack).performClick()
         node("settings-query").assert(hasText("Remote host"))
         node("result-Remote").performScrollTo().performClick()
         node("remote-hosts").assertExists()
@@ -2200,7 +2230,10 @@ class NativeChatDeviceTest {
         node("workspace-refresh").assertIsEnabled()
         compose.onAllNodesWithTag("detail-back").assertCountEquals(1)
         compose.onNodeWithTag("dsh-settings-large-title").assertDoesNotExist()
+        node("detail-Changes").performScrollTo().performClick()
+        node("detail-Changes").assertIsSelected()
         node("detail-back").performClick()
+        compose.waitUntil(10_000) { gone("session-detail") }
         node("composer-field").assert(hasText("unsent in detail"))
         assertEquals(1, follows.get())
         assertEquals(1, events.get())
@@ -2867,6 +2900,44 @@ class NativeChatDeviceTest {
         node("directory-ready").assertIsEnabled()
         assertEquals(1, logins.get())
         assertEquals(4, listRequests.get())
+    }
+
+    @Test fun statusRefreshRevokesOnlyTheRefusedDirectoryAndKeepsTheOpenEditor() = withMainChat(1) {
+        val (socket, stream) = take(eventStreams)
+        val draft = "unsent during refresh"
+        node("composer-field").performTextReplacement(draft)
+        fun refreshWith(status: Int) {
+            val before = listRequests.get()
+            listStatus.set(status)
+            val statusEvent = JSONObject().put("type", "emit").put("event", "api-session/status")
+                .put("args", JSONArray().put("other").put(false))
+            assertTrue(socket.send(JSONObject().put("type", "item").put("streamId", stream)
+                .put("value", statusEvent).toString()))
+            compose.waitUntil(10_000) { listRequests.get() > before }
+        }
+
+        refreshWith(503)
+        for (refusal in listOf(401, 403)) {
+            node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+            node("home-session-main").assertIsSelected().performSemanticsAction(SemanticsActions.OnLongClick)
+            val archive = checkNotNull(enabledNode("session-archive").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            refreshWith(refusal)
+            compose.waitUntil(10_000) { gone("session-cancel") && gone("home-session-main") }
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(10_000) { gone("home-sidebar") }
+            node("composer-field").assert(hasText(draft))
+            compose.onNodeWithTag("directory-sign-in").assertDoesNotExist()
+            listStatus.set(200)
+            node("directory-retry").performClick()
+            node("directory-ready").assertExists()
+            compose.runOnIdle { archive() }
+        }
+        node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+        node("home-session-main").assertIsSelected().performClick()
+        compose.waitUntil(10_000) { gone("home-sidebar") }
+        node("composer-field").assert(hasText(draft))
+        assertEquals(1, logins.get())
+        assertTrue(workspaceCalls.isEmpty())
     }
 
     @Test fun refusedReconnectRequiresManualLoginAndIsolatesTheSameAddressAndCookie() = withMainChat(

@@ -1,16 +1,27 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import java.text.NumberFormat
+import java.util.Locale
+import kotlinx.coroutines.launch
 
 private const val ChunkSize = 1024
 internal const val MaxTimelineMessageChars = 32_768
@@ -109,17 +120,68 @@ internal fun LongMessageReader(text: String, labels: ChatTimelineLabels) {
         Text(labels.fullText)
     }
     if (!open) return
-    Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val s = labels.visualStrings
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    val summary = if (s != null) remember(text, s) {
+        val lines = if (text.isEmpty()) 0 else text.count { it == '\n' } + 1
+        val numbers = NumberFormat.getIntegerInstance(Locale.forLanguageTag(s.locale.tag))
+        s.chatOutputSummary(lines.toLong(), numbers.format(lines), numbers.format(text.length))
+    } else null
+    fun copy() {
+        val message = try {
+            clipboard.setText(AnnotatedString(text))
+            s?.commonCopied ?: labels.markdown.copied
+        } catch (_: RuntimeException) { s?.commonFailedTryAgain ?: labels.close }
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+    Dialog(
+        onDismissRequest = { open = false },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            securePolicy = SecureFlagPolicy.SecureOn,
+        ),
+    ) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { open = false }, modifier = Modifier.testTag("message-close")) {
                         Text(labels.close)
                     }
+                    if (summary != null) {
+                        Text(
+                            summary,
+                            Modifier.weight(1f).padding(horizontal = 8.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    val toEnd = list.canScrollForward
+                    IconButton(onClick = {
+                        scope.launch {
+                            if (toEnd) list.scrollToItem((chunks.size - 1).coerceAtLeast(0))
+                            else list.scrollToItem(0)
+                        }
+                    }) {
+                        ChatGlyph(
+                            if (toEnd) 0xe00e else 0xe014,
+                            if (toEnd) s?.chatOutputToEnd else s?.chatOutputToStart,
+                        )
+                    }
+                    IconButton(onClick = ::copy) {
+                        Icon(MarkdownIcons.Copy, s?.chatOutputCopyAll ?: labels.markdown.copy)
+                    }
                 }
-                LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("message-full-text")) {
-                    items(chunks.size) { index ->
-                        SelectionContainer {
+                SelectionContainer {
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("message-full-text"), state = list) {
+                        items(chunks.size) { index ->
                             Text(chunks[index], style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.fillMaxWidth().testTag("message-chunk-" + index))
                         }

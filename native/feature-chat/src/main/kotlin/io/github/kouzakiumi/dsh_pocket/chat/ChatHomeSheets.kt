@@ -256,7 +256,7 @@ private fun DrawerFolderEditor(dialog: DrawerSheet.Edit, controller: DrawerSelec
     Text(s.shellFolderMark, Modifier.padding(start = 8.dp, top = 16.dp, bottom = 8.dp),
         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val emojiSet = listOf("📁", "💼", "🧪", "📚", "🛠️", "💡", "🎯", "⭐", "🎨")
-    Column(Modifier.fillMaxWidth().background(DshThemeTokens.surfaces.pill.fallbackFill, MaterialTheme.shapes.large)
+    Column(Modifier.fillMaxWidth().background(DshThemeTokens.surfaces.pill.fill, MaterialTheme.shapes.large)
         .padding(8.dp)) {
         repeat(2) { line ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

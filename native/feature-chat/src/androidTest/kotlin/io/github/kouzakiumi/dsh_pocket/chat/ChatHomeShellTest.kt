@@ -821,6 +821,30 @@ class ChatHomeShellTest {
         assertEquals(emptyList<String>(), recorded())
     }
 
+    @Test fun switchingEnginesKeepsArchiveUndoAndCommitsOnlyAfterExpiry() {
+        val actions = drawerActions()
+        val source = agentSource { emptyList() }
+        var agent by mutableStateOf<ChatAgentDrawerSource?>(null)
+        compose.setContent { Shell(host = true, actions = actions, agent = agent) }
+        openDrawer()
+        fun archiveAndSwitch() {
+            row("a").performSemanticsAction(SemanticsActions.OnLongClick)
+            tag("session-archive").performScrollTo().performClick()
+            compose.runOnIdle { agent = source }
+            tag("home-undo").assertIsDisplayed()
+            assertTrue(recorded().isEmpty())
+        }
+        archiveAndSwitch()
+        tag("home-undo").performClick()
+        compose.mainClock.advanceTimeBy(4500)
+        compose.runOnIdle { agent = null }
+        row("a").assertIsDisplayed()
+        archiveAndSwitch()
+        compose.mainClock.advanceTimeBy(4500)
+        tag("home-undo").assertDoesNotExist()
+        assertEquals(listOf("archive:a"), recorded())
+    }
+
     @Test fun cancelledMenuCannotActOnASecondMenuForTheSameChat() {
         val actions = drawerActions()
         compose.setContent { Shell(host = true, actions = actions) }

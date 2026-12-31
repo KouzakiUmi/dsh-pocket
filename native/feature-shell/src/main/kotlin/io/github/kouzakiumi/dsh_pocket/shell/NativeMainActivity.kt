@@ -51,6 +51,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.MonoFontChoice
 import io.github.kouzakiumi.dsh_pocket.core.design.UiFontChoice
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShare
+import io.github.kouzakiumi.dsh_pocket.settings.FixedPageBackdrops
 import io.github.kouzakiumi.dsh_pocket.settings.LaunchScreenOverlay
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelPreferences
 import io.github.kouzakiumi.dsh_pocket.settings.ThemeWindowBars
@@ -239,6 +240,10 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
         saved["preview"] = mode.wireValue
     }
 
+    fun clearPreview() {
+        saved["preview"] = null as String?
+    }
+
     override fun onCleared() = updates.cancel()
 }
 
@@ -312,7 +317,11 @@ private fun NativeShell(window: android.view.Window, engine: EngineSettingsHost?
         fun openPage(page: ShellPage, focus: String? = null) {
             when {
                 page == ShellPage.ChatTextSize || page == ShellPage.Language -> editor = page
-                page == ShellPage.Theme -> nav.navigate(Appearance) { launchSingleTop = true }
+                page == ShellPage.Theme -> if (managed) {
+                    nav.navigate(PreferencesPage(ShellPage.Appearance)) { launchSingleTop = true }
+                } else {
+                    nav.navigate(Appearance) { launchSingleTop = true }
+                }
                 page == ShellPage.Settings -> nav.navigate(Home) { launchSingleTop = true }
                 page == ShellPage.Engine && engine != null -> nav.navigate(EnginePage(focus)) { launchSingleTop = true }
                 page == ShellPage.SharedLinks -> model.inbox.offer(ShellEntry.Share(hostedOnly = true))
@@ -354,7 +363,8 @@ private fun NativeShell(window: android.view.Window, engine: EngineSettingsHost?
             { ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight) }
         } else null
         CompositionLocalProvider(LocalAskGuide provides guide, LocalFeatureTileStyle provides options.tiles,
-            LocalPageMotion provides motion, LocalDshBackdropOverlay provides backdropOverlay) {
+            LocalPageMotion provides motion) {
+        FixedPageBackdrops(!options.animations, options.lightweight, backdropOverlay) {
         HostUiBox(ui, model.hostUi.restored) {
             SettingsMenuScope(nav, model, engine.takeIf { managed }, strings) {
             NavHost(navController = nav, startDestination = if (managed) Conversations else Home,
@@ -634,9 +644,14 @@ private fun NativeShell(window: android.view.Window, engine: EngineSettingsHost?
                     }
                 }
                 composable<Appearance> { entry ->
+                    fun leave() {
+                        model.clearPreview()
+                        if (nav.currentBackStackEntry === entry) nav.popBackStack()
+                    }
+                    BackHandler { leave() }
                     DshSettingsScaffold(
                         title = strings.shellThemeMode,
-                        onNavigateBack = { if (nav.currentBackStackEntry === entry) nav.popBackStack() },
+                        onNavigateBack = ::leave,
                         backContentDescription = strings.commonBack,
                     ) {
                         item {
@@ -656,7 +671,7 @@ private fun NativeShell(window: android.view.Window, engine: EngineSettingsHost?
                                 if (standalone && mode != settings.themeMode) {
                                     DshSettingsRow(title = strings.commonSave, showChevron = false,
                                         modifier = Modifier.testTag("save-theme-mode"),
-                                        onClick = { model.save { setThemeMode(mode) } })
+                                        onClick = { model.applyMode(mode) })
                                 }
                                 if (model.saveFailed.collectAsStateWithLifecycle().value) {
                                     androidx.compose.material3.Text(strings.commonSaveFailedRetry)
@@ -671,6 +686,7 @@ private fun NativeShell(window: android.view.Window, engine: EngineSettingsHost?
             if (standalone) editor?.let { target ->
                 SettingsEditor(target, strings, model, config) { editor = null }
             }
+        }
         }
         }
         val delivery = model.inbox.current
@@ -708,7 +724,11 @@ private fun NativeShell(window: android.view.Window, engine: EngineSettingsHost?
                 when (page) {
                     in devicePages -> openPage(checkNotNull(page))
                     ShellPage.Settings -> openPage(ShellPage.Settings)
-                    ShellPage.Theme -> nav.navigate(Appearance) { launchSingleTop = true }
+                    ShellPage.Theme -> if (managed) {
+                        nav.navigate(PreferencesPage(ShellPage.Appearance)) { launchSingleTop = true }
+                    } else {
+                        nav.navigate(Appearance) { launchSingleTop = true }
+                    }
                     ShellPage.Engine -> if (engine != null) nav.navigate(EnginePage((entry as? ShellEntry.Page)?.focus)) { launchSingleTop = true }
                         else {
                             delivery.entry = ShellEntry.Invalid

@@ -313,6 +313,96 @@ class ScheduleSettingsLogicTest {
         }
     }
 
+    @Test
+    fun delayedInitialTaskCannotTakeOverTheCreateForm() {
+        val catalog = CompletableDeferred<DshRpcResult>()
+        val gateway = CarrierScheduleSettingsGateway(FakeScheduleCarrier { endpoint, _ ->
+            assertEquals("schedule/catalog", endpoint)
+            catalog.await()
+        })
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val controller = ScheduleSettingsController(gateway, scope, en, initialSession = "s", initialTask = "t")
+            controller.start()
+            controller.openCreate()
+            controller.updateEditor { it.copy(title = "Unfinished") }
+            catalog.complete(DshRpcResult.Ok(buildJsonArray {
+                add(buildJsonObject { put("id", "t"); put("sessionId", "s"); put("kind", "daily") })
+            }))
+            assertEquals("t", controller.state.value.tasks.single().id)
+            assertEquals(SchedulePageMode.Create, controller.state.value.mode)
+            assertEquals("Unfinished", controller.state.value.editor?.title)
+        } finally { scope.cancel() }
+    }
+
+    @Test
+    fun backProtectsOnlyChangedFieldsAndNeverDropsAnInFlightEdit() {
+        val response = CompletableDeferred<DshRpcResult>()
+        val gateway = CarrierScheduleSettingsGateway(FakeScheduleCarrier { endpoint, _ ->
+            assertEquals("schedule/update", endpoint)
+            response.await()
+        })
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val controller = ScheduleSettingsController(gateway, scope, en, initialSession = "s", defaultTimeZone = "UTC")
+            val state = controller.state
+            controller.openCreate()
+            controller.submitEditor()
+            assertNotNull(state.value.editor?.titleError)
+            assertFalse(controller.navigateBack())
+            assertEquals(SchedulePageMode.List, state.value.mode)
+            controller.openCreate()
+            val initial = requireNotNull(state.value.editor)
+            controller.updateEditor { it.copy(timeText = "17:00") }
+            controller.navigateBack()
+            assertTrue(state.value.confirmDiscard)
+            controller.navigateBack()
+            assertFalse(state.value.confirmDiscard)
+            assertEquals("17:00", state.value.editor?.timeText)
+            controller.updateEditor { initial }
+            controller.navigateBack()
+            assertEquals(SchedulePageMode.List, state.value.mode)
+
+            controller.openCreate()
+            controller.updateEditor { it.copy(title = "Digest", prompt = "Summarize") }
+            controller.submitEditor()
+            assertTrue(state.value.pendingConfirm is ScheduleConfirmAction.Create)
+            controller.navigateBack()
+            assertNull(state.value.pendingConfirm)
+            assertFalse(state.value.confirmDiscard)
+            controller.navigateBack()
+            assertTrue(state.value.confirmDiscard)
+            controller.confirmPending()
+            assertEquals(SchedulePageMode.List, state.value.mode)
+            assertNull(state.value.editor)
+
+            val task = requireNotNull(ScheduleTask.fromJson(buildJsonObject {
+                put("id", "daily"); put("sessionId", "s"); put("kind", "daily")
+                put("time", "09:00"); put("timeZone", "UTC"); put("status", "active")
+                put("title", "Digest"); put("prompt", "Summarize")
+            }))
+            controller.openEdit(task)
+            controller.navigateBack()
+            assertEquals(SchedulePageMode.Detail, state.value.mode)
+            controller.openEdit(task)
+            controller.updateEditor { it.copy(prompt = "Updated") }
+            controller.submitEditor()
+            assertTrue(state.value.busy)
+            assertFalse(controller.navigateBack())
+            controller.updateEditor { it.copy(prompt = "Late edit") }
+            assertFalse(state.value.confirmDiscard)
+            assertEquals("Updated", state.value.editor?.prompt)
+            response.complete(DshRpcResult.Error(DshRemoteException("permission-denied", "denied")))
+            assertNotNull(state.value.editor?.saveError)
+            controller.navigateBack()
+            assertTrue(state.value.confirmDiscard)
+            controller.confirmPending()
+            assertEquals(SchedulePageMode.Detail, state.value.mode)
+            assertEquals(task, state.value.selectedTask)
+            assertNull(state.value.editor)
+        } finally { scope.cancel() }
+    }
+
     @Test(timeout = 30_000)
     fun controllerRequiresConfirmationAndDropsStaleResultsAfterCancel(): Unit = runBlocking {
         val sampleTask = ScheduleTask.fromJson(

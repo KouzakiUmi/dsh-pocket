@@ -2297,4 +2297,44 @@ class AgentScreenTest {
             assertEquals(1, outerBack)
         }
     }
+
+    @Test fun embeddedAttachedAgentWithOptedOutBackLetsOuterBackHandlerRun() {
+        val watch = MemberCarrier("fake")
+        val carrier = object : DshCarrier by watch {
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                val op = args.getValue("request").jsonObject.getValue("op").jsonPrimitive.content
+                val reply = when (op) {
+                    "list" -> """{"backends":[{"id":"claude","label":"Claude","installed":true,"auth":"ok"}]}"""
+                    "open" -> """{"key":"claude/s"}"""
+                    else -> error("Unexpected request: $op")
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement("""{"ok":true,"result":$reply}"""))
+            }
+        }
+        val drawer = AgentDrawerBinding("claude", "/project")
+        lateinit var back: OnBackPressedDispatcher
+        var hostBack = 0
+        var outerBack = 0
+        compose.setContent {
+            back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            DshTheme(darkTheme = false) {
+                androidx.activity.compose.BackHandler { outerBack++ }
+                AgentRoute(
+                    carrier, strings, onBack = { hostBack++ }, current = { true },
+                    initialBackend = "claude", newChatCwd = { "/project" },
+                    agentDrawer = drawer, interceptEmptyBack = false,
+                )
+            }
+        }
+        // Only the watch snapshot supplies the task. The welcome page can appear before attach.
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag(AgentActivityTags.Tasks).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(listOf("watch:claude/s"), watch.requests.toList())
+        compose.runOnIdle { back.onBackPressed() }
+        compose.runOnIdle {
+            assertEquals(0, hostBack)
+            assertEquals(1, outerBack)
+        }
+    }
 }

@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import io.github.kouzakiumi.dsh_pocket.chat.readBoundedPicture
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import java.io.DataInputStream
 import java.io.File
@@ -187,6 +189,20 @@ internal class LocalThemeLibrary(private val filesDir: File) {
         }
     }
 
+    // Keep exported theme packs compatible with the existing PNG/WebP/GIF schema.
+    // The picker may supply a camera JPEG with EXIF rotation and an unrelated file name.
+    @Suppress("DEPRECATION") // WEBP is supported on API 26 as well as newer Android versions.
+    private fun normalizeJpeg(file: File) {
+        val jpeg = file.inputStream().buffered().use {
+            it.read() == 0xff && it.read() == 0xd8 && it.read() == 0xff
+        }
+        if (!jpeg) return
+        val bitmap = checkNotNull(file.inputStream().use { readBoundedPicture(it, IMAGE_LIMIT.toInt(), 2048) })
+        try {
+            file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.WEBP, 95, it)) }
+        } finally { bitmap.recycle() }
+    }
+
     fun pick(work: Stage, input: InputStream, requestedName: String, font: Boolean): String = synchronized(work) {
         val dir = work.dir
         require(dir.canonicalFile == dir && dir.isDirectory && dir.parentFile == root)
@@ -199,7 +215,10 @@ internal class LocalThemeLibrary(private val filesDir: File) {
                     0x4f54544f -> ".otf"
                     else -> error("font")
                 }
-            } else inspectThemeArtwork(tmp.inputStream(), complete = false).suffix
+            } else {
+                normalizeJpeg(tmp)
+                inspectThemeArtwork(tmp.inputStream(), complete = false).suffix
+            }
             val base = requestedName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_-]+"), "-")
                 .trim('-', '_').take(60).ifEmpty { if (font) "font" else "art" }
             val used = dir.listFiles().orEmpty().map { it.name.lowercase() }.toSet()

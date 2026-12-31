@@ -2339,13 +2339,6 @@ class L10nZh extends L10n {
   String get agentUninstallUnmanaged => 'Pocket 无法确认此程序由它管理，请在安装处卸载。';
 
   @override
-  String get agentCodexExtendedContextTitle => '扩展上下文';
-
-  @override
-  String get agentCodexExtendedContextHint =>
-      '这台主机默认请求 GPT-6.3 400K、其他 Codex 模型 500K。开启后统一请求 872K。新开或重新启动会话生效，实际容量由 CLI 和服务端决定。';
-
-  @override
   String get agentBackendHistoryUnsupported => '此 CLI 未通过 ACP 提供历史会话列表，可在终端用其自带命令恢复会话。';
 
   @override

@@ -1,0 +1,7 @@
+{
+  "terminalDirectMode": "Прямой ввод",
+  "terminalDirectHint": "Ввод сразу отправляется",
+  "terminalLineMode": "Ввод строки",
+  "terminalSelectionStart": "Начало выделения",
+  "terminalSelectionEnd": "Конец выделения"
+}

@@ -2456,13 +2456,6 @@ class L10nEs extends L10n {
       'Pocket no puede verificar que gestione el programa. Desinstálalo donde lo instalaste.';
 
   @override
-  String get agentCodexExtendedContextTitle => 'Contexto ampliado';
-
-  @override
-  String get agentCodexExtendedContextHint =>
-      'Este host solicita 400K para GPT-6.3 y 500K para otros modelos de Codex. Activa esta opción para solicitar 872K en sesiones nuevas o reiniciadas. El límite depende de la CLI y del servicio.';
-
-  @override
   String get agentBackendHistoryUnsupported =>
       'Esta CLI no ofrece la lista de sesiones por ACP. Usa el comando propio de la CLI en una terminal para reanudar una sesión.';
 

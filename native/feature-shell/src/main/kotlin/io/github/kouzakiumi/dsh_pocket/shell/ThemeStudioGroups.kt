@@ -1,13 +1,28 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.*
@@ -18,22 +33,23 @@ import kotlin.math.round
 @Composable
 internal fun StudioFields(
     draft: ThemeStudioDraft, group: StudioSection, dark: Boolean, open: Boolean, toggle: () -> Unit,
-    pick: (StudioAsset) -> Unit,
+    pick: (StudioAsset) -> Unit, wallpaperGuard: Boolean? = null, moving: Boolean = false,
+    hidingWallpaper: Boolean = false,
 ) {
     val s = draft.s
     val more: @Composable () -> Unit = {
         TextButton(toggle, modifier = Modifier.testTag("theme-studio-more-${group.id}")) {
             ChatGlyph(if (open) 0xe008 else 0xe007, size = 16, color = LocalContentColor.current)
-            Text(if (open) s.commonCollapse else s.studio("更多选项", "More options"))
+            Text(if (open) s.commonCollapse else s.studioMore)
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(s.studio(group.zh, group.en), style = MaterialTheme.typography.titleSmall)
+        Text(group.title(s), style = MaterialTheme.typography.titleSmall)
         with(draft) {
             when (group) {
                 StudioSection.Info -> Basics(open, more)
                 StudioSection.Colors -> Colors(dark, open, more)
-                StudioSection.Surfaces -> Surfaces(dark, open, more, pick)
+                StudioSection.Surfaces -> Surfaces(dark, open, more, pick, wallpaperGuard, moving, hidingWallpaper)
                 StudioSection.Typography -> Fonts(open, more, pick)
                 StudioSection.Shapes -> Shapes(open, more)
                 StudioSection.Components -> Components(open, more, pick)
@@ -91,23 +107,34 @@ private fun <T : Enum<T>> ThemeStudioDraft.Options(
 ) = Choices(label, value, values.map { it to s.studioLabel(it) }, write)
 
 @Composable
-internal fun Tune(
+internal fun ThemeStudioDraft.Tune(
     label: String, value: Double?, min: Double, max: Double, fallback: Number = min,
-    step: Double = .01, reset: (() -> Unit)? = null, write: (Double) -> Unit,
+    step: Double = .01, reset: (() -> Unit)? = null, percent: Boolean = false,
+    tag: String? = null, sample: (@Composable () -> Unit)? = null, write: (Double) -> Unit,
 ) {
     val shown = (value ?: fallback.toDouble()).coerceIn(min, max)
+    val sliderId = remember(label) { Any() }
+    val display = if (percent) "${(shown * 100).roundToInt()}%"
+        else String.format(Locale.ROOT, "%.2f", shown).trimEnd('0').trimEnd('.')
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text(String.format(Locale.ROOT, "%.2f", shown).trimEnd('0').trimEnd('.'),
+            if (sample != null && LocalDensity.current.fontScale <= 1.3f) sample()
+            Text(display, modifier = Modifier.widthIn(min = 54.dp), textAlign = TextAlign.End,
                 color = if (value == null) DshThemeTokens.colors.textTertiary else MaterialTheme.colorScheme.primary)
             if (reset != null) IconButton(reset, enabled = value != null) {
                 ChatGlyph(0xe039, label, size = 16, color = LocalContentColor.current)
             }
         }
         Slider(shown.toFloat(), { at ->
-            write((round(at.toDouble() / step) * step).coerceIn(min, max))
-        }, valueRange = min.toFloat()..max.toFloat())
+            slide(sliderId) { write((round(at.toDouble() / step) * step).coerceIn(min, max)) }
+        }, modifier = Modifier
+            // The list already has 16dp gutters. Leave the thumb clear of the system back gesture.
+            .windowInsetsPadding(WindowInsets.systemGestures.only(WindowInsetsSides.Horizontal)
+                .exclude(WindowInsets(left = 16.dp, right = 16.dp)))
+            .semantics { contentDescription = label; stateDescription = display }
+            .then(if (tag != null) Modifier.testTag("theme-studio-$tag") else Modifier),
+            onValueChangeFinished = { endSlide() }, valueRange = min.toFloat()..max.toFloat())
     }
 }
 
@@ -140,15 +167,78 @@ private fun ThemeStudioDraft.Art(
     if (value != null) Text(value, color = if (value in missing) MaterialTheme.colorScheme.error else LocalContentColor.current)
 }
 
+/** A fixed light/dark boundary makes small alpha and blur changes visible at thumb size. */
 @Composable
-private fun ThemeStudioDraft.Surfaces(dark: Boolean, open: Boolean, more: @Composable () -> Unit, pick: (StudioAsset) -> Unit) {
+private fun MaterialSample(tag: String, glass: GlassStyle, shape: Shape, scheme: ColorScheme) {
+    val enabled = DshThemeTokens.surfaces.blurEnabled
+    val backdrop = rememberDshGlassBackdrop(enabled && glass.blurs && glass.fill.alpha < 1f)
+    val swatch = remember(scheme) {
+        val a = lerp(scheme.surface, scheme.primary, .74f)
+        val b = lerp(scheme.surface, scheme.tertiary, .15f)
+        Brush.linearGradient(0f to a, .48f to a, .48f to b, 1f to b)
+    }
+    Box(Modifier.size(72.dp, 38.dp).testTag("theme-studio-sample-$tag")
+        .clip(RoundedCornerShape(8.dp)).clearAndSetSemantics {}) {
+        Box(Modifier.matchParentSize().recordGlassBackdrop(backdrop).background(swatch))
+        CompositionLocalProvider(LocalDshGlassBackdrop provides backdrop) {
+            Box(Modifier.matchParentSize().padding(4.dp).dshGlassSurface(shape, glass, enabled),
+                contentAlignment = Alignment.Center) {
+                Text("Aa", style = MaterialTheme.typography.labelMedium, color = scheme.onSurface)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeStudioDraft.Surfaces(
+    dark: Boolean, open: Boolean, more: @Composable () -> Unit, pick: (StudioAsset) -> Unit,
+    wallpaperGuard: Boolean?, moving: Boolean, hidingWallpaper: Boolean,
+) {
     val v = pack.surfaces
     fun change(write: (ThemeSurfaceSpec) -> ThemeSurfaceSpec) = update { it.copy(surfaces = write(it.surfaces)) }
+    val raw = remember(pack.palette, v, dark) {
+        val accent = DshAccent.fromThemePack(pack)
+        val base = if (dark) DshSurfaces.dark(accent) else DshSurfaces.light(accent)
+        applyThemePackSurfaces(base, pack, dark, blurEnabled = true)
+    }
+    val glass = remember(raw, wallpaperGuard, moving, pack.palette, v) {
+        val guard = wallpaperGuard ?: false.takeIf { v.backdropImage != null && v.backdropOpacity > 0 }
+        if (guard == null) raw else raw.forWallpaper(dark, guarded = guard, pack = pack, moving = moving)
+    }
+    val style = remember(pack, dark) { DshThemeStyle.build(pack, dark) }
+    val scheme = remember(raw.accent, pack.palette, dark) {
+        val base = if (dark) DshPalette.darkScheme(raw.accent) else DshPalette.lightScheme(raw.accent)
+        applyThemePackScheme(base, pack, dark)
+    }
     Options(s.studio("材质", "Material"), v.preset, ThemeSurfacePreset.entries, ::preset)
+    // Keep this row mounted during slider drags so the field under the finger never moves.
+    TextButton(onClick = ::followMaterial, enabled = hasFixedControls,
+        modifier = Modifier.testTag("theme-studio-follow-material")) {
+        Text(if (hasFixedControls) s.studio("让顶栏和输入框跟随材质", "Match header and composer to material")
+            else s.studio("顶栏和输入框已跟随材质", "Header and composer follow material"))
+    }
+    Tune(s.studio("胶囊不透明度", "Pill opacity"), v.pillOpacity, 0.0, 1.0, glass.pill.fill.alpha,
+        reset = { change { it.copy(pillOpacity = null) } }, percent = true, tag = "pill-opacity",
+        sample = { MaterialSample("pill", glass.pill, style.pillShape(30f), scheme) }) { a ->
+        change { it.copy(pillOpacity = a) }
+    }
+    Tune(s.studio("卡片不透明度", "Card opacity"), v.cardOpacity, 0.0, 1.0, glass.card.fill.alpha,
+        reset = { change { it.copy(cardOpacity = null) } }, percent = true, tag = "card-opacity",
+        sample = { MaterialSample("card", glass.card, style.cardShape(), scheme) }) { a ->
+        change { it.copy(cardOpacity = a) }
+    }
+    ControlTints(dark, raw, glass, scheme, style)
+    if (wallpaperGuard != null || hidingWallpaper) Text(
+        if (hidingWallpaper) s.studio("仅预览隐藏了当前壁纸。要在会话中使用主题背景，请在壁纸设置中关闭自定义壁纸。",
+            "Wallpaper is hidden in this preview. Turn off custom wallpaper in Settings to see the theme background in chats.")
+        else s.studio("预览正使用当前壁纸。关闭上方的壁纸开关可查看主题背景，不会修改已设置的壁纸。",
+            "Turn off Wallpaper in the preview to see the theme background. Your wallpaper stays in place."),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     Options(s.studio("背景渐变方向", "Backdrop gradient"), v.backdropGradient, ThemeBackdropGradient.entries) { option ->
         change { it.copy(backdropGradient = option) }
     }
-    Art(StudioAsset.Background, s.studio("选择背景图（PNG / WebP / GIF）", "Pick a backdrop (PNG / WebP / GIF)"), v.backdropImage, pick)
+    Art(StudioAsset.Background, s.studioBackdrop, v.backdropImage, pick)
     if (v.backdropImage != null) {
         Tune(s.studio("背景图不透明度", "Backdrop opacity"), v.backdropOpacity, 0.0, 1.0) { a -> change { it.copy(backdropOpacity = a) } }
         Toggle(s.studio("小图平铺", "Tile the image"), v.backdropRepeat) { a -> change { it.copy(backdropRepeat = a) } }
@@ -164,26 +254,51 @@ private fun ThemeStudioDraft.Surfaces(dark: Boolean, open: Boolean, more: @Compo
         Tune(s.studio("纹理深浅", "Pattern strength"), v.patternOpacity, 0.0, 1.0) { a -> change { it.copy(patternOpacity = a) } }
         Tune(s.studio("纹理疏密", "Pattern spacing"), v.patternScale, .5, 3.0) { a -> change { it.copy(patternScale = a) } }
         Options(s.studio("光晕位置", "Glow position"), v.glowLayout, ThemeGlowLayout.entries) { a -> change { it.copy(glowLayout = a) } }
-        val glass = remember(pack.palette, v, dark) {
-            val accent = DshAccent.fromThemePack(pack)
-            val base = if (dark) DshSurfaces.dark(accent) else DshSurfaces.light(accent)
-            applyThemePackSurfaces(base, pack, dark, blurEnabled = true)
-        }
         Text(s.studio("材质微调（没动过的跟着材质走）", "Material tuning (untouched values follow the material)"))
         Tune(s.studio("顶栏模糊", "Top bar blur"), v.chromeBlur, 0.0, 40.0, glass.chrome.blurSigmaDp, step = 1.0,
             reset = { change { it.copy(chromeBlur = null) } }) { a -> change { it.copy(chromeBlur = a) } }
-        Tune(s.studio("面板模糊", "Sheet blur"), v.sheetBlur, 0.0, 40.0, glass.sheet.blurSigmaDp, step = 1.0,
+        // Standalone modal windows cannot sample the chat backdrop.
+        Tune(s.studio("面板模糊（仅导出）", "Sheet blur (export only)"), v.sheetBlur, 0.0, 40.0, glass.sheet.blurSigmaDp, step = 1.0,
             reset = { change { it.copy(sheetBlur = null) } }) { a -> change { it.copy(sheetBlur = a) } }
-        Tune(s.studio("卡片不透明度", "Card opacity"), v.cardOpacity, 0.0, 1.0, glass.card.fill.alpha,
-            reset = { change { it.copy(cardOpacity = null) } }) { a -> change { it.copy(cardOpacity = a) } }
-        Tune(s.studio("胶囊不透明度", "Pill opacity"), v.pillOpacity, 0.0, 1.0, glass.pill.fill.alpha,
-            reset = { change { it.copy(pillOpacity = null) } }) { a -> change { it.copy(pillOpacity = a) } }
         Tune(s.studio("描边粗细", "Edge width"), v.hairlineWidth, 0.0, 3.0, glass.chrome.hairlineWidthDp, step = .1,
             reset = { change { it.copy(hairlineWidth = null) } }) { a -> change { it.copy(hairlineWidth = a) } }
-        Tune(s.studio("边缘高光", "Edge highlight"), v.rimOpacity, 0.0, 1.0, 1.0,
-            reset = { change { it.copy(rimOpacity = null) } }) { a -> change { it.copy(rimOpacity = a) } }
-        Tune(s.studio("阴影", "Shadow"), v.shadowOpacity, 0.0, 1.0, 1.0,
-            reset = { change { it.copy(shadowOpacity = null) } }) { a -> change { it.copy(shadowOpacity = a) } }
+        if (v.preset == ThemeSurfacePreset.glass || v.preset == ThemeSurfacePreset.elevated) {
+            Tune(s.studio("边缘高光", "Edge highlight"), v.rimOpacity, 0.0, 1.0, 1.0,
+                reset = { change { it.copy(rimOpacity = null) } }) { a -> change { it.copy(rimOpacity = a) } }
+            Tune(s.studio("阴影", "Shadow"), v.shadowOpacity, 0.0, 1.0, 1.0,
+                reset = { change { it.copy(shadowOpacity = null) } }) { a -> change { it.copy(shadowOpacity = a) } }
+        } else Text(s.studio("磨砂玻璃和浮雕卡片可以调整高光和阴影。",
+            "Glass and elevated cards support highlights and shadows."),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Store per-mode tint in the existing ARGB fields so exported packs stay compatible. */
+@Composable
+private fun ThemeStudioDraft.ControlTints(
+    dark: Boolean, raw: DshSurfaces, glass: DshSurfaces, scheme: ColorScheme, style: DshThemeStyle,
+) {
+    val custom = if (dark) pack.palette.dark else pack.palette.light
+    val mode = if (dark) s.studio("深色", "Dark") else s.studio("浅色", "Light")
+    val header = pack.components.headerStyle
+    if (header == ThemeHeaderStyle.glass || header == ThemeHeaderStyle.outlined) {
+        val tint = raw.chrome.fill
+        val initial = (style.headerGlass(scheme, raw) ?: raw.chrome).fill.alpha
+        Tune(s.studio("顶栏底色 · $mode", "Header tint · $mode"),
+            custom.chromeFill?.let { Color(it).alpha.toDouble() }, 0.0, 1.0, initial,
+            reset = { colors(dark) { it.copy(chromeFill = null) } }, percent = true, tag = "chrome-tint",
+            sample = { MaterialSample("header", style.headerGlass(scheme, glass) ?: glass.chrome, style.pillShape(30f), scheme) }) { a ->
+            colors(dark) { it.copy(chromeFill = tint.copy(alpha = a.toFloat()).toArgb()) }
+        }
+    }
+    val fill = style.composerGlass(scheme, raw).fill
+    Tune(s.studio("输入框底色 · $mode", "Composer tint · $mode"),
+        custom.composerFill?.let { Color(it).alpha.toDouble() }, 0.0, 1.0, fill.alpha,
+        reset = { colors(dark) { it.copy(composerFill = null) } }, percent = true, tag = "composer-tint",
+        sample = { MaterialSample("composer", style.composerGlass(scheme, glass),
+            DshShapeTokens.cornerShape(style.composerRadius, style = style.shapes.cornerStyle), scheme) }) { a ->
+        val color = custom.composerFill?.let { Color(it) } ?: fill
+        colors(dark) { it.copy(composerFill = color.copy(alpha = a.toFloat()).toArgb()) }
     }
 }
 

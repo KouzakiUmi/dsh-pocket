@@ -96,6 +96,7 @@ private fun PhoneScope.AddPackage(allow: Boolean, policies: Policies, dismiss: (
     val change = if (allow) PolicyEdit.Allow(name, true) else PolicyEdit.Rule(name, rule)
     val valid = validPackage(name) && policies.allows(change, false)
     PhoneDialog(if (allow) phoneAlwaysAllowAdd else phoneAppRulesAdd, commonCancel, dismiss, commonAdd,
+        unsaved = strings.takeIf { pkg.isNotEmpty() || rule != AppRule.Deny },
         enabled = valid && idle, onConfirm = { dismiss(); policy(change) }) {
         OutlinedTextField(
             value = pkg, onValueChange = { pkg = it }, singleLine = true,

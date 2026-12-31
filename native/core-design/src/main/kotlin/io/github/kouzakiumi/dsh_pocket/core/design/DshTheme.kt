@@ -13,7 +13,6 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -71,6 +70,7 @@ data class DshThemeStyle(
     val rule: Color? = null,
     val userBubbleBorder: Color? = null,
     val assistantBorder: Color? = null,
+    val chromeFill: Color? = null,
     val composerFill: Color? = null,
     val composerBorder: Color? = null,
     val sendButton: Color? = null,
@@ -129,20 +129,30 @@ data class DshThemeStyle(
         )
     }
 
-    /** Header glass aware of wallpaper readability (matches Flutter glass.dart outlined-over-wallpaper rule). */
+    /** Keep the header outline/ghost shape, with the same wallpaper tint as other controls. */
     fun headerGlass(colors: ColorScheme, surfaces: DshSurfaces): GlassStyle? {
         val base = headerGlass(colors) ?: return null
-        if (surfaces.hasWallpaper && components.headerStyle == ThemeHeaderStyle.outlined) {
-            val seed = if (base.fill.alpha == 0f) surfaces.chrome.fill else base.fill
-            val tint = seed.copy(alpha = 0.80f)
+        if (!surfaces.hasWallpaper) {
+            if (components.headerStyle != ThemeHeaderStyle.outlined) return base
+            val tint = chromeFill ?: Color.Transparent
             return base.copy(
-                fill = tint,
-                fallbackFill = tint.compositeOver(surfaces.backdropTop.copy(alpha = 1f)),
+                fill = tint, fallbackFill = tint,
                 blurSigmaDp = surfaces.chrome.blurSigmaDp,
-                hairline = colors.onSurface.copy(alpha = 0.22f).compositeOver(surfaces.backdropTop.copy(alpha = 1f)),
+                hairlineWidthDp = this.surfaces.hairlineWidth?.toFloat() ?: base.hairlineWidthDp,
             )
         }
-        return base
+        return when (components.headerStyle) {
+            ThemeHeaderStyle.outlined -> surfaces.chrome.copy(
+                hairlineWidthDp = this.surfaces.hairlineWidth?.toFloat() ?: 1f,
+                rim = Color.Transparent, shadows = emptyList(),
+            )
+            ThemeHeaderStyle.ghost -> if (surfaces.wallpaperMoving && surfaces.wallpaperGuarded)
+                base.copy(fill = surfaces.chrome.fill, fallbackFill = surfaces.chrome.fallbackFill) else base
+            ThemeHeaderStyle.minimal -> surfaces.chrome.copy(
+                hairline = Color.Transparent, rim = Color.Transparent, shadows = emptyList(), blurSigmaDp = 0f,
+            )
+            else -> base
+        }
     }
 
     /** Composer material shared by chat and room inputs, respecting pack fill/border overrides. */
@@ -164,12 +174,20 @@ data class DshThemeStyle(
                 hairlineWidthDp = borderWidth.value.coerceIn(1f, 2.5f),
             )
         }
-        val fill = composerFill
-        val border = composerBorder
-        return if (fill == null && border == null) base else base.copy(
-            fill = fill ?: base.fill,
-            fallbackFill = fill?.compositeOver(colors.surface) ?: base.fallbackFill,
-            hairline = border ?: base.hairline,
+        val floating = components.composerStyle == ThemeComposerStyle.floatingGlass
+        val custom = composerFill ?: base.fill.takeUnless { floating }
+        val fill = when {
+            custom == null -> base.fill
+            !surfaces.hasWallpaper -> custom
+            else -> wallpaperControlTint(custom, this.surfaces.preset, surfaces.wallpaperGuarded,
+                surfaces.wallpaperMoving, explicit = composerFill != null)
+        }
+        return base.copy(
+            fill = fill,
+            fallbackFill = if (custom != null) fill else base.fallbackFill,
+            hairline = composerBorder ?: if (surfaces.hasWallpaper) surfaces.chrome.hairline else base.hairline,
+            hairlineWidthDp = this.surfaces.hairlineWidth?.toFloat() ?: base.hairlineWidthDp,
+            blurSigmaDp = this.surfaces.chromeBlur?.toFloat() ?: base.blurSigmaDp,
         )
     }
 
@@ -315,6 +333,7 @@ data class DshThemeStyle(
                 rule = o.rule?.let { Color(it) },
                 userBubbleBorder = o.userBubbleBorder?.let { Color(it) },
                 assistantBorder = o.assistantBorder?.let { Color(it) },
+                chromeFill = o.chromeFill?.let { Color(it) },
                 composerFill = o.composerFill?.let { Color(it) },
                 composerBorder = o.composerBorder?.let { Color(it) },
                 sendButton = o.sendButton?.let { Color(it) },

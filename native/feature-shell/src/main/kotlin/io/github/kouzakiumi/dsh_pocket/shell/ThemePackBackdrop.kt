@@ -35,6 +35,9 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.size.Scale
 import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.settings.WallpaperBackdrop
+import io.github.kouzakiumi.dsh_pocket.settings.WallpaperBackdropState
+import io.github.kouzakiumi.dsh_pocket.settings.pageWallpaperState
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.roundToInt
@@ -49,6 +52,24 @@ internal fun hasThemeBackdrop(): Boolean {
     return spec.pattern != ThemeBackdropPattern.none && spec.patternOpacity > 0 ||
         pack.folderPath != null && spec.backdropOpacity > 0 &&
             isSafeThemeAssetName(spec.backdropImage, THEME_IMAGE_EXTENSIONS)
+}
+
+@Composable
+internal fun ChatPageBackdrop(
+    reducedMotion: Boolean,
+    lightweight: Boolean,
+    wallpaper: WallpaperBackdropState? = pageWallpaperState(),
+    previewOnly: Boolean = false,
+    covered: Boolean = false,
+    content: @Composable (Boolean) -> Unit,
+) {
+    val shared = LocalDshBackdropOverlay.current.takeUnless { previewOnly }
+    val artwork: (@Composable () -> Unit)? = if (!hasThemeBackdrop()) null else shared ?: {
+        Box(Modifier.fillMaxSize().dshBackdrop()) {
+            ThemePackBackdrop(reducedMotion = reducedMotion || previewOnly, lightweight = lightweight)
+        }
+    }
+    WallpaperBackdrop(reducedMotion, lightweight, wallpaper, artwork, previewOnly, covered, content)
 }
 
 /** The wallpaper wins before this is composed. Paint between the gradient/glow and the

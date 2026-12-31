@@ -1,5 +1,58 @@
 # DSH Pocket · 当前交接
 
+## 2027-01-01 · 2.3.49+1 本地 main cb1d22656，待 CI 验证
+
+远端 `main` 的 `5a3c43a8c` 在 [Run 52963881564](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52963881564) 通过构建、设置和冒烟测试。Kotlin 单测失败 2 项，Android 11 聊天和平台测试分别失败 2 项和 1 项。后续 Dart、Flutter 验证和签名发布跳过。最新发布仍为 `v2.3.48+12310014`。
+
+核对了全部 71 个远端分支与本地引用，只有一个工作树。`b1bf022cf` 的工具渲染、思考展开状态与 `b8d42c3fc` 的返回策略已在主线。其他分支没有独有的 feature-chat 或 feature-agent 修复。`cb1d22656` 统一工具和审批 JSON 排版，分别检查默认预览与手动展开，并核对参数、结果两处脱敏。Agent 返回测试复用 `MemberCarrier` 的 watch 快照，确认连接后才触发系统返回。
+
+手机只做轻量检查，重型验证交给 CI。差异、版本和测试分组已核对。下一轮重点看 verify、chat、platform 及此前跳过的步骤。改动尚未推送、发布或安装。
+
+## 2026-12-31 · 2.3.49+1 恢复 Codex 上游窗口
+
+本轮获授权推送 `main`，包含下方 `6810ca428` 的编译和体验修复。核查全分支后确认旧窗口补丁 `c9b392ca7` 与后续启动参数 `f91e2e701` 均在主线。已移除双端窗口覆盖、设置入口和客户端写入。保留项目说明与工具输出预算，按 app-server 报告显示用量与容量。旧开关值在读取时忽略，下次保存设置时清理。更新本机及远端宿主后，新启动的 Codex 进程生效。
+
+手机只做轻量检查，重型验证交给 CI。双端启动、恢复、复制、用量事件、旧设置兼容性以及 Android 和 Dart 回归均待 CI 验证。
+
+## 2026-12-31 · 2.3.49+1 上轮本地修复，待 CI 验证
+
+远端 `origin/main` 为 `b8d42c3fc`。[Run 52925508201](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52925508201) 的 verify、build 和四组设备任务均在编译阶段失败，签名和发布跳过。已发布版本仍为 `v2.3.48+12310014`。
+
+本地 `main` 的 `6810ca428` 修正图片输入尾随回调、蜂群 Markdown 标签类型、时间线测试导入及会话页重复导入。同步处理功能目录返回、同一登录内切引擎的归档撤销、文件标签返回处理、定时任务与手机控制编辑保护、SSH 改回原值误提示、主题工坊重做和 JPEG 选图、终端直输和选区调整。已更新发布说明。分支核对时已刷新 origin，原主题工作 `origin/ux246/mat49` 的 `79d6c0b8f` 已在主线祖先中。本轮没有创建工作树或临时分支。
+
+手机只做轻量检查，重型验证交给 CI。已核对差异、入口、六语言资源、CI 测试类清单及发布说明版本。未经授权未推送、发布或安装。Kotlin 和 Android 编译、单测、设备测试、签名与发布均**待 CI 验证**。后续重点检查切引擎后四秒内撤销与到期写入、窄屏放大字体下的工坊、输入法组合文字和终端拖选。更多未覆盖项见体验跟踪。
+
+## 2026-12-31 · 2.3.49 跟进（修复缺失导入 + 对话返回键 + Batch 3/4 续修）
+
+前次 `b1bf022cf`（CI Run `52917710826`）在 `:core-design:compileDebugKotlin` / `compileReleaseKotlin` 因 `DshSettingsScaffold.kt` 缺失 `defaultMinSize` 导入失败，同时静态核查补出 `ChatComposerLabels.kt`（`chatMoreActions`）与 `ChatTimelineTest.kt`（`activityStepArguments`、`activityStepResult`）两处缺失导入，本次一并修复。另按用户反馈修复嵌入式 Agent 对话根部按系统返回键误打开左侧菜单（及宽屏常驻侧栏多余返回箭头），并继续落地 Batch 3/4 高收益 UX 优化（`ConversationDetails` 已访问 Tab 保活、`SessionLibrary` 弹窗防后台刷新消失与加载失败优先展示、`ScheduleSettings`/`SkillSettings`/`PersonalizationSettings` `BackHandler` 与摘要刷新、`SkillSettings` 搜索占位符、`AccountSettings` 错误文案、`WorkspaceBackupPage` 忙碌返回 toast 与 `DshConfirmDialog`、`ChatMarkdownLabels.fromL10n` 默认本地化告警标题、`ChildPromptScreen`/`HiveRoomTimeline` 外链与复制反馈）。
+
+手机只做轻量检查（自动化导入/L10n/括号核对、`git diff --check`、Python 工具单测）；全部 Kotlin/Android/Flutter 编译、单测、模拟器设备测试、签名与正式 Release 产物均**待 CI 验证**。
+
+## 2026-12-31 · 2.3.49 补修并重发（编译阻断 + UX 统一修复）
+
+前次 `5434c270b` 的 CI 运行 `52902849121` 因 `NativeConversations.kt:1907` 缺失 `.core.` 包名编译失败，签名与发布任务已跳过，故 `2.3.49` 尚未发布。本次在同一版本号 `2.3.49+1` 上一并修复该编译错误并落地全端 UX 审计的核心高优项（Batch 0/1/2 及 Batch 3/4 的关键 P0：统一非命令工具卡片渲染与脱敏/复制/Pretty JSON、升级全屏阅读器、8 处工具别名归一化、审批参数预览与高危确认默认不勾选、模型入口单源规则、听写实时状态条、手势冲突与展开图标、附件分类报错、Hive `sending`/`canSend` 拆分与可关闭报错条、托管模式深色模式路由与预览态清理、`ReplayPage` `'!'` 渲染修复、`PluginInventory` 多语言与英文插件分类修复、`DshHoldToConfirmDialog`/`DshSettingsRow` 组件修复），并补齐/更新对应回归测试。
+
+手机只做轻量检查（导入/括号/diff 校验、发布说明核对、Python 工具单测）；全部 Kotlin/Android/Flutter 编译、单测、模拟器设备测试、签名与正式 Release 产物均**待 CI 验证**。其余审计项（设置多页 `BackHandler`/草稿防丢、「全部功能」回流陷阱、`ConversationDetails` 切页卸载、`SessionLibrary` 弹窗重置、终端按键栏/直输模式、工作区备份与 SSH/手机控制表单保护）继续留待后续批次跟进。
+
+## 2026-12-31 · 2.3.49 发布交接（主题、壁纸与页面切换）
+
+`ux246-mat49` 已完成审查并修复 5 项问题（共享视频壁纸生命周期不再被栈内已覆盖聊天页阻塞、视频失败重试标记随设置同步清除避免覆盖新配置、`LocalDshBackdropOverlay` 回调稳定化、`WallpaperBackdropStateTest` 补齐并接入 `tooling/check_native_results.py`、`NativeChatDeviceTest` 改为读取 Activity 语言配置），已合入本地 `main`（`e9a8ee794`），临时工作树与本地分支已清理。版本升至 `2.3.49+1`，已更新 `RELEASE_NOTES.md` 并推送 `origin/main` 触发构建发布。
+
+手机只做轻量检查（`git diff --check`、发布说明与版本号核对、Python 工具单测）；全部 Kotlin/Android/Flutter 编译、单测、模拟器设备测试、签名与正式 Release 产物均**待 CI 验证**（以对应推送提交的 GitHub Actions 工作流为准）。尚无真机结论。
+
+## 2026-12-31 · 主题和壁纸继续（ux246/mat49）
+
+在独立工作树 `.agents/worktrees/ux246-mat49`（分支 `ux246-mat49`，基线 `79d6c0b8f`）继续。手机只做轻量检查，未运行编译、单测或设备测试，重型验证交给 CI。未推送、未合入 main。
+
+- 主题编辑器：修正 `StudioEditorBody` 默认参数内 `remember` 与滑块 `onValueChangeFinished` 引用写法，降低未编译改动的风险。
+- 设备测试：`NativeChatDeviceTest` 的返回按钮改为按应用语言解析 `commonBack`，不再硬编码英文 `Back`（Android 11 中文语言下失败的两项）。
+- 视频壁纸：共享记录层改为跟随当前页面的恢复状态（`LifecycleResumeEffect`）和能力页覆盖状态播放；能力页退出动画结束前不提前恢复；离开页面时恢复失败降级的视频，下次进入可重试。新增 `WallpaperBackdropStateTest`。
+- 仍待：Windows 正常构建编译与模拟器复验（深色气泡配色、选图后预览切换、撤销、材质调节项、动态壁纸前后台）；推送后由 CI 验证。真机无结论。
+
+## 2026-12-31 · 主题和壁纸工作中断点
+
+用户关机前要求先暂停并推送独立分支 `ux246/mat49`，基线 `07df0e4c0b`。尚未合入 main 或发布。手机只做轻量检查，重型验证交给 CI。继续时先核对分支、工作树及远端，保留未交付的改动。测试情况和下一步见[体验跟踪](docs/design/agent-experience-tracker.md)顶部。先补测主题编辑末批修改和动态壁纸前后台，再做整体验收。
+
 ## 2026-12-31 · 2.3.48 发布交接
 
 手机只做轻量检查，重型验证交给 CI。用户要求暂时收口，剩余问题和本版一并推送发布。功能截止提交为 1d1f48cf12。核对 [发布说明](RELEASE_NOTES.md)、[剩余问题及验证证据](docs/design/agent-experience-tracker.md) 和 [30 项审查](docs/design/ux-review-2026-12-30.md)。签名、正式版与增量包分别查对应推送的 [发布工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/workflows/pocket.yml)，不能用上一版成功记录代替。

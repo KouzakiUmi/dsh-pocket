@@ -1273,6 +1273,7 @@ data class ScheduleSettingsState(
     val historyError: String? = null,
     val editor: ScheduleEditorState? = null,
     val pendingConfirm: ScheduleConfirmAction? = null,
+    val confirmDiscard: Boolean = false,
 ) {
     val activeCount: Int get() = tasks.count { it.active }
     val endedCount: Int get() = tasks.count { it.isEnded }
@@ -1304,6 +1305,7 @@ internal class ScheduleSettingsController(
     private var catalogJob: Job? = null
     private var historyJob: Job? = null
     private var actionJob: Job? = null
+    private var initialEditor: ScheduleEditorState? = null
 
     fun canToggle(task: ScheduleTask): Boolean = gateway.canToggle(task)
 
@@ -1437,45 +1439,42 @@ internal class ScheduleSettingsController(
 
     fun openCreate() {
         if (!active || _state.value.busy) return
-        _state.update {
-            it.copy(
-                mode = SchedulePageMode.Create,
-                actionError = null,
-                notice = null,
-                pendingConfirm = null,
-                editor = ScheduleEditorState(
-                    isEdit = false,
-                    sessionId = initialSession.orEmpty(),
-                    supportsNewChats = gateway.supportsNewChats,
-                    target = if (initialSession.isNullOrBlank() && gateway.supportsNewChats) {
-                        ScheduleTarget.NewOnce
-                    } else ScheduleTarget.Session,
-                    draft = ScheduleDraft(timeZone = defaultTimeZone),
-                ),
-            )
-        }
+        openEditor(ScheduleEditorState(
+            isEdit = false,
+            sessionId = initialSession.orEmpty(),
+            supportsNewChats = gateway.supportsNewChats,
+            target = if (initialSession.isNullOrBlank() && gateway.supportsNewChats) {
+                ScheduleTarget.NewOnce
+            } else ScheduleTarget.Session,
+            draft = ScheduleDraft(timeZone = defaultTimeZone),
+        ))
     }
 
     fun openEdit(task: ScheduleTask) {
         if (!active || _state.value.busy || !task.active) return
-        val draft = ScheduleDraft.fromTask(task, defaultZone = defaultTimeZone)
+        openEditor(ScheduleEditorState(
+            isEdit = true,
+            originalTask = task,
+            title = task.title,
+            prompt = task.prompt,
+            customRule = task.isCustomRule,
+            draft = ScheduleDraft.fromTask(task, defaultZone = defaultTimeZone),
+        ))
+    }
+
+    private fun openEditor(editor: ScheduleEditorState) {
+        initialEditor = editor
+        // Opening the form supersedes a deep link still waiting on the initial catalog.
+        initialTask = null
         _state.update {
             it.copy(
-                mode = SchedulePageMode.Edit,
-                selectedTask = task,
+                mode = if (editor.isEdit) SchedulePageMode.Edit else SchedulePageMode.Create,
+                selectedTask = editor.originalTask,
                 actionError = null,
                 notice = null,
                 pendingConfirm = null,
-                editor = ScheduleEditorState(
-                    isEdit = true,
-                    originalTask = task,
-                    title = task.title,
-                    prompt = task.prompt,
-                    customRule = task.isCustomRule,
-                    draft = draft,
-                    timeText = draft.clockLabel,
-                    intervalText = draft.interval.toString(),
-                ),
+                confirmDiscard = false,
+                editor = editor,
             )
         }
     }
@@ -1483,13 +1482,27 @@ internal class ScheduleSettingsController(
     /** Returns true if the caller should pop out of [ScheduleSettings]. */
     fun navigateBack(): Boolean {
         val current = _state.value
-        if (current.pendingConfirm != null) {
-            _state.update { it.copy(pendingConfirm = null) }
+        if (current.pendingConfirm != null || current.confirmDiscard) {
+            dismissConfirm()
             return false
         }
-        return when (current.mode) {
+        current.editor?.let { editor ->
+            if (current.busy) return false
+            // Validation and transport messages do not change the user's input.
+            if (editor.copy(titleError = null, promptError = null, sessionError = null,
+                    timingError = null, saveError = null) != initialEditor) {
+                _state.update { it.copy(confirmDiscard = true) }
+                return false
+            }
+        }
+        return leavePage(current.mode)
+    }
+
+    private fun leavePage(mode: SchedulePageMode): Boolean {
+        initialEditor = null
+        return when (mode) {
             SchedulePageMode.Edit -> {
-                _state.update { it.copy(mode = SchedulePageMode.Detail, editor = null, actionError = null) }
+                _state.update { it.copy(mode = SchedulePageMode.Detail, editor = null, confirmDiscard = false, actionError = null) }
                 false
             }
             SchedulePageMode.Create, SchedulePageMode.Detail -> {
@@ -1498,6 +1511,7 @@ internal class ScheduleSettingsController(
                     it.copy(
                         mode = SchedulePageMode.List,
                         editor = null,
+                        confirmDiscard = false,
                         selectedTask = null,
                         history = null,
                         historyLoading = false,
@@ -1516,6 +1530,7 @@ internal class ScheduleSettingsController(
 
     fun updateEditor(transform: (ScheduleEditorState) -> ScheduleEditorState) {
         _state.update { current ->
+            if (current.busy || current.confirmDiscard || current.pendingConfirm != null) return@update current
             val ed = current.editor ?: return@update current
             current.copy(editor = transform(ed).copy(saveError = null))
         }
@@ -1523,7 +1538,7 @@ internal class ScheduleSettingsController(
 
     fun submitEditor() {
         val current = _state.value
-        if (!active || current.busy) return
+        if (!active || current.busy || current.confirmDiscard || current.pendingConfirm != null) return
         val editor = current.editor ?: return
         val title = editor.title.trim()
         val prompt = editor.prompt.trim()
@@ -1628,6 +1643,7 @@ internal class ScheduleSettingsController(
                 )
                 if (!active) return@launch
                 if (res.updated) {
+                    initialEditor = null
                     val saved = res.task ?: original.copy(title = title, prompt = prompt)
                     _state.update { cur ->
                         val nextTasks = cur.tasks.map { if (it.id == saved.id) saved else it }
@@ -1683,12 +1699,17 @@ internal class ScheduleSettingsController(
     }
 
     fun dismissConfirm() {
-        _state.update { it.copy(pendingConfirm = null) }
+        _state.update { it.copy(pendingConfirm = null, confirmDiscard = false) }
     }
 
     fun confirmPending() {
-        val action = _state.value.pendingConfirm ?: return
-        if (!active || _state.value.busy) return
+        val current = _state.value
+        if (!active || current.busy) return
+        if (current.confirmDiscard) {
+            leavePage(current.mode)
+            return
+        }
+        val action = current.pendingConfirm ?: return
         _state.update { it.copy(pendingConfirm = null, busy = true, actionError = null, notice = null) }
         actionJob?.cancel()
         actionJob = scope.launch {
@@ -1784,6 +1805,7 @@ internal class ScheduleSettingsController(
             generation++
             catalogJob?.cancel()
         }
+        initialEditor = null
         _state.update {
             it.copy(
                 busy = false,

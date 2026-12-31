@@ -49,7 +49,7 @@ fun ChatDetailTabs(
             with(density) { maxOf(48.dp, pixels.toDp() + 12.dp) }
         }
     }
-    BoxWithConstraints(modifier.fillMaxWidth().clip(track).background(pill.fallbackFill)
+    BoxWithConstraints(modifier.fillMaxWidth().clip(track).background(pill.fill)
         .border(style.borderWidth, pill.hairline, track)) {
         val minimum = minWidths.fold(0.dp) { sum, width -> sum + width }
         val icons = minimum + 22.dp * tabs.size <= maxWidth

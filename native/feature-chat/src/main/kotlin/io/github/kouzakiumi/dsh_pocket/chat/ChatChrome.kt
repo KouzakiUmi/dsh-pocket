@@ -140,10 +140,14 @@ private fun Modifier.chatTimelineEdgeFade(
                 )
             }
             if (bottomActive) {
-                val bandPx = (bottomSolidPx + bottomFeatherPx).coerceAtMost(size.height * 0.65f)
+                // The measured dock includes the IME and any expanded tasks. Limit
+                // the feather to the remaining space, never the solid part itself.
+                val available = (size.height - topSolidPx - bottomSolidPx).coerceAtLeast(0f)
+                val feather = minOf(bottomFeatherPx, available / 2f)
+                val bandPx = minOf(bottomSolidPx + feather, size.height)
                 if (bandPx > 0f) {
                     val bandTopY = (size.height - bandPx).coerceAtLeast(0f)
-                    val featherFrac = (bottomFeatherPx / bandPx).coerceIn(0f, 1f)
+                    val featherFrac = (feather / bandPx).coerceIn(0f, 1f)
                     val maskStops = timelineEdgeMaskStops(bottomVeilAlphaStops(featherFrac))
                         .map { (pos, keepAlpha) -> pos to Color.Black.copy(alpha = keepAlpha) }
                         .toTypedArray()
@@ -205,7 +209,13 @@ public fun ChatChromeFrame(
     val bottomColumnHeightDp = with(ld) { bottomHeightPx.toDp() }
     val gutter = DshThemeTokens.style.shapes.gutter.dp
     val surfaces = DshThemeTokens.surfaces
-    val glassBackdrop = rememberDshGlassBackdrop(enabled = surfaces.blurEnabled)
+    // Wallpaper and theme artwork sit outside this frame. Sample their recorded
+    // layer directly instead of capturing the transparent space above the timeline.
+    val artwork = LocalDshGlassBackdrop.current
+    val timelineBackdrop = rememberDshGlassBackdrop(
+        enabled = artwork == null && !LocalChatPreferences.current.wallpaper && !surfaces.hasWallpaper &&
+            surfaces.blurEnabled && surfaces.chrome.blurs,
+    )
 
     val topSolidPx = if (!hideHeader && topProgress > 0f) topBarHeightPx.toFloat() else 0f
     val bottomActive = veiled && bottomHeightPx > 0
@@ -229,8 +239,8 @@ public fun ChatChromeFrame(
         Box(
             Modifier
                 .fillMaxSize()
-                .chatBackdrop()
-                .recordGlassBackdrop(glassBackdrop),
+                .recordGlassBackdrop(timelineBackdrop)
+                .chatBackdrop(),
         ) {
             Box(
                 Modifier
@@ -248,7 +258,7 @@ public fun ChatChromeFrame(
         }
 
         // Layers 2-4: floating glass header, jump pill, and bottom composer column.
-        CompositionLocalProvider(LocalDshGlassBackdrop provides glassBackdrop) {
+        CompositionLocalProvider(LocalDshGlassBackdrop provides (artwork ?: timelineBackdrop)) {
             if (!hideHeader) {
                 Box(
                     Modifier

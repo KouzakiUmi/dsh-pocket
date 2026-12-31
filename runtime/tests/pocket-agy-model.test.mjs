@@ -66,7 +66,6 @@ for (const root of ['agent-host', 'bridge/dsh-go-bridge']) {
     const base = new URL(`../${root}/lib/vendor/agent-backends/`, import.meta.url);
     const source = readFileSync(new URL('agent-backends.mjs', base), 'utf8');
     const manifest = JSON.parse(readFileSync(new URL('manifest.json', base), 'utf8'));
-    assert.ok(manifest.patches.includes('pocket-codex-context'));
     assert.ok(manifest.patches.includes('pocket-agy-model'));
     assert.equal(manifest.files['agent-backends.mjs'].sha256, createHash('sha256').update(source).digest('hex'));
     assert.equal(manifest.files['agent-backends.mjs'].bytes, Buffer.byteLength(source));

@@ -380,6 +380,7 @@ fun ChatComposer(
 
     var fieldModifier = Modifier
         .fillMaxWidth()
+        .preferHorizontalChild()
         .testTag(ChatComposerTags.Field)
         .onFocusChanged {
             focused = it.isFocused
@@ -427,7 +428,7 @@ fun ChatComposer(
             cursorBrush = SolidColor(colors.primary),
             decorator = TextFieldDecorator { inner ->
                 Box(Modifier.padding(horizontal = inset, vertical = verticalPad)) {
-                    if (draftEmpty) {
+                    if (draftEmpty && !voiceActive) {
                         Text(
                             if (fullscreen) labels.hint else hint,
                             style = textStyle.copy(color = DshThemeTokens.colors.textTertiary),
@@ -462,6 +463,24 @@ fun ChatComposer(
         if (modeLabel != null) Text(modeLabel, Modifier.testTag("composer-mode")
             .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
             style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        if (voiceActive) {
+            val statusText = voice?.partial?.takeIf(String::isNotBlank)
+                ?: if (voiceState == ComposerVoiceState.Transcribing) labels.transcribing else labels.listening
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(ChatComposerIcons.Mic, contentDescription = null, modifier = Modifier.size(14.dp), tint = colors.primary)
+                Text(
+                    statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (quote != null) QuoteRow(quote, labels, onRemoveQuote)
         if (attachments.isNotEmpty()) AttachmentRow(attachments, labels, onRemoveAttachment)
         ComposerRow(
@@ -776,6 +795,7 @@ private fun PrimaryKey(
             else -> null
         },
         onHoldEnd = if (mode == ComposerKeyMode.Mic && voice?.holdToTalk == true) voice.onRelease else null,
+        holdLabel = if (mode == ComposerKeyMode.Send && onSendOptions != null) labels.sendOptions else null,
     )
 }
 
@@ -784,6 +804,7 @@ private fun PrimaryKey(
 fun ChatComposerActionKey(
     label: String, tag: String, mode: ComposerKeyMode, enabled: Boolean, busy: Boolean = false,
     quiet: Boolean = false, onHold: (() -> Unit)? = null, onHoldEnd: ((Boolean) -> Unit)? = null,
+    holdLabel: String? = null,
     onTap: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -799,7 +820,8 @@ fun ChatComposerActionKey(
         else -> style.sendButton ?: when (buttonStyle) {
             ThemeSendButtonStyle.outlined -> Color.Transparent
             ThemeSendButtonStyle.tonal -> colors.primaryContainer
-            else -> colors.primary
+            ThemeSendButtonStyle.ink -> colors.onSurface
+            ThemeSendButtonStyle.primary -> colors.primary
         }
     }
     val ink = when {
@@ -809,7 +831,8 @@ fun ChatComposerActionKey(
         else -> style.onSendButton ?: when (buttonStyle) {
             ThemeSendButtonStyle.outlined -> colors.primary
             ThemeSendButtonStyle.tonal -> colors.onPrimaryContainer
-            else -> colors.onPrimary
+            ThemeSendButtonStyle.ink -> colors.surface
+            ThemeSendButtonStyle.primary -> colors.onPrimary
         }
     }
     val outlined = buttonStyle == ThemeSendButtonStyle.outlined && !secondary && active
@@ -826,6 +849,7 @@ fun ChatComposerActionKey(
         onTap = onTap,
         onHold = onHold,
         onHoldEnd = onHoldEnd,
+        holdLabel = holdLabel,
         shape = composerKeyShape(),
         fill = fill,
         outline = if (outlined) colors.primary else null,
@@ -863,7 +887,7 @@ fun ChatComposerAddKey(
     ) {
         if (showContext) SessionContextRing(composerKeyShape(), Modifier.size(KeySize))
         Icon(
-            if (armed) ChatComposerIcons.Send else ChatComposerIcons.Add,
+            if (armed) ChatComposerIcons.Expand else ChatComposerIcons.Add,
             contentDescription = null,
             modifier = Modifier.size(22.dp),
             tint = when {

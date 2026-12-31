@@ -69,6 +69,9 @@ function sandbox(vendor, t) {
                 queueMicrotask(() => {
                   if (n === 2) onLine(JSON.stringify({ id, result: { turn: started } }));
                   notify('turn/started', { turn: started });
+                  notify('thread/tokenUsage/updated', { turnId, tokenUsage: {
+                    last: { totalTokens: n * 9000 }, ...(n === 2 ? { modelContextWindow: 333333 } : {}),
+                  } });
                   notify('item/started', { turnId, item: user });
                   notify('item/completed', { turnId, item: user });
                   notify('item/started', { turnId, item: { ...assistant, text: '' } });
@@ -131,6 +134,7 @@ for (const dir of ['agent-host', 'bridge/dsh-go-bridge']) {
     chat.subscribe(batch => events.push(...batch));
     const of = type => events.filter(e => e.type === type);
     try {
+      assert.equal('model_context_window' in methods('thread/start')[0].params.config, false);
       for (let n = 1; n <= 2; ++n) {
         const id = 'cold-' + n;
         const result = await chat.submit({ text: 'first ' + n, clientMessageId: id }, 'turn');
@@ -141,6 +145,10 @@ for (const dir of ['agent-host', 'bridge/dsh-go-bridge']) {
         assert.equal(of('user.message').length, n);
         assert.equal(of('turn.start').length, n);
         assert.equal(of('turn.end').length, n);
+        const usage = of('context.usage').at(-1);
+        assert.equal(usage.used, n * 9000);
+        assert.equal(usage.max, n === 2 ? 333333 : undefined);
+        assert.equal(of('context.capacity').at(-1)?.contextWindow, usage.max);
         assert.equal(of('turn.end').at(-1).reason.kind, 'completed');
         assert.equal(chat.status, 'idle');
       }
@@ -188,6 +196,7 @@ for (const dir of ['agent-host', 'bridge/dsh-go-bridge']) {
     assert.equal(params.threadId, target.sessionId);
     assert.equal(params.excludeTurns, true);
     assert.equal(params.ephemeral, false);
+    assert.equal('model_context_window' in params.config, false);
     assert.equal(params.config.project_doc_max_bytes, 65536);
     assert.equal(params.config.tool_output_token_limit, 2048);
     assert.equal(params.config.model_reasoning_effort, 'high');
@@ -266,6 +275,7 @@ for (const dir of ['agent-host', 'bridge/dsh-go-bridge']) {
       assert.notEqual(error.code, 'codex-provider-mismatch');
       return true;
     });
+    assert.equal('model_context_window' in methods('thread/resume')[0].params.config, false);
     assert.equal(methods('thread/resume')[0].params.threadId, target.sessionId);
     assert.equal(methods('thread/resume')[0].params.modelProvider, selected);
     control.resumeError = undefined;

@@ -71,7 +71,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.AgentRenameDialog
+import io.github.kouzakiumi.dsh_pocket.chat.ChatAttachmentFailure
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAttachmentSheet
+import io.github.kouzakiumi.dsh_pocket.chat.MaxChatImages
 import io.github.kouzakiumi.dsh_pocket.chat.ChatChromeFrame
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelGesture
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatPanelSlide
@@ -167,6 +169,7 @@ data class AgentScreenActions(
     val activity: AgentActivityController,
     val onBack: () -> Unit = {},
     val onOpenDrawer: (() -> Unit)? = null,
+    val hideTopBarBack: Boolean = false,
     val onRefresh: () -> Unit = {},
     val onNew: (backendId: String) -> Unit = {},
     val onHistory: (backendId: String) -> Unit = {},
@@ -554,8 +557,14 @@ private fun BoxWithConstraintsScope.ChatPage(
     val timeline = rememberChatTimelineState()
     // Keep the callback in this composition. Stored drafts and later visits never own a scroll.
     var pendingFollow by remember(timeline, editor) { mutableStateOf<AgentSendFollow?>(null) }
-    var attachFailed by remember { mutableStateOf(false) }
-    val images = rememberChatImageInput("agent:${chat.draftKey}/${chat.draftAccount.orEmpty()}", drafts.media, destination) { attachFailed = true }
+    var attachFailure by remember { mutableStateOf<ChatAttachmentFailure?>(null) }
+    val images = rememberChatImageInput(
+        "agent:${chat.draftKey}/${chat.draftAccount.orEmpty()}",
+        drafts.media,
+        destination,
+        onFailure = {},
+        onFailureDetail = { attachFailure = it },
+    )
     val bound = drafts.outbox.linked(chat)
     LaunchedEffect(editor, bound, bound?.phase, chat.instanceId, chat.activity.attachment, images.busy) {
         val row = bound ?: return@LaunchedEffect
@@ -1018,7 +1027,7 @@ private fun BoxWithConstraintsScope.ChatPage(
             ChatTopBar(
                 state = chat.header(strings, backend, narrow),
                 strings = strings,
-                onNavigateBack = if (actions.onOpenDrawer != null) null else actions.onLeaveChat,
+                onNavigateBack = if (actions.onOpenDrawer != null || actions.hideTopBarBack) null else actions.onLeaveChat,
                 onOpenDrawer = actions.onOpenDrawer,
                 menuTag = if (actions.onOpenDrawer != null) "open-session-list" else "chat-drawer",
                 onTitle = { details = !beside },
@@ -1064,7 +1073,9 @@ private fun BoxWithConstraintsScope.ChatPage(
                             !pickingDirectory && !choosingChannel && !expanded && !goalEditor && handoff == null
                         AgentWelcome(chat, backend, strings, onSuggestion = {
                             if (visit.isActive && actions.ownsComposer(chat)) {
-                                draft.setTextAndPlaceCursorAtEnd(it)
+                                val existing = draft.text.toString()
+                                val merged = if (existing.isBlank()) it else "${existing.trimEnd()}\n\n$it"
+                                draft.setTextAndPlaceCursorAtEnd(merged)
                                 focus.requestFocus()
                             }
                         }, onControls = { openControls(permissions = true) }, onResetMode = ::resetMode,
@@ -1221,7 +1232,12 @@ private fun BoxWithConstraintsScope.ChatPage(
                 if (!typingLandscape && log.goal != null) AgentGoalStrip(chat, log.goal, strings, actions) { goalEditor = true }
                 Requests(chat, strings, actions, minOf(320.dp, available * 0.45f))
                 val showShelf = !expanded && !controls && !details
-                if (attachFailed) {
+                attachFailure?.let { reason ->
+                    val message = when (reason) {
+                        ChatAttachmentFailure.CountLimit -> strings.hiveFilesTooMany(MaxChatImages.toLong())
+                        ChatAttachmentFailure.SizeLimit -> strings.agentImagesTooLarge
+                        ChatAttachmentFailure.CameraPermission, ChatAttachmentFailure.ReadFailed -> strings.hiveFilesFailed
+                    }
                     Surface(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                         shape = DshThemeTokens.style.cardShape(),
@@ -1229,10 +1245,10 @@ private fun BoxWithConstraintsScope.ChatPage(
                     ) {
                         Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text(strings.agentImagesTooLarge, Modifier.weight(1f),
+                            Text(message, Modifier.weight(1f),
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 style = MaterialTheme.typography.bodySmall)
-                            TextButton({ attachFailed = false }) { Text(strings.commonClose) }
+                            TextButton({ attachFailure = null }) { Text(strings.commonClose) }
                         }
                     }
                 }

@@ -187,9 +187,21 @@ internal fun SessionLibraryContent(
     val terms = remember(state.query) { libraryTerms(state.query) }
     var autoFocus by remember { mutableStateOf(!archive) }
     val epoch = state.epoch
-    var confirmArchive by remember(epoch, state.archivedIds, state.sessions) { mutableStateOf<SessionSummary?>(null) }
-    var confirmRestoreOpen by remember(epoch, state.archivedIds, state.sessions) { mutableStateOf<SessionSummary?>(null) }
-    var confirmDelete by remember(epoch, state.archivedIds, state.sessions) { mutableStateOf<SessionSummary?>(null) }
+    var confirmArchive by remember(epoch) { mutableStateOf<SessionSummary?>(null) }
+    var confirmRestoreOpen by remember(epoch) { mutableStateOf<SessionSummary?>(null) }
+    var confirmDelete by remember(epoch) { mutableStateOf<SessionSummary?>(null) }
+    LaunchedEffect(state.sessions, state.archivedIds) {
+        val byId = state.sessions.associateBy { it.sessionId }
+        confirmArchive?.let { target ->
+            if (target.sessionId !in byId || target.sessionId in state.archivedIds) confirmArchive = null
+        }
+        confirmRestoreOpen?.let { target ->
+            if (target.sessionId !in byId || target.sessionId !in state.archivedIds) confirmRestoreOpen = null
+        }
+        confirmDelete?.let { target ->
+            if (target.sessionId !in byId || target.sessionId !in state.archivedIds) confirmDelete = null
+        }
+    }
     val rows = remember(state.sessions, state.archivedIds, state.query, state.contentHits, state.filter) {
         state.rows
     }
@@ -331,6 +343,28 @@ internal fun SessionLibraryContent(
         }
 
         when {
+            state.workspaceFailed || state.error != null && state.sessions.isEmpty() -> item(key = "error") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xxl)
+                        .testTag(SessionLibraryTags.Error),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
+                ) {
+                    Text(
+                        text = strings.shellChatsLoadFailed,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.error,
+                    )
+                    TextButton(
+                        onClick = onRetry,
+                        modifier = Modifier.testTag(SessionLibraryTags.Retry),
+                    ) {
+                        Text(strings.commonRetry)
+                    }
+                }
+            }
             !archive && terms.isEmpty() -> item(key = "prompt") {
                 Text(strings.shellSearchContentHint,
                     Modifier.padding(horizontal = DshSpace.gutter, vertical = DshSpace.xxl)
@@ -353,29 +387,6 @@ internal fun SessionLibraryContent(
                         color = colors.onSurfaceVariant,
                         modifier = Modifier.padding(start = DshSpace.sm),
                     )
-                }
-            }
-
-            state.workspaceFailed || state.error != null && state.sessions.isEmpty() -> item(key = "error") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xxl)
-                        .testTag(SessionLibraryTags.Error),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
-                ) {
-                    Text(
-                        text = strings.shellChatsLoadFailed,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.error,
-                    )
-                    TextButton(
-                        onClick = onRetry,
-                        modifier = Modifier.testTag(SessionLibraryTags.Retry),
-                    ) {
-                        Text(strings.commonRetry)
-                    }
                 }
             }
 

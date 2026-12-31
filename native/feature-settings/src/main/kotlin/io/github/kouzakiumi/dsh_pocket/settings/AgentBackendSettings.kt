@@ -522,13 +522,6 @@ internal fun AgentBackendSettings(
                 }
             }
         }
-        if (verified && id == "codex") state.limits?.codexExtendedContext?.let { extended ->
-            item { DshSettingsSection(footer = s.agentCodexExtendedContextHint) {
-                DshSettingsSwitchRow(s.agentCodexExtendedContextTitle, extended, {
-                    if (owns()) controller.setCodexExtendedContext(it)
-                }, Modifier.testTag("codex-extended-context"), enabled = idle)
-            } }
-        }
         if (verified) item { DshSettingsSection {
             DshSettingsRow(s.commonVersion, value = backend.version ?: "—")
             if (backend.supports(AgentMaintenance.Update)) {

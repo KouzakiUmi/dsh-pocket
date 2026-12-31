@@ -27,6 +27,7 @@ private class StudioSwatches(pack: ThemePack, dark: Boolean) {
         if (dark) DshSurfaces.dark(accent) else DshSurfaces.light(accent), pack, dark, blurEnabled = true)
     private val colors = applyThemePackColors(DshColors.forAccent(dark, accent), pack, dark)
     private val syntax = MistSyntaxPalette.forBrightness(dark)
+    private val style = DshThemeStyle.build(pack, dark)
     private val send = pack.components.sendButtonStyle
     val custom = if (dark) pack.palette.dark else pack.palette.light
     operator fun get(key: String) = custom[key] ?: when (key) {
@@ -50,8 +51,10 @@ private class StudioSwatches(pack: ThemePack, dark: Boolean) {
         "codeWellHeader" -> colors.codeWellHeader
         "codeWellFg", "inlineCodeFg" -> colors.codeWellFg
         "codeWellBorder" -> colors.codeWellBorder
-        "composerFill", "chromeFill" -> surface.chrome.fill
-        "composerBorder", "hairline" -> surface.chrome.hairline
+        "chromeFill" -> (style.headerGlass(scheme, surface) ?: surface.chrome).fill
+        "composerFill" -> style.composerGlass(scheme, surface).fill
+        "composerBorder" -> style.composerGlass(scheme, surface).hairline
+        "hairline" -> surface.chrome.hairline
         "sheetFill" -> surface.sheet.fill
         "textTertiary" -> colors.textTertiary
         "success" -> colors.success
@@ -92,8 +95,14 @@ private val seeds = listOf(
 @Composable
 internal fun ThemeStudioDraft.Colors(dark: Boolean, open: Boolean, more: @Composable () -> Unit) {
     val v = pack.palette
-    val light = remember(v, pack.surfaces) { StudioSwatches(pack, false) }
-    val night = remember(v, pack.surfaces) { StudioSwatches(pack, true) }
+    val light = remember(pack) { StudioSwatches(pack, false) }
+    val night = remember(pack) { StudioSwatches(pack, true) }
+    @Composable fun bubbleSwatch(id: String, nightMode: Boolean) {
+        val swatches = if (nightMode) night else light
+        val label = if (nightMode) s.studio("我的气泡 · 深色", "My bubble · Dark")
+            else s.studio("我的气泡 · 浅色", "My bubble · Light")
+        Swatch(s, id, label, swatches.custom.userBubble, swatches["userBubble"]) { bubble(it, nightMode) }
+    }
     var palette by remember { mutableStateOf(false) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (option in seeds) FilterChip(v.seed == option.argb.toInt(), { seed(option.argb.toInt(), option.hue.toDouble()) },
@@ -101,9 +110,7 @@ internal fun ThemeStudioDraft.Colors(dark: Boolean, open: Boolean, more: @Compos
             leadingIcon = { Box(Modifier.size(14.dp).background(Color(option.argb), CircleShape)) })
     }
     Swatch(s, "accent", s.studio("自定义主色", "Custom accent"), v.seed, v.seed, false) { if (it != null) seed(it) }
-    Swatch(s, "bubble", s.studio("我的气泡（可选）", "My bubble (optional)"), v.light.userBubble, light["userBubble"]) {
-        bubble(it, false)
-    }
+    bubbleSwatch("bubble", dark)
     Swatch(s, "light-top", s.studio("浅色背景（可选）", "Light page (optional)"), v.light.backdropTop, light["backdropTop"]) {
         backdrop(it, false)
     }
@@ -127,9 +134,7 @@ internal fun ThemeStudioDraft.Colors(dark: Boolean, open: Boolean, more: @Compos
         Swatch(s, "dark-accent", s.studio("深色主色（可选）", "Dark accent"), v.seedDark, night["primary"]) { value ->
             update { it.copy(palette = it.palette.copy(seedDark = value)) }
         }
-        Swatch(s, "dark-bubble", s.studio("深色气泡（可选）", "Dark bubble"), v.dark.userBubble, night["userBubble"]) {
-            bubble(it, true)
-        }
+        bubbleSwatch(if (dark) "light-bubble" else "dark-bubble", !dark)
         Swatch(s, "light-end", s.studio("浅色渐变底端（可选）", "Light bottom end"), v.light.backdropBottom, light["backdropBottom"]) { a ->
             colors(false) { it.copy(backdropBottom = a) }
         }
@@ -164,6 +169,15 @@ private fun ThemeStudioDraft.AllColors(startDark: Boolean, title: String, close:
         }
         LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.84f), contentPadding = PaddingValues(horizontal = 16.dp)) {
             items(ThemeColorOverrides.TOKEN_KEYS, key = { it }) { key ->
+                val opacity = pack.surfaces.cardOpacity
+                if (opacity != null && (key == "cardFill" || key == "assistantBubble")) {
+                    val pct = (opacity * 100).roundToInt()
+                    TextButton({ update { it.copy(surfaces = it.surfaces.copy(cardOpacity = null)) } },
+                        Modifier.testTag("theme-use-alpha-$key")) {
+                        Text(s.studio("材质已统一为 $pct% · 改用颜色的不透明度",
+                            "Material overrides opacity at $pct% · Use color opacity"))
+                    }
+                }
                 Swatch(s, key, s.studioColor(key), swatches.custom[key], swatches[key]) { value ->
                     colors(dark) { it.withToken(key, value) }
                 }
@@ -235,6 +249,7 @@ private fun ColorEditor(s: L10n, initial: Int, title: String, opacity: Boolean, 
                 }
             }
         },
-        confirmButton = { TextButton({ if (valid && parsed != null) save(parsed) }, enabled = valid) { Text(s.commonSave) } },
+        confirmButton = { TextButton({ if (parsed != null && valid) save(parsed) }, enabled = valid,
+            modifier = Modifier.testTag("theme-color-save")) { Text(s.commonSave) } },
         dismissButton = { TextButton(close) { Text(s.commonCancel) } })
 }

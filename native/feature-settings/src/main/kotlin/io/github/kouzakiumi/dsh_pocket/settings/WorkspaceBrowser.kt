@@ -144,9 +144,11 @@ private fun BrowserForLogin(
                 state.open(request, entry)
             }
         }
-        BackHandler { up() }
-        DisposableEffect(navigation, request) {
-            val handler = ::up
+        // An adjacent pager preview must neither consume Back nor keep a folder watch alive.
+        val active = navigation == null || stillCurrent()
+        BackHandler(enabled = active) { up() }
+        DisposableEffect(navigation, request, active) {
+            val handler = if (active) ::up else null
             navigation?.up = handler
             onDispose { if (navigation?.up === handler) navigation?.up = null }
         }
@@ -156,7 +158,8 @@ private fun BrowserForLogin(
         var listing by remember(request) { mutableIntStateOf(0) }
         val rowReads = remember { Semaphore(2) }
         val page: WorkspacePage? = key(request) {
-            val result by produceState<WorkspacePage?>(null) {
+            val result by produceState<WorkspacePage?>(null, active) {
+                if (!active) return@produceState
                 if (target.query.isNotBlank()) delay(180)
                 if (target.folder && target.query.isBlank() && current()) {
                     val ready = CompletableDeferred<Unit>()

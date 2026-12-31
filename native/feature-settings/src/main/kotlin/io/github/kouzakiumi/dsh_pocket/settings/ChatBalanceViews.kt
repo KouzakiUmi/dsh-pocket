@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -84,7 +83,7 @@ fun LowBalanceBanner(s: L10n, running: Boolean) {
     val owner = LocalBalance.current ?: return
     var entered by remember(owner) { mutableStateOf(false) }
     LaunchedEffect(owner, running) {
-        if (!entered || !running) owner.refresh()
+        if (!entered || !running) owner.refresh(BalanceRead.Reminder)
         entered = true
     }
     val state = owner.state
@@ -104,9 +103,10 @@ fun LowBalanceBanner(s: L10n, running: Boolean) {
     val title = if (balance.available) s.viewBalanceRemaining(balance.money()) else s.viewBalanceModelDisabled
     val detail = if (balance.available) s.viewBalanceBelow(state.thresholdText(state.threshold)) else s.viewBalanceRestore
     val surfaces = DshThemeTokens.surfaces
-    Surface(shape = CircleShape, color = androidx.compose.ui.graphics.Color.Transparent,
+    val shape = DshThemeTokens.style.pillShape(44f)
+    Surface(shape = shape, color = androidx.compose.ui.graphics.Color.Transparent,
         modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
-            .dshGlassSurface(CircleShape, surfaces.chrome, surfaces.blurEnabled)
+            .dshGlassSurface(shape, surfaces.pill, surfaces.blurEnabled)
             .testTag("balance-warning").semantics { liveRegion = LiveRegionMode.Polite }) {
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 16.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -125,7 +125,7 @@ fun LowBalanceBanner(s: L10n, running: Boolean) {
 @Composable
 internal fun BalanceSettingsLine(s: L10n) {
     val owner = LocalBalance.current ?: return
-    LaunchedEffect(owner) { owner.refresh(keyOnly = true) }
+    LaunchedEffect(owner) { owner.refresh(BalanceRead.AccountKey) }
     val state = owner.state
     if (!state.hasKey) return
     var sheet by remember(owner) { mutableStateOf(false) }

@@ -1,6 +1,23 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
-import androidx.compose.foundation.layout.Column
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
+import io.github.kouzakiumi.dsh_pocket.settings.FixedPageBackdrops
+import org.junit.Assert.assertTrue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
@@ -117,6 +134,102 @@ class SettingsMenuNavigationTest {
         visible("builder")
         rule.onNodeWithText("Parent").performClick()
         visible("Main")
+    }
+
+    @Test fun aPageSlidesOverStationaryArtworkWithoutLeakingTextOrStartingTwoCopies() {
+        lateinit var nav: NavHostController
+        var started = 0
+        var active = 0
+        val s = L10n.forTag("en")
+        val motion = ShellPageMotion(enabled = true, fluid = false)
+        lateinit var back: OnBackPressedDispatcher
+        rule.setContent {
+            back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            DshTheme(darkTheme = false) {
+                nav = rememberNavController()
+                Box(Modifier.fillMaxSize().testTag("viewport")) {
+                    FixedPageBackdrops(true, false, theme = {
+                        DisposableEffect(Unit) {
+                            started++
+                            active++
+                            onDispose { active-- }
+                        }
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawRect(Color.Blue)
+                            drawRect(Color.Green, size = Size(size.width * .73f, size.height))
+                            drawRect(Color.Red, size = Size(size.width * .29f, size.height))
+                        }
+                    }) {
+                        NavHost(nav, startDestination = Home,
+                            enterTransition = { motion.enter(false) }, exitTransition = { motion.exit(false) },
+                            popEnterTransition = { motion.enter(true) }, popExitTransition = { motion.exit(true) }) {
+                            composable<Home> {
+                                Box(Modifier.fillMaxSize()) {
+                                    SettingsFrame("Home", s, {}, "home-page") {}
+                                    Box(Modifier.fillMaxWidth().height(24.dp).align(Alignment.Center).background(Color.Magenta))
+                                }
+                            }
+                            composable<Appearance> {
+                                DshSettingsScaffold("Appearance", Modifier.testTag("incoming"), showLargeTitle = false) {}
+                            }
+                            composable<Conversations> { Box(Modifier.fillMaxSize().testTag("plain")) }
+                        }
+                    }
+                }
+            }
+        }
+        val host = rule.onNodeWithTag("viewport")
+        fun verify(duringSlide: Boolean) {
+            val pixels = host.captureToImage().toPixelMap()
+            val w = pixels.width
+            val y = pixels.height * 3 / 4
+            fun expected(x: Int) = if (x < w * .29f) Color.Red else if (x < w * .73f) Color.Green else Color.Blue
+            for (boundary in listOf(.29f, .73f)) for (margin in listOf(-5, 5)) {
+                val x = (w * boundary).toInt() + margin
+                assertEquals("Moving background at x=$x", expected(x).toArgb(), pixels[x, y].toArgb())
+            }
+            if (duringSlide) {
+                val edge = rule.onNodeWithTag("incoming").fetchSemanticsNode().boundsInRoot.left.toInt()
+                assertTrue("Expected a moving page at $edge / $w", edge in 8..(w - 12))
+                assertEquals(Color.Magenta.toArgb(), pixels[edge - 6, pixels.height / 2].toArgb())
+                assertEquals("Outgoing page visible through the new one",
+                    expected(edge + 6).toArgb(), pixels[edge + 6, pixels.height / 2].toArgb())
+            }
+            assertEquals(1, active)
+            assertEquals(1, started)
+        }
+        verify(false)
+        for (pop in listOf(false, true)) {
+            rule.mainClock.autoAdvance = false
+            try {
+                rule.runOnIdle { if (pop) nav.popBackStack() else nav.navigate(Appearance) }
+                rule.mainClock.advanceTimeBy(96)
+                verify(true)
+                rule.mainClock.advanceTimeBy(64)
+                verify(true)
+            } finally { rule.mainClock.autoAdvance = true }
+            rule.waitForIdle()
+            verify(false)
+            if (!pop) {
+                // Cancel a half-complete predictive back. The old page must be discarded,
+                // without losing the incoming screen or remounting its artwork.
+                rule.mainClock.autoAdvance = false
+                try {
+                    rule.runOnIdle { back.dispatchOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT)) }
+                    rule.mainClock.advanceTimeByFrame()
+                    rule.runOnIdle { back.dispatchOnBackProgressed(BackEventCompat(100f, 0f, .42f, BackEventCompat.EDGE_LEFT)) }
+                    rule.mainClock.advanceTimeBy(64)
+                    verify(true)
+                    rule.runOnIdle { back.dispatchOnBackCancelled() }
+                } finally { rule.mainClock.autoAdvance = true }
+                rule.onNodeWithTag("incoming").assertIsDisplayed()
+                rule.onNodeWithTag("home-page").assertDoesNotExist()
+                verify(false)
+            }
+        }
+        rule.runOnIdle { nav.navigate(Conversations) }
+        rule.onNodeWithTag("plain").assertIsDisplayed()
+        rule.runOnIdle { assertEquals(0, active) }
     }
 
     @Test fun coveredHomeAndAccountShareTheCurrentWatchUntilTheMenuIsPopped() {

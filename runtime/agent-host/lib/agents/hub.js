@@ -290,7 +290,6 @@ export class AgentHub {
   #custom;
   #settings;
   #agySettings;
-  #codexExtendedContext = false;
   #codexLaunch = Object.freeze({});
   #sessionModes;
   #detected = new Map();
@@ -379,7 +378,7 @@ export class AgentHub {
     this.#appVersion = appVersion;
     this.#maxLive = maxLive ?? (this.#phone ? 2 : 4);
     this.#idleMs = idleMs ?? (this.#phone ? 10 : 30) * 60_000;
-    this.#settings = new SessionSettings(dataRoot, { idleMinutes: this.#idleMs / 60_000, maxLive: this.#maxLive, codexExtendedContext: false });
+    this.#settings = new SessionSettings(dataRoot, { idleMinutes: this.#idleMs / 60_000, maxLive: this.#maxLive });
     this.#agySettings = new AgySettings(agySettingsFile);
     this.#sessionModes = new SessionModes(dataRoot);
     this.#load = load ?? loadBundledBackends;
@@ -530,7 +529,6 @@ export class AgentHub {
     return {
       cwd,
       mcpServers,
-      codexExtendedContext: hub.#codexExtendedContext,
       ...(backendId === 'codex' ? { codexLaunch: hub.#codexLaunch } : {}),
       // proot has neither bubblewrap nor Landlock.
       ...(this.#phone ? { sandboxAvailable: false } : {}),
@@ -1960,7 +1958,6 @@ export class AgentHub {
     const settings = await this.#settings.update(update);
     this.#idleMs = settings.idleMinutes * 60_000;
     this.#maxLive = settings.maxLive;
-    this.#codexExtendedContext = settings.codexExtendedContext === true;
     this.#codexLaunch = settings.codexLaunch;
     if (this.#idleMs === 0) this.#reap();
     return { ...settings, phone: this.#phone };

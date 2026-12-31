@@ -2339,13 +2339,6 @@ class L10nJa extends L10n {
   String get agentUninstallUnmanaged => 'Pocket で管理されていることを確認できません。インストール元から削除してください。';
 
   @override
-  String get agentCodexExtendedContextTitle => '拡張コンテキスト';
-
-  @override
-  String get agentCodexExtendedContextHint =>
-      'このホストでは通常、GPT-6.3 に 400K、他の Codex モデルに 500K を要求します。オンにすると新規・再起動したセッションに 872K を要求します。実際の上限は CLI とサービスによって異なります。';
-
-  @override
   String get agentBackendHistoryUnsupported => 'この CLI は ACP 経由で履歴一覧を提供していません。ターミナルで CLI 独自の再開コマンドを使用してください。';
 
   @override

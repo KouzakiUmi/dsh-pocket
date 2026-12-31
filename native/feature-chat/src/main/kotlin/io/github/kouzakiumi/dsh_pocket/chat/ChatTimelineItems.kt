@@ -323,7 +323,7 @@ private fun AssistantMessage(
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (!hideReasoning && item.reasoning.isNotBlank() && !LocalHostUiConfig.current.hides("reasoningDetails")) {
-            ProcessCard(itemKey, item.reasoning, item.streaming, !hasText && item.streaming, labels,
+            ProcessCard(itemKey, item.reasoning, !hasText && item.streaming, labels,
                 onLink, onImage)
         } else if (!hasText && item.streaming) {
             Text(labels.visualStrings?.chatReplying ?: labels.streaming, style = MaterialTheme.typography.labelMedium,
@@ -411,14 +411,13 @@ private fun AssistantMessage(
 private fun ProcessCard(
     itemKey: String,
     content: String,
-    streaming: Boolean,
     active: Boolean,
     labels: ChatTimelineLabels,
     onLink: (String) -> Unit,
     onImage: (String) -> Unit,
 ) {
-    // The saved reader uses a three-line live preview and folds when the turn settles.
-    var expanded by rememberSaveable(itemKey, streaming) { mutableStateOf(false) }
+    // Only the live preview folds automatically. Keep manual expansion through the reply.
+    var expanded by rememberSaveable(itemKey) { mutableStateOf(false) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     TimelinePinnedBlock(expanded, Modifier.fillMaxWidth(), header = {
         val beforeToggle = rememberTimelineBlockToggle()
@@ -514,10 +513,11 @@ private fun ToolMessage(
     val command = if (expanded && language != null && plan == null && (inlineCard == null || showDetails)) {
         remember(item.name, item.arguments, item.meta) { item.toolCommand() }
     } else null
-    val terminal = command != null || item.name == "job_output"
+    val canonical = chatToolName(item.name)
+    val terminal = command != null || canonical == "job_output"
     val images = remember(item) { item.resultParts.mapNotNull { (it as? ImagePart)?.attachment } }
     val inlineImages = item.status == ToolStatus.SUCCEEDED && pluginCard == null && media == null &&
-        item.name in setOf("read", "read_image", "document_render")
+        canonical in setOf("read", "read_image", "document_render")
     val heading = remember(item.name, item.arguments, language) {
         language?.let { toolHeading(item.name, it, item.arguments) }
     }
@@ -526,7 +526,10 @@ private fun ToolMessage(
     val child = remember(item, children) { if (children == null) null else item.childId()?.takeIf { it in children.ids } }
     val icon = if (output.blocked) 0xe073 else heading?.icon ?: 0xe0b4
     val tone = heading?.tone?.takeUnless { output.blocked } ?: io.github.kouzakiumi.dsh_pocket.core.design.ToolTone.neutral
-    val (fill, ink) = DshThemeTokens.colors.tool(tone)
+    val (baseFill, baseInk) = DshThemeTokens.colors.tool(tone)
+    val isFailed = !output.blocked && (status == ToolStatus.FAILED || status == ToolStatus.DENIED)
+    val fill = if (isFailed) DshThemeTokens.colors.danger.copy(alpha = 0.14f) else baseFill
+    val ink = if (isFailed) DshThemeTokens.colors.danger else baseInk
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val trail = when {
         language == null -> labels.toolStatus[status] ?: labels.tool
@@ -568,7 +571,8 @@ private fun ToolMessage(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     val title = heading?.label ?: summary.title
                     ChatShimmerText(text = title.takeUnless { it.isBlank() || it == "other" } ?: labels.tool,
-                        active = status == ToolStatus.RUNNING, color = muted,
+                        active = status == ToolStatus.RUNNING || status == ToolStatus.STREAMING, exclusive = false,
+                        color = muted,
                         style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (!detail.isNullOrBlank()) {
                         Text("·", color = muted, style = MaterialTheme.typography.bodySmall)
@@ -618,8 +622,11 @@ private fun ToolMessage(
                 val preview = remember(item, plan, pluginCard, changes) {
                     if (plan == null && pluginCard == null) item.codePreview(output.text, changes) else null
                 }
-                val path = preview?.path?.takeIf { labels.visualStrings != null && item.name != "apply_patch" }
-                val arguments = plan?.arguments?.takeIf { it.isNotBlank() || plan.omitEmptyArguments } ?: path ?: item.arguments
+                val path = preview?.path?.takeIf { labels.visualStrings != null && canonical != "apply_patch" }
+                val suppressPatchArgs = canonical == "apply_patch" && changes.isNotEmpty()
+                val arguments = if (suppressPatchArgs && plan == null) "" else {
+                    plan?.arguments?.takeIf { it.isNotBlank() || plan.omitEmptyArguments } ?: path ?: item.arguments
+                }
                 if (command != null && language != null) {
                     command.description?.let { description ->
                         val label = remember(description) { chatMaskedText(description) }
@@ -630,12 +637,35 @@ private fun ToolMessage(
                     command.text?.let { ChatToolInput(it, language, command = true) }
                     command.parameters?.let { ChatToolInput(it, language, command = false) }
                 } else if (arguments.isNotBlank() && arguments != "{}") {
-                    BoundedMessage(arguments, labels) {
-                        Text(
-                            text = arguments,
-                            style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    if (language != null && plan == null) {
+                        if (path != null) {
+                            val maskedPath = remember(path) { chatMaskedText(path) }
+                            BoundedMessage(maskedPath, labels) {
+                                SelectionContainer {
+                                    Text(
+                                        text = maskedPath,
+                                        style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall),
+                                        color = muted,
+                                    )
+                                }
+                            }
+                        } else {
+                            val formattedArgs = remember(arguments) { formatToolArguments(arguments) }
+                            if (formattedArgs.isNotEmpty()) {
+                                TerminalSection(language.activityStepArguments, formattedArgs, language)
+                            }
+                        }
+                    } else {
+                        val maskedArgs = remember(arguments) { chatMaskedText(arguments) }
+                        BoundedMessage(maskedArgs, labels) {
+                            SelectionContainer {
+                                Text(
+                                    text = maskedArgs,
+                                    style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
                 if (!inlineImages) ImageAttachments(images, labels, loadImage, onImageAttachment)
@@ -650,31 +680,54 @@ private fun ToolMessage(
                     BoundedMessage(plan.result, labels) {
                         SelectionContainer { Text(plan.result, style = MaterialTheme.typography.bodySmall) }
                     }
-                } else if (terminal && language != null) {
+                } else if (language != null && preview?.replacesResult != true) {
                     val failed = item.status == ToolStatus.FAILED
+                    val jsonOutput = remember(output.text, output.code, canonical, terminal) {
+                        if (!terminal && !output.code && canonical != "apply_patch") prettyJsonPayload(output.text) else null
+                    }
                     when {
-                        preview?.replacesResult == true ->
-                            Text(language.activityOutput, style = MaterialTheme.typography.labelLarge, color = muted)
-                        output.text.isNotBlank() -> TerminalSection(
-                            if (failed) language.activityStepError else language.activityOutput,
-                            output.text, language, ansi = true, error = failed,
-                        )
+                        output.text.isNotBlank() && (terminal || output.code || canonical == "apply_patch" || failed || jsonOutput != null) ->
+                            TerminalSection(
+                                title = if (failed) language.activityStepError else if (terminal) language.activityOutput else language.activityStepResult,
+                                text = jsonOutput ?: output.text,
+                                s = language,
+                                ansi = jsonOutput == null,
+                                error = failed,
+                            )
+                        output.text.isNotBlank() -> {
+                            val maskedCopy = remember(output.text) { chatMaskedText(output.text) }
+                            ToolSectionCard(language.activityStepResult, maskedCopy, language) {
+                                BoundedMessage(output.text, labels, maskPreview = true) {
+                                    ChatMarkdown(
+                                        labels = labels.markdown,
+                                        text = output.text,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onLink = onLink,
+                                        onImage = onImage,
+                                        useReadingFont = true,
+                                    )
+                                }
+                            }
+                        }
                         item.status == ToolStatus.DENIED && item.failure == null ->
                             Text(language.activityStepDeclined, style = MaterialTheme.typography.bodySmall, color = muted)
                         item.failure == null && item.resultParts.none { it is ImagePart || it is FilePart } &&
                             item.status in setOf(ToolStatus.SUCCEEDED, ToolStatus.FAILED, ToolStatus.CANCELLED) ->
                             Text(language.activityStepNoOutput, style = MaterialTheme.typography.bodySmall, color = muted)
                     }
+                } else if (language != null && terminal && preview?.replacesResult == true) {
+                    Text(language.activityOutput, style = MaterialTheme.typography.labelLarge, color = muted)
                 } else if (output.text.isNotBlank() && preview?.replacesResult != true) {
-                    BoundedMessage(output.text, labels) {
-                        if (output.code || item.name == "apply_patch" || item.status == ToolStatus.FAILED) {
+                    BoundedMessage(output.text, labels, maskPreview = true) {
+                        val maskedOutput = remember(output.text) { chatMaskedText(output.text) }
+                        if (output.code || canonical == "apply_patch" || item.status == ToolStatus.FAILED) {
                             val colors = DshThemeTokens.colors
-                            val ink = if (item.status == ToolStatus.FAILED) colors.danger else colors.codeWellFg
-                            val literal = remember(output.text, ink, colors.ansi) {
-                                SessionOutputText.parseAnsi(output.text, ink.toArgb(), colors.ansi.map { it.toArgb() }.toIntArray())
+                            val outInk = if (item.status == ToolStatus.FAILED) colors.danger else colors.codeWellFg
+                            val literal = remember(maskedOutput, outInk, colors.ansi) {
+                                SessionOutputText.parseAnsi(maskedOutput, outInk.toArgb(), colors.ansi.map { it.toArgb() }.toIntArray())
                             }
                             SelectionContainer {
-                                Text(literal, color = ink, style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
+                                Text(literal, color = outInk, style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
                             }
                         } else ChatMarkdown(
                             labels = labels.markdown,
@@ -691,7 +744,8 @@ private fun ToolMessage(
                         SelectionContainer { MarkdownCodeBlock(preview.block, labels.markdown, preview.firstLine) }
                     }
                 }
-                val originalArgs = command?.original != null || path != null || plan?.arguments?.isNotBlank() == true
+                val originalArgs = command?.original != null || path != null || plan?.arguments?.isNotBlank() == true ||
+                    (suppressPatchArgs && item.arguments.isNotBlank())
                 val originalResult = plan?.result?.isNotBlank() == true ||
                     (preview?.replacesResult == true && output.text.isNotBlank() && preview.block.code != output.text)
                 if (labels.visualStrings != null && (originalArgs || originalResult || plan?.receipt != null)) {
@@ -712,19 +766,21 @@ private fun ToolMessage(
                             TerminalSection(name, raw, strings)
                             continue
                         }
-                        Text(name, style = MaterialTheme.typography.labelMedium)
-                        BoundedMessage(raw, labels) {
-                            SelectionContainer {
-                                Text(raw, style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
+                        val maskedRaw = remember(raw) { chatMaskedText(raw) }
+                        ToolSectionCard(name, maskedRaw, strings) {
+                            BoundedMessage(raw, labels, maskPreview = true) {
+                                SelectionContainer {
+                                    Text(maskedRaw, style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
+                                }
                             }
                         }
                     }
                 }
                 item.failure?.let { failure ->
                     val message = listOf(failure.name, failure.code, failure.reason)
-                        .filterNot { it.isNullOrBlank() || (terminal && it == output.text) }.joinToString(" · ")
+                        .filterNot { it.isNullOrBlank() || (output.text.isNotBlank() && it == output.text) }.joinToString(" · ")
                     if (message.isNotBlank()) Text(
-                        text = if (terminal) chatMaskedText(message) else message,
+                        text = chatMaskedText(message),
                         style = MaterialTheme.typography.bodySmall,
                         color = DshThemeTokens.colors.danger,
                     )
@@ -732,7 +788,7 @@ private fun ToolMessage(
             }
             if (inlineImages) {
                 ImageAttachments(images, labels, loadImage, onImageAttachment)
-                if (images.isEmpty() && item.name == "read_image") ToolWorkspaceImage(item, labels)
+                if (images.isEmpty() && canonical == "read_image") ToolWorkspaceImage(item, labels)
             }
         }
     }

@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -8,6 +10,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -16,6 +20,9 @@ import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsDiscard
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsKeepEditing
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -55,6 +62,30 @@ class ScheduleSettingsTest {
             putJsonObject("lastDelivery") { put("deliveredAt", "2026-12-20T09:00:00Z") }
         },
     )!!
+
+    @Test
+    fun createEditorKeepsTheDraftUntilDiscardIsConfirmedFromEitherBackControl() {
+        val carrier = PresetPageCarrier()
+        lateinit var dispatcher: OnBackPressedDispatcher
+        var exits = 0
+        rule.setContent {
+            dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            DshTheme(darkTheme = false) {
+                ScheduleSettings(carrier, en, onBack = { exits++ }) { _, _, _ -> error("Unexpected send") }
+            }
+        }
+        rule.onNodeWithTag(ScheduleSettingsTags.CreateButton).performClick()
+        rule.onNodeWithTag(ScheduleSettingsTags.EditorTitle).performTextInput("Draft title")
+        rule.runOnIdle { dispatcher.onBackPressed() }
+        rule.onNodeWithText(en.botsKeepEditing).performClick()
+        rule.onNodeWithText("Draft title").assertIsDisplayed()
+        rule.onNodeWithContentDescription(en.commonBack).performClick()
+        rule.onNodeWithText(en.botsDiscard).performClick()
+        rule.onNodeWithTag(ScheduleSettingsTags.CreateButton).assertIsDisplayed()
+        rule.onNodeWithTag(ScheduleSettingsTags.EditorTitle).assertDoesNotExist()
+        assertEquals(0, exits)
+        assertEquals(listOf("schedule/catalog"), carrier.writes.toList())
+    }
 
     @Test
     fun listFiltersAndSearchesTasks() {

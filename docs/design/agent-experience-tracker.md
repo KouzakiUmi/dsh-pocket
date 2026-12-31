@@ -1,5 +1,36 @@
 # Agent 与 Go 插件体验跟踪
 
+## 2026-12-31 · 本地 main 6810ca428，待 CI 验证
+
+- [Run 52925508201](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52925508201) 对应 `b8d42c3fc`，六个任务编译失败。已修改 `rememberChatImageInput` 回调顺序、`ChatMarkdownLabels` 与 `activitySummaryCommands` 导入，补齐 `ChatWorkspaceReceiptTest` 报告检查。远端与发布版尚未包含本轮修改。
+- 会话导航由 `NativeChatDeviceTest` 覆盖搜索取消、选中原会话以及文件标签切出后返回。`ChatHomeShellTest` 分别检查跨引擎撤销与到期只写一次。归档计时仍受登录及抽屉组件生命周期约束。
+- `ScheduleSettingsLogicTest` 和 `ScheduleSettingsTest` 覆盖表单放弃、迟到的初始任务、保存中返回和失败保留。`SshSettingsTest` 检查改回原值和凭据输入。`PhoneSettingsTest` 覆盖手机技能本地编辑及应用规则取消。手动配对、端口与脚本参数重命名共用安全弹窗，待设备复核。
+- `ThemeStudioDraftTest` 与 `ThemeStudioSheetTest` 覆盖重做历史、连续拖动、选图方向与失败清理、JSON 取消和六语言标签。工坊将 JPEG 转为 WebP，保留主题包既有格式。`AnsiScreenTest` 与 `TerminalInteractionTest` 覆盖终端直输切换、选区边界与输出刷新时拖选复制。
+- **后续跟踪** 由主线维护者继续核对其他设置编辑页、工坊高级字段和校验错误的多语言、详情页 Sheet 模式下的文件目录返回与动态标签变更，以及终端窄屏和不同输入法的表现。手机只做轻量检查，重型验证交给 CI。
+
+## 2026-12-31 · Run 52917710826 跟进：缺失导入 + 返回键 + Batch 3/4 续修（待 CI 验证）
+
+- `b1bf022cf` 的 CI `52917710826` 在 `:core-design` 因缺失 `defaultMinSize` 导入失败；全量静态导入扫描同时发现并修复 `ChatComposerLabels.kt`（`chatMoreActions`）与 `ChatTimelineTest.kt`（`activityStepArguments`、`activityStepResult`）。
+- 修复嵌入式 Agent 对话根部按系统返回键误打开左侧菜单（`AgentRoute.kt` 恢复尊重 `interceptEmptyBack`，`AgentScreen.kt` 新增 `hideTopBarBack` 隐藏宽屏多余箭头；同步更新 `NativeChatDeviceTest.kt` 改为点击顶栏抽屉按钮并在 `AgentScreenTest.kt` 新增回归用例）。
+- 落地 Batch 3/4 优化：`ConversationDetails` 已访问 Tab 保活、`SessionLibrary` 弹窗防后台刷新重置且错误优先展示、`ScheduleSettings`/`SkillSettings`/`PersonalizationSettings` 补齐 `BackHandler`（含 `SkillSettings` 占位符、`PersonalizationSettings` 返回刷新摘要）、`AccountSettings` 报错文案修正、`WorkspaceBackupPage` 忙碌返回 toast 与 `DshConfirmDialog`、`ChatMarkdownLabels.fromL10n` 默认告警标题本地化、`ChildPromptScreen`/`HiveRoomTimeline` 安全外链与长按复制 toast。
+- 手机端仅完成轻量静态核对与 Python 工具单测；全部原生编译、单测、设备测试与签名发布均**待 CI 验证**。
+- **剩余待办**：`AllFeaturesPage` 返回流阻断、4s 归档切引擎冲突、设置页编辑防丢、主题工坊 JPEG/Redo/工具栏标签/多语言、终端按键栏/直输模式/选字手柄、SSH/手机控制表单保护。
+
+## 2026-12-31 · UX 审计修复合并进 2.3.49（待 CI 验证）
+
+- `5434c270b` 的 CI `52902849121` 因 `NativeConversations.kt` 中 `androidx.compose.animation.MutableTransitionState` 漏写 `.core.` 编译失败（未发布）。本次随 `2.3.49+1` 一并修复并合入以下高优 UX 改动：
+  - **Batch 1（工具调用渲染与时间线）**：抽出 `formatToolArguments`、`prettyJsonPayload`、`ToolSectionCard`，所有非命令工具参数/结果/原文统一接入壁纸底衬卡片、复制、脱敏与 Pretty JSON；`LongMessageReader` 补齐行字数摘要、首尾跳转、复制全文、统一选区与 `SecureOn`；8 处工具别名归一化及 `apply_patch`/MCP 服务名摘要；审批卡全参数预览与单选可取消；`ProcessCard` 展开态不再随流结束合拢；并行工具 shimmer 与失败/拒绝态着色、非终端报错去重脱敏。
+  - **Batch 2（主聊天与 Hive 高频交互）**：修复横屏/分屏模型入口消失与新对话页重复按钮、模型胶囊/渠道省略/推理条 `0.72f` 缩放下限/Agent 模型加载态；新增语音听写最多 3 行实时状态条（草稿非空也可见）；DSH「本次对话全部允许」默认不勾选「不再提示」并危险色化；补齐输入框/横向滚动条 `.preferHorizontalChild()`、`+` 长按展开图标、发送长按无障碍提示；附件分类报错与欢迎页建议语合并、新对话选中态高亮；Hive `sending`/`canSend` 拆分、错误条关闭键、审批卡壁纸材质与 48dp 热区。
+  - **Batch 3/4 关键 P0**：托管模式 `ShellPage.Theme` 指向新版外观页且旧页返回/保存清 `preview`；`ReplayPage` 移除 `'!'` 禁用 Markdown 的限制（仅屏蔽 `![`）；`PluginInventory` 按当前 locale 解析且英文插件不再误归系统组件；`DshHoldToConfirmDialog` 支持正文滚动与 48dp/2 行按钮，`DshSettingsRow` 改用 `defaultMinSize` 不再压扁大磁贴/头像。
+  - **回归测试**：更新 `ChatRequestCardTest`、`PluginInventoryTest`，并在 `ChatTimelineModelTest`、`ChatRequestStateTest`、`ChatTimelineTest`、`ChatComposerTest` 补齐用例。全部原生编译、单测、设备测试与签名发布均**待 CI 验证**。
+- **后续批次待办**：`AllFeaturesPage` 返回流阻断、4s 归档切引擎冲突、`ConversationDetails` 切页卸载、`SessionLibrary` 弹窗随刷新消失、设置子页 `BackHandler` 与编辑防丢、主题工坊 JPEG/Redo/工具栏标签/多语言、终端按键栏/直输模式/选字手柄、工作区备份返回拦截、SSH/手机控制表单保护及 Agent/子代理/Hive 时间线能力对齐。
+
+## 2026-12-31 · 主题、壁纸和页面切换（已合入 2.3.49，待 CI 验证）
+
+- 以极夜终端配壁纸为样例，调整会话标题栏、按钮、药丸、时间线、行内代码和输入框的材质、透明度及阴影，覆盖 Agent 和蜂群共用入口。主题编辑器改用真实聊天组件预览，支持临时切换当前壁纸、深浅色和新会话，提供全屏预览。窗口坐标绘制背景以避免壁纸随菜单滑入。
+- Windows 隔离模拟器 Android 11、17 的中间构建已检查纯色背景采样、预览保存、设置页进退和返回滑至 42% 后取消。主入口抽测 Android 17 为 7/7，Android 11 为 5/7，NativeChatDeviceTest 的 hostPillShowsHiveAgentChoiceAndManagementBeforeRemoteDirectory 和 drawerSettingsReturnsToTheConversationWithBothBackControls 均找不到英文 Back 节点，已改为按当前应用语言取 `commonBack`（Activity 配置）。尚无本轮真机结论。
+- 2026-12-31 审查修复并合入 `main`（`e9a8ee794`），随 `2.3.49` 推送发布：移除全局 `coverCount` 改由未覆盖页面各自挂载 `LifecycleResumeEffect` 避免栈内聊天页阻塞蜂群/Agent 视频壁纸播放；`WallpaperBackdropState.sync` 与精确相等校验避免失败重试覆盖新设置；`FixedPageBackdrops` 稳定 `LocalDshBackdropOverlay` 引用减少整树重组；补齐 `WallpaperBackdropStateTest` 并接入 `tooling/check_native_results.py`；清理 `ux246-mat49` 工作树与本地分支。手机只做轻量检查，全部编译、单测、模拟器设备测试、签名及发布均**待 CI 验证**，真机无结论。
+
 2026-12-29。用户希望边使用边改进，主代理负责集成、复查和后续跟进。手机只做轻量检查，重型验证交给 CI。单测、模拟主机、隔离模拟器和用户真实账号的结果分开记录。未获授权不发布，不清空设备数据，不删除用户的 CLI 历史。
 
 ## 2.3.48 发布范围和待办 · 2026-12-31

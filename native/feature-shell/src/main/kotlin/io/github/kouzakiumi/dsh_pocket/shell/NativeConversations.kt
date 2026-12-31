@@ -56,7 +56,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import kotlinx.serialization.Serializable
 import io.github.kouzakiumi.dsh_pocket.settings.WorkspaceBrowser
-import io.github.kouzakiumi.dsh_pocket.settings.WallpaperBackdrop
 import io.github.kouzakiumi.dsh_pocket.settings.share.isShareLink
 import io.github.kouzakiumi.dsh_pocket.settings.AgentSettings
 import io.github.kouzakiumi.dsh_pocket.settings.EngineSettings
@@ -113,7 +112,6 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame.Phase
 import java.net.URI
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
@@ -638,11 +636,9 @@ private fun HostDestinations(
                         model.foreground(false)
                         onSettings()
                     })
-            } else WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
-                val packBackground = !wallpaper && hasThemeBackdrop()
-                if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
-                    ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
-                }
+            } else {
+            var backdropCovered by remember { mutableStateOf(false) }
+            ChatPageBackdrop(!options.animations, options.lightweight, covered = backdropCovered) { wallpaper ->
                 val catalogs = rememberHeaderCatalog(model)
                 val catalog = catalogs?.state?.collectAsStateWithLifecycle()?.value?.catalog
                 val selected = model.selection
@@ -678,7 +674,7 @@ private fun HostDestinations(
                     LocalChatModelCatalog provides catalogs,
                     LocalChatModelExtras provides extras,
                     LocalChatPreferences provides options.chat.copy(
-                        wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
+                        wallpaper = wallpaper, visualReplies = options.visualReplies, animations = options.animations,
                     ),
                 ) {
                     ChatListContent(
@@ -709,8 +705,10 @@ private fun HostDestinations(
                             onSettingsSearch()
                         },
                         navigate = ::openDestination,
+                        onCovered = { backdropCovered = it },
                     )
                 }
+            }
             }
         }
         composable<AddSshHostPage> {
@@ -735,20 +733,16 @@ private fun HostDestinations(
             }
             val hidden = disabled
             if (terminal.showing) terminal.Screen(strings)
-            else WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
-                val packBackground = !wallpaper && hasThemeBackdrop()
-                if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
-                    ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
-                }
+            else ChatPageBackdrop(!options.animations, options.lightweight) { wallpaper ->
                 if (hidden == null) Box(
                     Modifier.fillMaxSize()
-                        .let { if (wallpaper || packBackground) it else it.dshBackdrop() }
+                        .let { if (wallpaper) it else it.dshBackdrop() }
                         .safeDrawingPadding(),
                 ) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else CompositionLocalProvider(
                     LocalChatPreferences provides options.chat.copy(
-                        wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
+                        wallpaper = wallpaper, visualReplies = options.visualReplies, animations = options.animations,
                     ),
                 ) {
                 val member = remember(entry) { model.memberChat(carrier) }
@@ -1059,15 +1053,11 @@ private fun HostDestinations(
                     io.github.kouzakiumi.dsh_pocket.agent.subagentLineage(route.rootId, rows)
                 }
                 fun current() = model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry
-                WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
-                    val packBackground = !wallpaper && hasThemeBackdrop()
-                    if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
-                        ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
-                    }
+                ChatPageBackdrop(!options.animations, options.lightweight) { wallpaper ->
                     CompositionLocalProvider(
                         LocalHeaderCatalog provides model.chatCatalog?.state?.collectAsStateWithLifecycle()?.value?.catalog,
                         LocalChatPreferences provides options.chat.copy(
-                            wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
+                            wallpaper = wallpaper, visualReplies = options.visualReplies, animations = options.animations,
                         ),
                     ) {
                         val hostLabel = agentHostLabel(model.hostKind, strings)
@@ -1446,20 +1436,16 @@ private fun HostDestinations(
                 value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
             }
             val hidden = disabled
-            WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
-                val packBackground = !wallpaper && hasThemeBackdrop()
-                if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
-                    ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
-                }
+            ChatPageBackdrop(!options.animations, options.lightweight) { wallpaper ->
                 if (hidden == null) Box(
                     Modifier.fillMaxSize()
-                        .let { if (wallpaper || packBackground) it else it.dshBackdrop() }
+                        .let { if (wallpaper) it else it.dshBackdrop() }
                         .safeDrawingPadding(),
                 ) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else CompositionLocalProvider(
                     LocalChatPreferences provides options.chat.copy(
-                        wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
+                        wallpaper = wallpaper, visualReplies = options.visualReplies, animations = options.animations,
                     ),
                     LocalHiveHostPreferenceKey provides profile?.replaceFirst(':', '.'),
                 LocalHiveWorkspacePicker provides { cwd, select, dismiss ->
@@ -1690,6 +1676,7 @@ private fun ChatListContent(
     model: ChatHostModel, strings: L10n, inbox: ShellInbox, onSettings: () -> Unit, navigate: (Any) -> Unit,
     onEngine: () -> Unit, onSettingsSearch: () -> Unit, quick: QuickPanelState,
     simple: Boolean, webHome: Boolean, onSwitchWeb: () -> Unit, reducedMotion: Boolean, onSetupPage: (ShellPage) -> Unit,
+    onCovered: (Boolean) -> Unit = {},
 ) {
     Surface(Modifier.fillMaxSize(), color = if (LocalChatPreferences.current.wallpaper) Color.Transparent
         else MaterialTheme.colorScheme.surface) {
@@ -1881,10 +1868,21 @@ private fun ChatListContent(
             }
         }
         val draft = model.newChat ?: return@Surface
-        val images = rememberChatImageInput(chat?.inputKey ?: draft.key, view.attachmentDrafts,
-            draftKey = if (chat == null) "new/" + draft.key else "session/" + chat.id) {
-            if (model.selection === chat && model.drawer === shell) model.error = strings.stateChatAttachmentInvalid
-        }
+        val images = rememberChatImageInput(
+            chat?.inputKey ?: draft.key,
+            view.attachmentDrafts,
+            draftKey = if (chat == null) "new/" + draft.key else "session/" + chat.id,
+            onFailure = {},
+            onFailureDetail = { reason ->
+                if (model.selection === chat && model.drawer === shell) {
+                    model.error = when (reason) {
+                        ChatAttachmentFailure.CountLimit -> strings.hiveFilesTooMany(MaxChatImages.toLong())
+                        ChatAttachmentFailure.SizeLimit -> strings.agentImagesTooLarge
+                        ChatAttachmentFailure.CameraPermission, ChatAttachmentFailure.ReadFailed -> strings.stateChatAttachmentInvalid
+                    }
+                }
+            },
+        )
         val voiceKey = chat?.inputKey ?: draft.key
         var call by remember(voiceKey) { mutableStateOf(false) }
         if (call) SessionVoiceCall(model, strings, voiceKey, images, reducedMotion) { call = false }
@@ -1914,6 +1912,13 @@ private fun ChatListContent(
             covered = editing != null || managing || chooseWorkspace || pickingEngine || features || expanded || shortcuts ||
                 call || details != null || selectedTurn != null)
         val catalogueOpen = features && details == null && !managing
+        // Keep the video wallpaper still while the catalogue covers it, including
+        // a cancelled back gesture or the exit animation back to the conversation.
+        val catalogueVisibility = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+        catalogueVisibility.targetState = catalogueOpen
+        val catalogueCovered = catalogueVisibility.currentState || catalogueVisibility.targetState
+        LaunchedEffect(catalogueCovered) { onCovered(catalogueCovered) }
+        DisposableEffect(Unit) { onDispose { onCovered(false) } }
         // A drawer tap is an explicit in-place switch. Cached sign-in hints may be stale.
         val carrier = model.carrier
         val agentSocket = model.agentCarrier
@@ -2359,16 +2364,20 @@ private fun ChatListContent(
         androidx.activity.compose.BackHandler(enabled = catalogueOpen) { features = false }
         val catalogueMotion = LocalPageMotion.current
         androidx.compose.animation.AnimatedVisibility(
-            visible = catalogueOpen,
+            visibleState = catalogueVisibility,
             enter = catalogueMotion.enter(pop = false),
             exit = catalogueMotion.exit(pop = true),
         ) {
             Surface(Modifier.fillMaxSize()) {
-                AllFeaturesPage(strings, chat != null, model.sessions.firstOrNull { it.sessionId == chat?.id }?.title,
+                // The DSH selection can remain cached behind an embedded Agent.
+                val featureChat = chat.takeIf { engineChoice == null }
+                AllFeaturesPage(strings, featureChat != null, model.sessions.firstOrNull { it.sessionId == featureChat?.id }?.title,
                     simple, back = { features = false }, host = model, botUnread = botAlerts?.inbox?.total ?: 0,
                     connectionMenu = if (!model.managedLocal && !model.remoteHost) ::showMore else null,
                     scroll = catalogVisit.scroll) { id ->
-                    if (model.drawer !== shell || model.selection !== chat || !features) return@AllFeaturesPage
+                    if (model.drawer !== shell || model.selection !== chat || !features || details != null ||
+                        model.chatView !== view || view.engine.visit != agentVisit ||
+                        view.engine.selected.takeIf { model.agentCarrier != null } != engineChoice) return@AllFeaturesPage
                     if (id == "settings-search") {
                         // Flutter pushed the settings hub, then search above it.
                         onSettings()

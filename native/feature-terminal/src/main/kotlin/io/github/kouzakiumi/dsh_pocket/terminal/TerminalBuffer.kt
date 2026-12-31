@@ -148,15 +148,30 @@ internal data class GridPoint(val row: Int, val column: Int)
 internal class TerminalSelection(
     val lines: List<TermLine>,
     val anchor: GridPoint,
-    val target: GridPoint = anchor,
+    target: GridPoint = anchor,
+    wholeLine: Boolean = anchor == target,
 ) {
     private val forward = anchor.row < target.row || anchor.row == target.row && anchor.column <= target.column
-    private val start = if (forward) anchor else target
-    private val end = if (forward) target else anchor
+    val start = if (wholeLine) anchor.copy(column = 0) else if (forward) anchor else target
+    val end = if (wholeLine) anchor.copy(column = lastColumn(anchor.row)) else if (forward) target else anchor
+
+    private fun lastColumn(row: Int) = (lines[row].runs.sumOf { it.columns } - 1).coerceAtLeast(0)
+
+    /** Keep handles ordered. A collapsed drag selects one cell, unlike an initial long press. */
+    fun adjust(first: Boolean, point: GridPoint): TerminalSelection {
+        val row = if (first) point.row.coerceIn(0, end.row) else point.row.coerceIn(start.row, lines.lastIndex)
+        val column = point.column.coerceIn(0, lastColumn(row))
+        return if (first) {
+            val from = GridPoint(row, if (row == end.row) minOf(column, end.column) else column)
+            TerminalSelection(lines, from, end, wholeLine = false)
+        } else {
+            val to = GridPoint(row, if (row == start.row) maxOf(column, start.column) else column)
+            TerminalSelection(lines, start, to, wholeLine = false)
+        }
+    }
 
     fun range(row: Int): IntRange? {
         if (row !in start.row..end.row) return null
-        if (start == end) return 0..Int.MAX_VALUE
         val first = if (row == start.row) start.column else 0
         val last = if (row == end.row) end.column else Int.MAX_VALUE
         return first..last

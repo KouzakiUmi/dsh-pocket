@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -53,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -223,13 +225,18 @@ fun DshHoldToConfirmDialog(
                     )
                 }
 
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                )
+                Column(
+                    modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(DshSpace.md),
+                ) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
 
-                guide?.let { (topic, label) -> AskGuideLink(topic, label, onDismiss) }
+                    guide?.let { (topic, label) -> AskGuideLink(topic, label, onDismiss) }
+                }
                 Spacer(modifier = Modifier.height(DshSpace.xs))
 
                 Row(
@@ -243,7 +250,7 @@ fun DshHoldToConfirmDialog(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp)
+                            .heightIn(min = 48.dp)
                             .clip(buttonShape)
                             .background(accentContainer)
                             .testTag(confirmButtonTag)
@@ -290,9 +297,10 @@ fun DshHoldToConfirmDialog(
                             text = currentText,
                             style = MaterialTheme.typography.labelLarge,
                             color = if (progress > 0.55f) filledContent else accentContent,
-                            maxLines = 1,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = DshSpace.md),
+                            modifier = Modifier.padding(horizontal = DshSpace.md, vertical = 8.dp),
                         )
                     }
                 }

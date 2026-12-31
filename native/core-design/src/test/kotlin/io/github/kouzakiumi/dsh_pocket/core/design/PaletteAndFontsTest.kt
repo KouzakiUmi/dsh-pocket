@@ -369,8 +369,102 @@ class PaletteAndFontsTest {
             ThemePack.TERMINAL_NOIR,
             true,
             true,
-        ).copy(hasWallpaper = true)
-        assertEquals(0.80f, terminalStyle.headerGlass(terminalScheme, wallpaperSurfaces)?.fill?.alpha ?: 0f, 0.001f)
+        ).forWallpaper(true, pack = ThemePack.TERMINAL_NOIR)
+        val header = requireNotNull(terminalStyle.headerGlass(terminalScheme, wallpaperSurfaces))
+        assertTrue(header.hairline.alpha > 0f)
+        assertTrue(header.effectiveFill(false).alpha in 0.15f..0.55f)
+        assertEquals(header.fill, header.effectiveFill(false))
+    }
+
+    @Test
+    fun tintAndOpacityAreIndependentOfBlurAndOfWallpaperReadability() {
+        for (dark in listOf(false, true)) for (blur in listOf(false, true)) {
+            val base = if (dark) DshSurfaces.dark() else DshSurfaces.light()
+            val rgb = ThemeColorOverrides(cardFill = 0x58214A76)
+            for (preset in ThemeSurfacePreset.entries) for (opacity in listOf(0.0, 0.35, 1.0)) {
+                val pack = ThemePack("test", "Test", palette = ThemePaletteSpec(light = rgb, dark = rgb),
+                    surfaces = ThemeSurfaceSpec(preset = preset, cardOpacity = opacity, pillOpacity = opacity))
+                val raw = applyThemePackSurfaces(base, pack, dark, blur)
+                for (s in listOf(raw, raw.forWallpaper(dark, pack = pack),
+                    raw.forWallpaper(dark, guarded = false, pack = pack))) {
+                    val tint = s.card.effectiveFill(blur)
+                    assertEquals(opacity.toFloat(), tint.alpha, .005f)
+                    assertEquals(Color(0xFF214A76).red, tint.red, .005f)
+                    assertEquals(Color(0xFF214A76).blue, tint.blue, .005f)
+                    assertEquals(opacity.toFloat(), s.pill.effectiveFill(blur).alpha, .005f)
+                    assertEquals(1f, s.sheet.fallbackFill.alpha, 0f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun wallpaperControlsLetThePhotoThroughButModalSheetsStaySolid() {
+        for (pack in ThemePack.BUILT_INS + listOf(null)) for (dark in listOf(false, true)) {
+            val accent = pack?.let(DshAccent::fromThemePack) ?: DshAccent.MIST
+            val style = DshThemeStyle.build(pack, dark)
+            val scheme = if (dark) DshPalette.darkScheme(accent) else DshPalette.lightScheme(accent)
+            val base = if (dark) DshSurfaces.dark(accent) else DshSurfaces.light(accent)
+            for (blur in listOf(false, true)) {
+                val raw = applyThemePackSurfaces(base, pack, dark, blur)
+                val s = raw.forWallpaper(dark, pack = pack)
+                val header = style.headerGlass(scheme, s) ?: s.chrome
+                val composer = style.composerGlass(scheme, s)
+                for (control in listOf(header, composer, s.pill)) {
+                    assertTrue("Opaque control in ${pack?.id}", control.effectiveFill(blur).alpha < .80f)
+                }
+                assertTrue(composer.fill.alpha > .10f)
+                if (dark) assertTrue("White-on-white pill in ${pack?.id}", s.pill.fill.red < .55f)
+                assertEquals(raw.sheet, s.sheet)
+                assertEquals(1f, s.sheet.fallbackFill.alpha, 0f)
+            }
+        }
+    }
+
+    @Test
+    fun customFloatingAlphaIsContinuousAndDoesNotRecolorOtherPillsWhenBlurIsOff() {
+        val starter = ThemePack.TERMINAL_NOIR
+        val scheme = DshPalette.darkScheme(DshAccent.MIST)
+        val base = DshSurfaces.dark(blurEnabled = false)
+        val defaults = applyThemePackSurfaces(base, starter, true, false).forWallpaper(true, pack = starter)
+        var previous = -1f
+        for (alpha in listOf(0, 1, 64, 191, 255)) {
+            val tint = (alpha shl 24) or 0x214a76
+            val pack = starter.copy(palette = starter.palette.copy(
+                dark = starter.palette.dark.copy(chromeFill = tint, composerFill = tint)),
+                surfaces = starter.surfaces.copy(chromeBlur = 18.0))
+            val style = DshThemeStyle.build(pack, true)
+            val raw = applyThemePackSurfaces(base, pack, true, false)
+            assertEquals(Color(tint), raw.chrome.effectiveFill(false))
+            assertEquals(Color(tint), style.composerGlass(scheme, raw).effectiveFill(false))
+            val photo = raw.forWallpaper(true, pack = pack)
+            assertEquals(defaults.pill.fill, photo.pill.fill)
+            val moving = raw.forWallpaper(true, pack = pack, moving = true)
+            val header = requireNotNull(style.headerGlass(scheme, moving)).effectiveFill(false)
+            assertEquals(header, style.composerGlass(scheme, moving).effectiveFill(false))
+            if (alpha == 0) assertEquals(0f, header.alpha, 0f)
+            assertTrue(header.alpha > previous)
+            previous = header.alpha
+        }
+    }
+
+    @Test
+    fun guardedMovingMediaKeepsDefaultControlInkReadableOnTheBrightestAndDarkestFrames() {
+        for (pack in ThemePack.BUILT_INS + listOf(null)) for (dark in listOf(false, true)) {
+            val accent = pack?.let(DshAccent::fromThemePack) ?: DshAccent.MIST
+            val style = DshThemeStyle.build(pack, dark)
+            val base = if (dark) DshSurfaces.dark(accent) else DshSurfaces.light(accent)
+            val scheme = applyThemePackScheme(
+                if (dark) DshPalette.darkScheme(accent) else DshPalette.lightScheme(accent), pack, dark)
+            val surfaces = applyThemePackSurfaces(base, pack, dark, false).forWallpaper(dark,
+                pack = pack, moving = true)
+            val frame = if (dark) Color.White else Color.Black
+            val header = style.headerGlass(scheme, surfaces) ?: surfaces.chrome
+            for (item in listOf(header, style.composerGlass(scheme, surfaces), surfaces.pill)) {
+                val ratio = contrastRatio(scheme.onSurface, item.effectiveFill(false).compositeOver(frame))
+                assertTrue("Control contrast ${pack?.id} dark=$dark, $ratio", ratio >= 4.5)
+            }
+        }
     }
 
     @Test

@@ -71,7 +71,7 @@ object ChatRequestLogic {
         val next = if (multiSelect) {
             if (optionIndex in draft.selected) draft.selected - optionIndex else draft.selected + optionIndex
         } else {
-            setOf(optionIndex)
+            if (optionIndex in draft.selected) emptySet() else setOf(optionIndex)
         }
         return draft.copy(selected = next)
     }
@@ -185,10 +185,34 @@ object ChatRequestLogic {
                 tool.toolCommand()?.submittedText?.let { return ApprovalInput(it, true) }
             }
         }
-        val path = sources.firstNotNullOfOrNull { source ->
-            listOf("path", "file_path").firstNotNullOfOrNull { (source.opt(it) as? String)?.takeIf(String::isNotBlank) }
+        if (name == "apply_patch") {
+            val patch = sources.firstNotNullOfOrNull { (it.opt("input") as? String)?.takeIf(String::isNotBlank) }
+            if (patch != null) {
+                val paths = chatPatchPaths(patch)
+                if (paths.isNotEmpty()) return ApprovalInput(paths.joinToString("\n"), false)
+            }
         }
-        return (path ?: command)?.let { ApprovalInput(it, false) }
+        val path = sources.firstNotNullOfOrNull { source ->
+            listOf("path", "file_path", "notebook_path", "url", "query", "pattern")
+                .firstNotNullOfOrNull { (source.opt(it) as? String)?.takeIf(String::isNotBlank) }
+        }
+        if (path != null) return ApprovalInput(path, false)
+        if (command != null) return ApprovalInput(command, false)
+        val rawArgs = (request.raw.optJSONObject("arguments") ?: request.raw.optJSONObject("input"))
+            ?.takeIf { it.length() > 0 }
+        if (rawArgs != null) {
+            val formatted = formatToolArguments(rawArgs.toString())
+            if (formatted.isNotEmpty()) return ApprovalInput(formatted, false)
+        }
+        if (!shell && tool != null && tool.pendingApproval === request &&
+            tool.status == ToolStatus.AWAITING_APPROVAL &&
+            tool.callId.isNotBlank() && tool.callId == request.callId &&
+            chatToolName(tool.name) == name
+        ) {
+            val formatted = formatToolArguments(tool.arguments)
+            if (formatted.isNotEmpty()) return ApprovalInput(formatted, false)
+        }
+        return null
     }
 }
 

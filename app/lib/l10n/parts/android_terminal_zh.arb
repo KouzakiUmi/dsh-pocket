@@ -1,0 +1,7 @@
+{
+  "terminalDirectMode": "直输",
+  "terminalDirectHint": "输入即发送",
+  "terminalLineMode": "整行编辑",
+  "terminalSelectionStart": "选区起点",
+  "terminalSelectionEnd": "选区终点"
+}

@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
@@ -56,6 +58,10 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSwitch
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsDiscard
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsDiscardTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsKeepEditing
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigUnsaved
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClear
@@ -279,6 +285,7 @@ internal fun ScheduleSettingsContent(
         SchedulePageMode.Create -> strings.featuresScheduleCreateTitle
         SchedulePageMode.Edit -> strings.featuresScheduleEditTitle
     }
+    BackHandler(enabled = state.mode != SchedulePageMode.List, onBack = onBack)
 
     DshSettingsScaffold(
         title = pageTitle,
@@ -377,7 +384,12 @@ internal fun ScheduleSettingsContent(
     }
 
     val confirm = state.pendingConfirm
-    if (confirm != null) {
+    if (state.confirmDiscard) {
+        DshConfirmDialog(
+            strings.botsDiscardTitle, strings.pluginConfigUnsaved, strings.botsDiscard, strings.botsKeepEditing,
+            onConfirm = onConfirmAccept, onDismiss = onConfirmCancel, destructive = true,
+        )
+    } else if (confirm != null) {
         ScheduleConfirmDialog(
             action = confirm,
             strings = strings,

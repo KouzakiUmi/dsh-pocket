@@ -36,6 +36,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -61,7 +62,9 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityOutput
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityStepArguments
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityStepError
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityStepResult
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCustomCopyCommand
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommand
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopy
@@ -657,6 +660,27 @@ class ChatTimelineTest {
         checkColors(Color.Red)
     }
 
+    @Test fun aTallExpandedDockMasksMessagesToItsMeasuredEdge() {
+        rule.setContent {
+            DshTheme(darkTheme = true, blurEnabled = false) {
+                CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(wallpaper = true)) {
+                    ChatChromeFrame(
+                        timelineState = rememberChatTimelineState(), veiled = true, hideHeader = true, sessionKey = "thread",
+                        modifier = Modifier.height(240.dp).background(Color.Blue).testTag("expanded-dock"),
+                        header = {}, bottom = { Box(Modifier.fillMaxWidth().height(192.dp)) },
+                    ) { Box(Modifier.fillMaxSize().background(Color.Red)) }
+                }
+            }
+        }
+        val frame = rule.onNodeWithTag("expanded-dock")
+        val density = frame.fetchSemanticsNode().layoutInfo.density
+        val pixels = frame.captureToImage().toPixelMap()
+        with(density) {
+            assertEquals(Color.Red.toArgb(), pixels[pixels.width / 2, 15.dp.roundToPx()].toArgb())
+            assertEquals(Color.Blue.toArgb(), pixels[pixels.width / 2, 72.dp.roundToPx()].toArgb())
+        }
+    }
+
     @Test fun lateToolCardSlidesBehindTheRealHeaderWithoutPaintingOverTheBackdrop() {
         fun command(done: Boolean) = ToolChatItem("cmd", "bash", "{}",
             if (done) ToolStatus.SUCCEEDED else ToolStatus.RUNNING,
@@ -1113,7 +1137,7 @@ class ChatTimelineTest {
         assertEquals("nsw", quote)
     }
 
-    @Test fun streamingThoughtsFoldWhenTheReplySettlesAndOnlyThenOfferActions() {
+    @Test fun untouchedThinkingPreviewFoldsOnReplyAndActionsWaitForStreamEnd() {
         val thought = "first detail\nlast detail"
         var item by mutableStateOf(AssistantChatItem("a1", "", thought, streaming = true))
         rule.setContent {
@@ -1122,8 +1146,8 @@ class ChatTimelineTest {
             }
         }
         rule.onNodeWithText("last detail", substring = true).assertIsDisplayed()
-        rule.onNodeWithTag("chat_item-a1-thinking").performClick()
         rule.runOnIdle { item = AssistantChatItem("a1", "reply", thought, streaming = true) }
+        rule.onNodeWithText("last detail", substring = true).assertDoesNotExist()
         rule.onNodeWithTag("chat_item-a1-more").assertDoesNotExist()
         rule.onNodeWithTag("chat_item-a1-fork").assertDoesNotExist()
         rule.runOnIdle { item = AssistantChatItem("a1", "reply", thought, seq = 1) }
@@ -1813,6 +1837,50 @@ class ChatTimelineTest {
             assertTrue(timeline.pinned)
             assertFalse(timeline.listState.canScrollForward)
         }
+    }
+
+    @Test fun manuallyExpandedThinkingSurvivesReplyAndStreamEndUntilCollapsed() {
+        val thought = "first detail\nlast detail"
+        var item by mutableStateOf(AssistantChatItem("a1", "", thought, streaming = true))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(listOf(item), buildChatTimelineLabels(L10n.forTag("en")))
+            }
+        }
+        rule.onNodeWithTag("chat_item-a1-thinking").performClick()
+        rule.runOnIdle { item = AssistantChatItem("a1", "reply", thought, streaming = true) }
+        rule.onNodeWithText("last detail", substring = true).assertIsDisplayed()
+        rule.runOnIdle { item = AssistantChatItem("a1", "reply", thought, seq = 1) }
+        rule.onNodeWithText("last detail", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("chat_item-a1-thinking").performClick()
+        rule.onNodeWithText("last detail", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun nonCommandToolFormatsAndMasksBothArgumentsAndResult() {
+        val s = L10n.forTag("en")
+        val secret = "sk-" + "12345678".repeat(4)
+        val mcp = ToolChatItem(
+            "docs",
+            "mcp__docs__lookup",
+            """{"topic":"themes","token":"$secret"}""",
+            ToolStatus.SUCCEEDED,
+            resultParts = listOf(TextPart("""{"ok":true,"token":"$secret"}""")),
+        )
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(listOf(mcp), buildChatTimelineLabels(s))
+            }
+        }
+
+        rule.onNodeWithTag("chat_item-tdocs-tool").performClick()
+        rule.onNodeWithText(s.activityStepArguments).assertExists()
+        rule.onNodeWithText(s.activityStepResult).assertExists()
+        rule.onNodeWithContentDescription(s.commonCopy + " · " + s.activityStepArguments).assertExists()
+        rule.onNodeWithContentDescription(s.commonCopy + " · " + s.activityStepResult).assertExists()
+        rule.onNodeWithText(secret, substring = true).assertDoesNotExist()
+        rule.onNodeWithText("  \"topic\": \"themes\",").assertExists()
+        rule.onNodeWithText("  \"ok\": true,").assertExists()
+        rule.onAllNodesWithText("  \"token\": \"${chatMaskedText(secret)}\"").assertCountEquals(2)
     }
 
     @Test fun multiFileChangeCardStartsCollapsedEvenForSmallFileCounts() {

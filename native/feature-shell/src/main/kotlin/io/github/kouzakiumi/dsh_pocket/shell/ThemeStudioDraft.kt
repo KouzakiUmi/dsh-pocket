@@ -50,13 +50,18 @@ internal class ThemeStudioDraft(
             titleZh = null, titleEn = null, tags = emptyList(), author = null, license = null, source = null)
     }
     private val history = ArrayDeque<Revision>()
+    private val future = ArrayDeque<Revision>()
     private val original = Revision(if (editing) initial.copy(id = initial.publicId) else remix(initial), false,
         initial.referencedImages + initial.referencedFonts)
     private var state by mutableStateOf(original)
     var canUndo by mutableStateOf(false)
         private set
+    var canRedo by mutableStateOf(false)
+        private set
     val pack get() = state.pack
-    val dirty get() = state.pack != original.pack || state.assets != original.assets
+    // Picked files have unique names and remain staged for undo. Removing the last
+    // reference should not prompt to discard a change that would never be saved.
+    val dirty get() = state.pack != original.pack
     val fonts get() = (state.assets + pack.referencedFonts).filter {
         isSafeThemeAssetName(it, THEME_FONT_EXTENSIONS)
     }.sorted()
@@ -88,16 +93,43 @@ internal class ThemeStudioDraft(
 
     fun json() = Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), ThemePackParser.toJson(pack))
 
+    private var slider: Any? = null
+    private var lastSlider: Any? = null
+
+    /** The preview sees each value, but a complete drag occupies one undo step. */
+    fun slide(id: Any, write: () -> Unit) {
+        slider = id
+        try { write() } finally { slider = null }
+    }
+    fun endSlide() { lastSlider = null }
+
     private fun change(next: Revision) {
         if (state == next) return
-        history.addLast(state)
-        if (history.size > 30) history.removeFirst()
+        future.clear()
+        canRedo = false
+        if (slider == null || slider !== lastSlider) {
+            history.addLast(state)
+            if (history.size > 30) history.removeFirst()
+        }
+        lastSlider = slider
         state = next
         canUndo = true
     }
     fun undo() {
-        state = history.removeLastOrNull() ?: return
+        endSlide()
+        val previous = history.removeLastOrNull() ?: return
+        future.addLast(state)
+        state = previous
         canUndo = history.isNotEmpty()
+        canRedo = true
+    }
+    fun redo() {
+        endSlide()
+        val next = future.removeLastOrNull() ?: return
+        history.addLast(state)
+        state = next
+        canUndo = true
+        canRedo = future.isNotEmpty()
     }
     fun update(edit: (ThemePack) -> ThemePack) = change(state.copy(pack = edit(pack)))
     fun name(value: String) = update {
@@ -140,9 +172,37 @@ internal class ThemeStudioDraft(
     private fun surface(preset: ThemeSurfacePreset) = pack.surfaces.copy(preset = preset, chromeBlur = null,
         sheetBlur = null, cardOpacity = null, pillOpacity = null, hairlineWidth = null, rimOpacity = null, shadowOpacity = null)
     private val ThemeSurfacePreset.crisp get() = this == ThemeSurfacePreset.paper || this == ThemeSurfacePreset.outlined
+    private fun ThemePack.withMaterialControls(): ThemePack {
+        fun clear(tint: ThemeColorOverrides) = tint.copy(chromeFill = null, composerFill = null, composerBorder = null)
+        return copy(
+            palette = palette.copy(light = clear(palette.light), dark = clear(palette.dark)),
+            components = components.copy(headerStyle = ThemeHeaderStyle.glass,
+                composerStyle = ThemeComposerStyle.floatingGlass),
+        )
+    }
+
+    val hasFixedControls: Boolean get() = pack.components.headerStyle != ThemeHeaderStyle.glass ||
+        pack.components.composerStyle != ThemeComposerStyle.floatingGlass ||
+        listOf(pack.palette.light, pack.palette.dark).any { it.chromeFill != null || it.composerFill != null || it.composerBorder != null }
+
+    // Compare only the affected fields: a renamed or re-seeded starter still inherits
+    // its controls, while a custom colour or border must survive a preset change.
+    private fun ThemePack.hasStarterControls(): Boolean {
+        fun ThemeColorOverrides.matches(other: ThemeColorOverrides) =
+            chromeFill == other.chromeFill && composerFill == other.composerFill && composerBorder == other.composerBorder
+        return ThemePack.BUILT_INS.any {
+            components.headerStyle == it.components.headerStyle &&
+                components.composerStyle == it.components.composerStyle &&
+                palette.light.matches(it.palette.light) && palette.dark.matches(it.palette.dark)
+        }
+    }
+
+    fun followMaterial() = update { it.withMaterialControls() }
+
     fun preset(value: ThemeSurfacePreset) {
         if (pack.surfaces.preset != value) update {
-            it.copy(surfaces = surface(value), shapes = it.shapes.copy(borderWidth = if (value.crisp) 1.0 else .6))
+            val base = if (it.hasStarterControls()) it.withMaterialControls() else it
+            base.copy(surfaces = surface(value), shapes = it.shapes.copy(borderWidth = if (value.crisp) 1.0 else .6))
         }
     }
     fun randomize(random: Random = Random.Default) = update {

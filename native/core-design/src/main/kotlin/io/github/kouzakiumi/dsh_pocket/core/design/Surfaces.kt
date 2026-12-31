@@ -33,7 +33,7 @@ data class GlassStyle(
         get() = blurSigmaDp > 0f
 
     fun effectiveFill(blurEnabled: Boolean): Color =
-        if (blurEnabled && blurs) fill else fallbackFill
+        if (!blurs || blurEnabled) fill else fallbackFill
 }
 
 /** Page backdrop gradients, glow accents, user bubble, and surface tiers. */
@@ -54,6 +54,7 @@ data class DshSurfaces(
     val blurEnabled: Boolean = true,
     val hasWallpaper: Boolean = false,
     val wallpaperGuarded: Boolean = false,
+    val wallpaperMoving: Boolean = false,
 ) {
     fun glass(tier: GlassTier): GlassStyle = when (tier) {
         GlassTier.chrome -> chrome
@@ -62,40 +63,57 @@ data class DshSurfaces(
         GlassTier.pill -> pill
     }
 
-    /** Softened card/pill materials over custom wallpapers (mirrors Flutter surfaces.dart). */
+    /**
+     * Controls are painted on top of the photo's readability veil. Do not flatten them
+     * against the page gradient, even on devices without RenderEffect. Modal sheets
+     * and their opaque fallbacks deliberately stay outside this transformation.
+     */
     fun forWallpaper(
         darkTheme: Boolean,
         preserveCardFill: Boolean = false,
         guarded: Boolean = true,
+        pack: ThemePack? = null,
+        moving: Boolean = false,
     ): DshSurfaces {
-        if (preserveCardFill) return copy(hasWallpaper = true, wallpaperGuarded = guarded)
-        if (darkTheme) {
-            return copy(
-                hasWallpaper = true,
-                wallpaperGuarded = guarded,
-                card = card.copy(
-                    fill = Color.White.copy(alpha = 0.06f),
-                    fallbackFill = Color.White.copy(alpha = 0.07f),
-                    hairline = Color.White.copy(alpha = 0.10f),
-                ),
+        val spec = pack?.surfaces
+        val custom = if (darkTheme) pack?.palette?.dark else pack?.palette?.light
+        val ink = if (darkTheme) Color.White else NeutralTones.forAccent(accent).shadowInk
+        val edge = custom?.hairline?.let { Color(it) } ?: ink.copy(alpha = if (darkTheme) 0.18f else 0.15f)
+        val tint = wallpaperControlTint(chrome.fill, spec?.preset, guarded, moving, custom?.chromeFill != null)
+        val floating = chrome.copy(fill = tint, fallbackFill = tint, hairline = edge)
+        val softCard = when {
+            preserveCardFill || custom?.cardFill != null || spec?.cardOpacity != null -> card
+            darkTheme -> card.copy(
+                fill = Color.White.copy(alpha = 0.06f),
+                fallbackFill = Color.White.copy(alpha = 0.07f),
+                hairline = custom?.hairline?.let { Color(it) } ?: ink.copy(alpha = 0.10f),
             )
-        }
-        val ink = NeutralTones.forAccent(accent).shadowInk
-        return copy(
-            hasWallpaper = true,
-            wallpaperGuarded = guarded,
-            card = card.copy(
+            else -> card.copy(
                 fill = Color.White.copy(alpha = 0.36f),
                 fallbackFill = Color.White.copy(alpha = 0.44f),
-                hairline = ink.copy(alpha = 0.09f),
-                rim = Color.White.copy(alpha = 0.55f),
-            ),
-            pill = pill.copy(
-                fill = Color.White.copy(alpha = 0.34f),
-                fallbackFill = Color.White.copy(alpha = 0.42f),
-                hairline = ink.copy(alpha = 0.09f),
-                rim = Color.White.copy(alpha = 0.55f),
-            ),
+                hairline = custom?.hairline?.let { Color(it) } ?: ink.copy(alpha = 0.09f),
+            )
+        }
+        // The toolbar's opacity is independent of an explicitly clear header.
+        // Use the same neutral shade as the slider, so its first tick changes alpha only.
+        val softPill = if (spec?.pillOpacity != null) pill.copy(hairline = edge) else {
+            val glass = spec == null || spec.preset == ThemeSurfacePreset.glass
+            val shade = pillShade(pill.fill, backdropTop, spec?.preset, darkTheme)
+            val tintBase = shade.copy(alpha = if (glass) 0.72f else 1f)
+            val color = wallpaperControlTint(tintBase, spec?.preset, guarded, moving)
+            val fill = when {
+                guarded && moving -> color
+                !glass -> color.copy(alpha = color.alpha * 0.85f)
+                darkTheme -> color
+                else -> Color.White.copy(alpha = 0.34f)
+            }
+            val fallback = if (glass && !darkTheme && !(guarded && moving)) fill.copy(alpha = 0.42f) else fill
+            pill.copy(fill = fill, fallbackFill = fallback, hairline = edge)
+        }
+        return copy(
+            hasWallpaper = true, wallpaperGuarded = guarded, wallpaperMoving = moving,
+            chrome = floating, card = softCard,
+            pill = softPill.copy(blurSigmaDp = chrome.blurSigmaDp.coerceAtMost(12f)),
         )
     }
 
@@ -212,6 +230,33 @@ data class DshSurfaces(
             )
         }
     }
+}
+
+private fun pillShade(fill: Color, page: Color, preset: ThemeSurfacePreset?, dark: Boolean): Color =
+    if (dark && (preset == null || preset == ThemeSurfacePreset.glass || preset == ThemeSurfacePreset.paper)) {
+        Color(alphaBlendArgb(fill.toArgb(), page.copy(alpha = 1f).toArgb()))
+    } else fill
+
+// A pack's tint still contributes its hue and alpha. Paper has the most body,
+// outlines leave more artwork visible, and unguarded photos need a firmer backing.
+internal fun wallpaperControlTint(
+    color: Color, preset: ThemeSurfacePreset?, guarded: Boolean, moving: Boolean, explicit: Boolean = false,
+): Color {
+    val amount = when (preset) {
+        ThemeSurfacePreset.paper -> 0.68f
+        ThemeSurfacePreset.flat -> 0.50f
+        ThemeSurfacePreset.outlined -> 0.30f
+        ThemeSurfacePreset.elevated -> 0.56f
+        ThemeSurfacePreset.glass, null -> 0.46f
+    }
+    val factor = if (guarded) amount else amount + (1f - amount) * 0.38f
+    // A playing GIF/video has no spatial contrast map. Protect controls locally
+    // without blacking out the whole clip, or changing a deliberately clear tint.
+    val alpha = if (guarded && moving) {
+        // Keep a continuous response to a custom tint, including the clear endpoint.
+        if (explicit) 0.80f * kotlin.math.sqrt(color.alpha) else 0.76f
+    } else color.alpha * factor
+    return color.copy(alpha = alpha)
 }
 
 /** Projects a [ThemePack]'s surface preset and colour overrides onto [DshSurfaces]. */
@@ -342,20 +387,19 @@ fun applyThemePackSurfaces(
         }
     }
 
-    fun tuneTier(style: GlassStyle, blur: Double? = null, fillOpacity: Double? = null): GlassStyle {
+    fun tuneTier(
+        style: GlassStyle, blur: Double? = null, fillOpacity: Double? = null, customTint: Boolean = false,
+    ): GlassStyle {
         var next = style
         if (blur != null) next = next.copy(blurSigmaDp = blur.toFloat())
         if (fillOpacity != null) {
-            val pageArgb = top.copy(alpha = 1f).toArgb()
-            val tintArgb = if (darkTheme && s.preset == ThemeSurfacePreset.glass) {
-                alphaBlendArgb(next.fill.toArgb(), pageArgb)
-            } else {
-                next.fill.toArgb()
-            }
+            // Paper and glass start from a white highlight on a dark page.
+            val tintArgb = if (customTint) next.fill.toArgb()
+                else pillShade(next.fill, top, s.preset, darkTheme).toArgb()
             val fillArgb = withAlphaArgb(tintArgb, fillOpacity.coerceIn(0.0, 1.0))
             next = next.copy(
                 fill = Color(fillArgb),
-                fallbackFill = Color(alphaBlendArgb(fillArgb, pageArgb)),
+                fallbackFill = Color(fillArgb),
             )
         }
         s.hairlineWidth?.let { next = next.copy(hairlineWidthDp = it.toFloat()) }
@@ -382,25 +426,24 @@ fun applyThemePackSurfaces(
         return next
     }
 
-    chrome = tuneTier(chrome, blur = s.chromeBlur)
-    sheet = tuneTier(sheet, blur = s.sheetBlur)
-    card = tuneTier(card, fillOpacity = s.cardOpacity)
-    pill = tuneTier(pill, fillOpacity = s.pillOpacity)
-
-    fun applyTokens(style: GlassStyle, fillOverride: Int?): GlassStyle {
+    fun applyTokens(style: GlassStyle, fillOverride: Int?, floating: Boolean = false): GlassStyle {
         if (fillOverride == null && o.hairline == null) return style
-        val opaqueTop = top.copy(alpha = 1f).toArgb()
+        val color = fillOverride?.let { Color(it) }
+        val fallback = when {
+            color == null -> style.fallbackFill
+            floating -> color
+            else -> Color(alphaBlendArgb(color.toArgb(), top.copy(alpha = 1f).toArgb()))
+        }
         return style.copy(
-            fill = fillOverride?.let { Color(it) } ?: style.fill,
-            fallbackFill = fillOverride?.let { Color(alphaBlendArgb(it, opaqueTop)) } ?: style.fallbackFill,
+            fill = color ?: style.fill, fallbackFill = fallback,
             hairline = o.hairline?.let { Color(it) } ?: style.hairline,
         )
     }
 
-    chrome = applyTokens(chrome, o.chromeFill)
-    sheet = applyTokens(sheet, o.sheetFill)
-    card = applyTokens(card, o.cardFill)
-    pill = applyTokens(pill, null)
+    chrome = tuneTier(applyTokens(chrome, o.chromeFill, floating = true), blur = s.chromeBlur)
+    sheet = tuneTier(applyTokens(sheet, o.sheetFill), blur = s.sheetBlur)
+    card = tuneTier(applyTokens(card, o.cardFill, floating = true), fillOpacity = s.cardOpacity, customTint = o.cardFill != null)
+    pill = tuneTier(applyTokens(pill, null), fillOpacity = s.pillOpacity)
 
     val rawGlow1 = o.glowPrimary?.let { Color(it).copy(alpha = if (darkTheme) 0.28f else 0.42f) } ?: base.glowPrimary
     val rawGlow2 = o.glowSecondary?.let { Color(it).copy(alpha = if (darkTheme) 0.24f else 0.38f) } ?: base.glowSecondary

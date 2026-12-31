@@ -346,7 +346,7 @@ fun AccountSettings(
             }
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
-            message = s.engineSettingsHostChanged
+            message = s.commonFailedTryAgain
         } finally { fetching = false }
     }
     LaunchedEffect(status?.attempt, status?.active, status?.expires) {

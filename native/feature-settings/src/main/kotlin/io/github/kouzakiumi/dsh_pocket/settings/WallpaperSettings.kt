@@ -30,6 +30,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -38,7 +41,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import coil3.compose.AsyncImage
+import io.github.kouzakiumi.dsh_pocket.chat.ChatAppearancePreview
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
@@ -260,8 +267,12 @@ private fun L10n.mediaSettings(
                 if (launch) {
                     LaunchDefaultBrandScreen(Modifier.fillMaxSize())
                 } else {
-                    Box(Modifier.fillMaxSize().dshBackdrop())
-                    WallpaperSampleChat(strings, wallpaperPreviewStatus(strings, null, reducedMotion, lightweight))
+                    val artwork = LocalDshBackdropOverlay.current
+                    WallpaperBackdrop(reducedMotion = true, lightweight = lightweight, wallpaper = null,
+                        themeBackdrop = artwork?.let { draw -> { Box(Modifier.fillMaxSize().dshBackdrop()) { draw() } } },
+                    ) { visible ->
+                        WallpaperSampleChat(strings, wallpaperPreviewStatus(strings, null, reducedMotion, lightweight), visible)
+                    }
                 }
                 Surface(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp),
                     shape = MaterialTheme.shapes.extraLarge, tonalElevation = 5.dp) {
@@ -545,59 +556,20 @@ private fun MediaSlider(
 }
 
 @Composable
-private fun WallpaperSampleChat(strings: L10n, status: String) {
-    val surfaces = DshThemeTokens.surfaces
-    val style = DshThemeTokens.style
-    val scheme = MaterialTheme.colorScheme
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 86.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Surface(
-            Modifier.fillMaxWidth(),
-            shape = CircleShape,
-            color = surfaces.chrome.effectiveFill(surfaces.blurEnabled),
-        ) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Text(strings.wallpaperSampleTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(status, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        Surface(
-            Modifier.align(Alignment.End),
-            shape = style.bubbleShape(),
-            color = surfaces.userBubble,
-            contentColor = surfaces.onUserBubble,
-        ) {
-            Text(strings.wallpaperSampleQuestion, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyLarge)
-        }
-        Surface(
-            Modifier.fillMaxWidth(),
-            shape = style.groupShape(),
-            color = surfaces.card.effectiveFill(surfaces.blurEnabled),
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DshGlyph(0xe0b4, size = 15, color = scheme.primary)
-                    Text(strings.wallpaperSampleTool, style = MaterialTheme.typography.labelMedium, color = scheme.primary)
-                }
-                Text(strings.wallpaperSampleAnswer, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
-                Text(strings.wallpaperSampleNote, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                Text(strings.wallpaperSampleStatus, style = MaterialTheme.typography.labelSmall, color = DshThemeTokens.colors.textTertiary)
-            }
-        }
-        Surface(
-            Modifier.fillMaxWidth(),
-            shape = CircleShape,
-            color = surfaces.pill.effectiveFill(surfaces.blurEnabled),
-        ) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(strings.chatComposerHint, style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                Box(Modifier.size(24.dp).background(scheme.primary, CircleShape))
-            }
-        }
+private fun WallpaperSampleChat(strings: L10n, status: String, artwork: Boolean) {
+    val lines = remember(strings) {
+        listOf(
+            UserChatItem(1, 0, strings.wallpaperSampleQuestion, emptyList(), emptyList()),
+            AssistantChatItem("a2", strings.wallpaperSampleAnswer, "", 2),
+            AssistantChatItem("a3", strings.wallpaperSampleNote, "", 3),
+        )
+    }
+    CompositionLocalProvider(LocalChatPreferences provides LocalChatPreferences.current.copy(wallpaper = artwork)) {
+        ChatAppearancePreview(strings, strings.wallpaperSampleTitle, status, lines,
+            modifier = Modifier.padding(bottom = 68.dp).clearAndSetSemantics {
+                this[SemanticsProperties.Text] = listOf(strings.wallpaperSampleTitle, status, strings.wallpaperSampleQuestion,
+                    strings.wallpaperSampleAnswer, strings.wallpaperSampleNote).map { AnnotatedString(it) }
+            })
     }
 }
 
@@ -619,15 +591,21 @@ private fun WallpaperPreview(
             )
         }
     }
+    val surfaces = DshThemeTokens.surfaces
+    val backdrop = rememberDshGlassBackdrop(
+        enabled = !framing && !item.launch && surfaces.blurEnabled && surfaces.chrome.blurs,
+    )
     Box(Modifier.fillMaxSize().testTag("media-preview-full")) {
-        Box(Modifier.fillMaxSize().then(gesture)) {
+        Box(Modifier.fillMaxSize().then(gesture).recordGlassBackdrop(backdrop)) {
             // Framing has no sample chat. Don't decode a new contrast map for every pinch event.
             val preview = if (framing && !item.launch) item.copy(guard = false) else item
             WallpaperSurface(preview, reducedMotion || framing, lightweight, muted = framing, onFailure = onFailure)
         }
         if (!framing && !item.launch) {
-            WallpaperContent(item) {
-                WallpaperSampleChat(strings, wallpaperPreviewStatus(strings, item, reducedMotion, lightweight))
+            CompositionLocalProvider(LocalDshGlassBackdrop provides backdrop) {
+                WallpaperContent(item, moving = item.motionEnabled(reducedMotion, lightweight)) {
+                    WallpaperSampleChat(strings, wallpaperPreviewStatus(strings, item, reducedMotion, lightweight), true)
+                }
             }
         }
         Surface(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp),

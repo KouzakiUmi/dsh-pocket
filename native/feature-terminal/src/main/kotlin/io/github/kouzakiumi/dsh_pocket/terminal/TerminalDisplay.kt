@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -16,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -45,11 +48,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.sp
 import io.github.kouzakiumi.dsh_pocket.core.design.FontResolver
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -281,9 +287,24 @@ internal fun TerminalDisplay(
                     }
                 }
             }
+            if (selection != null) {
+                for (first in listOf(true, false)) {
+                    val point = if (first) selection.start else selection.end
+                    val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == point.row } ?: continue
+                    val x = grid.width * (point.column + if (first) 0 else 1) - scroll.value
+                    if (x !in 0f..available.toFloat()) continue
+                    val y = item.offset + if (first) 0f else grid.height
+                    key(first) {
+                        SelectionHandle(selection, first, grid, x, y, available, constraints.maxHeight, strings, onSelection)
+                    }
+                }
+            }
             if (selection != null || !follow) {
+                val nearBottom = selection != null && list.layoutInfo.visibleItemsInfo.any {
+                    it.index == selection.end.row && it.offset + it.size > constraints.maxHeight - with(density) { 64.dp.roundToPx() }
+                }
                 Row(
-                    Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                    Modifier.align(if (nearBottom) Alignment.TopEnd else Alignment.BottomEnd).padding(4.dp)
                         .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium),
                 ) {
                     if (selection != null) {
@@ -297,5 +318,42 @@ internal fun TerminalDisplay(
                 }
             }
         }
+    }
+}
+
+/** Draw over the viewport so a handle can extend past its row without being clipped by LazyColumn. */
+@Composable
+private fun SelectionHandle(
+    selection: TerminalSelection, first: Boolean, grid: TerminalGrid, x: Float, y: Float,
+    width: Int, height: Int, strings: L10n, onSelection: (TerminalSelection) -> Unit,
+) {
+    val latest by rememberUpdatedState(selection)
+    val update by rememberUpdatedState(onSelection)
+    val description = if (first) strings.terminalSelectionStart else strings.terminalSelectionEnd
+    val handleSize = with(LocalDensity.current) { 36.dp.roundToPx() }
+    val left = (x - handleSize / 2).roundToInt().coerceIn(0, (width - handleSize).coerceAtLeast(0))
+    val top = (y - if (first) handleSize * .75f else handleSize * .25f).roundToInt().coerceIn(0, (height - handleSize).coerceAtLeast(0))
+    Canvas(Modifier.offset { IntOffset(left, top) }.size(36.dp)
+        .testTag(if (first) TerminalTags.SelectionStart else TerminalTags.SelectionEnd)
+        .semantics { contentDescription = description }
+        .pointerInput(grid, first) {
+            var origin = latest
+            var delta = Offset.Zero
+            detectDragGestures(onDragStart = { origin = latest; delta = Offset.Zero }) { change, amount ->
+                change.consume()
+                delta += amount
+                val base = if (first) origin.start else origin.end
+                val point = GridPoint(base.row + (delta.y / grid.height).roundToInt(),
+                    base.column + (delta.x / grid.width).roundToInt())
+                update(origin.adjust(first, point))
+            }
+        }) {
+        val radius = 6.dp.toPx()
+        val edge = Offset(x - left, y - top)
+        val center = Offset(edge.x.coerceIn(radius, handleSize.toFloat() - radius),
+            (edge.y + if (first) -radius else radius).coerceIn(radius, handleSize.toFloat() - radius))
+        val color = Color(0xFF8AC5FF)
+        drawLine(color, edge, center, strokeWidth = 2.dp.toPx())
+        drawCircle(color, radius, center)
     }
 }

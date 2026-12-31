@@ -1,7 +1,14 @@
 package io.github.kouzakiumi.dsh_pocket.phoneui
 
 import android.app.Activity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -75,12 +82,69 @@ class PhoneSettingsTest {
         compose.runOnIdle { assertTrue(host.changes.isEmpty()) }
     }
 
+    @Test fun leavingAnEditedPackageRuleCannotWriteOrSilentlyLoseTheField() {
+        val s = L10n.of(L10nLocale.En)
+        host.status = host.status.copy(enabled = true)
+        show("phone-app-rules")
+        compose.onNodeWithTag("phone-rule-add").performClick()
+        compose.onNodeWithTag("phone-package").performTextReplacement("org.example.app")
+        compose.onNodeWithTag("phone-dialog-cancel").performClick()
+        compose.onNodeWithText(s.botsKeepEditing).performClick()
+        compose.onNodeWithText("org.example.app").assertIsDisplayed()
+        compose.onNodeWithTag("phone-dialog-cancel").performClick()
+        compose.onNodeWithText(s.botsDiscard).performClick()
+        compose.onNodeWithTag("phone-package").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(host.changes.isEmpty()) }
+    }
+
+    @Test fun discardingLocalSkillEditsPreservesTheLearnedDraft() {
+        val s = L10n.of(L10nLocale.En)
+        host.status = host.status.copy(enabled = true)
+        show("phone-skills")
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("Demo"))
+        compose.onNodeWithText("Demo").performScrollTo().performClick()
+        fun edit() {
+            list.performScrollToNode(hasTestTag("skill-edit"))
+            compose.onNodeWithTag("skill-edit").performScrollTo().performClick()
+        }
+        edit()
+        compose.onNodeWithTag("skill-entry").performTextReplacement("Changed")
+        compose.onNodeWithContentDescription(s.commonBack).performClick()
+        compose.onNodeWithText(s.botsKeepEditing).performClick()
+        compose.onNodeWithText("Changed").assertIsDisplayed()
+        compose.onNodeWithContentDescription(s.commonBack).performClick()
+        compose.onNodeWithText(s.botsDiscard).performClick()
+        edit()
+        compose.onNodeWithText("Original").assertIsDisplayed()
+        compose.onNodeWithContentDescription(s.commonBack).performClick()
+        compose.onNodeWithTag("skill-save").assertDoesNotExist()
+        compose.runOnIdle { assertFalse(host.discarded) }
+    }
+
     private class FakeHost : PhoneSettingsHost {
         var status = PhoneStatus(1, false, 1, emptyList(), PhoneTask(0))
         val events = MutableSharedFlow<PhoneEvent>(extraBufferCapacity = 1)
         val changes = mutableListOf<PhoneChange>()
         val opened = mutableListOf<Destination>()
-        override val skills: PhoneSkillsHost get() = error("unused")
+        var discarded = false
+        override val skills = object : PhoneSkillsHost {
+            private val draft = SkillRecord("demo", "Demo", "Example", "When", emptyList(), id = "draft",
+                sections = SkillSections("Original", "steps", "pitfalls", "success", "handoff"))
+            override suspend fun catalog() = SkillCatalog(false, emptyList(), listOf(draft), emptyList(), emptyList())
+            override suspend fun discardDraft(draftId: String) { discarded = true }
+            override suspend fun read(name: String): Nothing = error("unused")
+            override suspend fun save(name: String, edit: SkillDelta): Nothing = error("unused")
+            override suspend fun accept(id: String, edited: SkillSections?, acceptedFingerprint: String?): Nothing = error("unused")
+            override suspend fun preview(uri: String): Nothing = error("unused")
+            override suspend fun importMarkdown(text: String): Nothing = error("unused")
+            override suspend fun removeScript(name: String): Nothing = error("unused")
+            override suspend fun rename(name: String, script: SkillScript, parameter: SkillParameter, newName: String): Nothing = error("unused")
+            override suspend fun setLearn(enabled: Boolean): Nothing = error("unused")
+            override suspend fun setEnabled(name: String, enabled: Boolean): Nothing = error("unused")
+            override suspend fun restore(name: String, expectedVersion: Long?): Nothing = error("unused")
+            override suspend fun delete(name: String): Nothing = error("unused")
+        }
         override val checks: PhoneChecksHost get() = error("unused")
         override suspend fun attach(activity: Activity) = Unit
         override fun events() = events

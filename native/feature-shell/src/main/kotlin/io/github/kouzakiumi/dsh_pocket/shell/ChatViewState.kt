@@ -214,6 +214,9 @@ internal class ChatViewPersistence private constructor(
     fun featuresFor(id: String?): FeatureVisit = featureVisit?.takeIf { it.conversation == id }
         ?: FeatureVisit(id).also { featureVisit = it }
 
+    // Choosing an editor destination can leave the session ID unchanged.
+    fun dismissFeatures() { featureVisit?.visible = false }
+
     val drafts = SessionDrafts(draftTexts) { id, text -> save { saveDraft(id, text) } }
     // Creation moves the first prompt before the first frame arrives. The user may
     // have kept the defaults or the host may already have applied the initial picks.

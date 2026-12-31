@@ -37,13 +37,12 @@ final agentHostSettingsProvider = FutureProvider.autoDispose<AgentHostSettings?>
   }
 });
 
-/// Sets one of the Host's settings (session limits or Codex extended context).
+/// Sets the Host's session limits.
 /// Null when set, else what went wrong.
 Future<String?> setAgentHostSettings(
   WidgetRef ref, {
   int? idleMinutes,
   int? maxLive,
-  bool? codexExtendedContext,
   bool Function()? isCurrent,
 }) async {
   final connection = ref.read(activeConnectionProvider).value;
@@ -51,7 +50,7 @@ Future<String?> setAgentHostSettings(
   if (connection == null) return '';
   final channel = connection.client.openAgentChannel();
   try {
-    await channel.settings(idleMinutes: idleMinutes, maxLive: maxLive, codexExtendedContext: codexExtendedContext);
+    await channel.settings(idleMinutes: idleMinutes, maxLive: maxLive);
     if ((isCurrent?.call() ?? true) &&
         ref.context.mounted &&
         ref.read(activeHostProvider) == host &&

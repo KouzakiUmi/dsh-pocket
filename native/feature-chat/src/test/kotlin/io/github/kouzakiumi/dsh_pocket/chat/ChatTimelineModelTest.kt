@@ -8,6 +8,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeShapeSpec
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activitySummaryCommands
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activitySummaryReadFiles
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent as Event
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent.Kind
@@ -1067,6 +1068,48 @@ class ChatTimelineModelTest {
         assertEquals(30f, timelineRowTopGapDp(rUser1, user1, rAssistant, assistant, ThemePack.PAPER.shapes))
         assertEquals(20f, timelineRowTopGapDp(rUser1, user1, rAssistant, assistant, ThemePack.TERMINAL_NOIR.shapes))
         assertEquals(6f, timelineRowTopGapDp(rUser2, user2, rUser1, user1, ThemePack.TERMINAL_NOIR.shapes))
+    }
+
+    @Test fun toolArgumentsAndResultsShareIndentationAndKeepUnformattedInputIntact() {
+        assertEquals("{\n  \"k\": \"v\"\n}", formatToolArguments("""{"k":"v"}"""))
+        assertEquals("", formatToolArguments("{}"))
+        assertEquals("[\n  1,\n  2\n]", prettyJsonPayload("[1,2]"))
+        assertNull(prettyJsonPayload("plain text"))
+        val nested = """{"items":["one"]}"""
+        val expected = "{\n  \"items\": [\n    \"one\"\n  ]\n}"
+        assertEquals(expected, formatToolArguments(nested))
+        assertEquals(expected, prettyJsonPayload(nested))
+        for (raw in listOf("$nested trailing text", "$nested$nested", "[" + " ".repeat(65_536) + "]")) {
+            assertEquals(raw, formatToolArguments(raw))
+            assertNull(prettyJsonPayload(raw))
+        }
+    }
+
+    @Test fun unifiedToolHelpersNormalizeAliasesAndReportDeniedProcess() {
+        val readAlias = ToolChatItem("r", "Read", """{"path":"src/App.kt"}""", ToolStatus.SUCCEEDED)
+        assertTrue(ToolOutput(readAlias).code)
+        val grepAlias = ToolChatItem("g", "Grep", "{}", ToolStatus.SUCCEEDED,
+            resultParts = listOf(TextPart("match\n(Incomplete result: ripgrep reported an error for part of this search in /tmp)")))
+        assertTrue(ToolOutput(grepAlias).incomplete)
+        val patch = ToolChatItem("p", "apply_patch",
+            """{"input":"*** Begin Patch\n*** Update File: a/One.kt\n*** Update File: b/Two.kt\n*** End Patch"}""",
+            ToolStatus.SUCCEEDED)
+        assertTrue(ToolOutput(patch).code)
+        assertEquals("One.kt +1", chatToolSummary(patch).detail)
+        val mcp = ToolChatItem("m", "mcp__docs__lookup", "{}", ToolStatus.SUCCEEDED)
+        assertEquals("docs", chatToolSummary(mcp).detail)
+
+        val en = L10n.forTag("en")
+        val grouped = toolGroupLabel(listOf(
+            readAlias,
+            ToolChatItem("d", "Bash", """{"command":"pwd"}""", ToolStatus.SUCCEEDED),
+        ), en)
+        assertTrue(grouped.text.contains(en.activitySummaryReadFiles(1L)))
+        assertTrue(grouped.text.contains(en.activitySummaryCommands(1L)))
+
+        val denied = ToolChatItem("x", "Bash", """{"command":"rm"}""", ToolStatus.DENIED)
+        val proc = TimelineDisclosure.Process(tools = 1, messages = 0, thoughts = 0, calls = listOf(denied))
+        assertEquals(1, processLabel(proc, buildChatTimelineLabels(en)).failures)
     }
 
     private fun tool(name: String, arguments: String, meta: Any? = null): ToolChatItem = ToolChatItem(

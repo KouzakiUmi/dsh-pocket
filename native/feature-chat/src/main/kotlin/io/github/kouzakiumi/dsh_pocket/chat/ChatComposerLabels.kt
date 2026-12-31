@@ -7,6 +7,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatComposerHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatConnectToSend
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatGeneratingSteerHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatListeningEllipsis
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatMoreActions
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQuoteSemantics
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatRemoveAttachment
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatRemoveQuote
@@ -46,6 +47,7 @@ data class ChatComposerLabels(
     val fullscreen: String = L10n.forTag(languageCode).viewAppFullscreen,
     val edit: String = L10n.forTag(languageCode).commonEdit,
     val done: String = L10n.forTag(languageCode).commonDone,
+    val sendOptions: String = L10n.forTag(languageCode).chatMoreActions,
 ) {
     companion object {
         fun from(l10n: L10n) = ChatComposerLabels(
@@ -66,6 +68,7 @@ data class ChatComposerLabels(
             removeQuote = l10n.chatRemoveQuote,
             removeAttachment = { l10n.chatRemoveAttachment(it) },
             quote = { l10n.chatQuoteSemantics(it) },
+            sendOptions = l10n.chatMoreActions,
         )
     }
 }

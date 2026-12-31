@@ -142,7 +142,7 @@ export function patchCodexFork(source) {
   const actualModel = (id) => Object.hasOwn(channelModels, id) ? channelModels[id] : id;
   const prefs = deps.prefs.read();
   const startPrefs = prefs.model === void 0 ? prefs : { ...prefs, model: actualModel(prefs.model) };
-  const startOverrides = resolveCodexStartOptions(startPrefs, deps.config, deps.host.sandboxAvailable, deps.host.mcpServers, deps.host.codexExtendedContext, deps.host.codexLaunch);`;
+  const startOverrides = resolveCodexStartOptions(startPrefs, deps.config, deps.host.sandboxAvailable, deps.host.mcpServers, deps.host.codexLaunch);`;
   replace(start, '  const { channelModels, actualModel, prefs, startOverrides } = pocketCodexStartOptions(deps);');
   const open = 'async function openCodexSession(deps) {';
   const helpers = [pocketCodexProvider, pocketCodexVerifyResume, pocketCodexCheckReply, pocketCodexFork]

@@ -156,7 +156,7 @@ private fun HiveAskCard(
     Surface(
         modifier = Modifier.fillMaxWidth().testTag(HiveRoomTags.ask(ask.id)),
         shape = DshThemeTokens.style.cardShape(),
-        color = colors.surface,
+        color = DshThemeTokens.surfaces.card.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
         border = BorderStroke(1.dp, DshThemeTokens.surfaces.card.hairline),
     ) {
         Column(
@@ -172,7 +172,7 @@ private fun HiveAskCard(
                 if (where.isNotEmpty()) Text(where, Modifier.widthIn(max = 125.dp),
                     style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (onOpen != null) IconButton(onOpen, Modifier.size(32.dp).testTag("hive-ask-open-${ask.id}")) {
+                if (onOpen != null) IconButton(onOpen, Modifier.minimumInteractiveComponentSize().testTag("hive-ask-open-${ask.id}")) {
                     Icon(DshIcons.ChevronRight, strings.hiveOpenChat, Modifier.size(16.dp))
                 }
             }
