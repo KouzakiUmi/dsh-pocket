@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -19,7 +20,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,11 +35,13 @@ import io.github.kouzakiumi.dsh_pocket.chat.ThemeRoleTag
 import io.github.kouzakiumi.dsh_pocket.chat.UserBubbleSurface
 import io.github.kouzakiumi.dsh_pocket.chat.systemMotionAllowed
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdown
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownParser
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.serialization.json.intOrNull
-import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownLabels
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdown
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownParserLabels
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.serialization.json.JsonPrimitive
@@ -318,6 +323,13 @@ internal fun BoxScope.HiveRoomTimelineContent(
 @Composable
 private fun HiveWords(line: HiveLine, to: HiveRoomSeat?, quoted: String?, strings: L10n) {
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val uris = LocalUriHandler.current
+    fun openWebPage(url: String) {
+        if ((url.startsWith("https://") || url.startsWith("http://")) && ChatMarkdownParser.isSafeLinkUrl(url)) {
+            runCatching { uris.openUri(url) }
+        }
+    }
     val headline = remember(line.text) { hiveHeadline(line.text) }
     val long = line.text.trim().length > headline.length + 80
     var expanded by rememberSaveable(line.id) { mutableStateOf(false) }
@@ -329,7 +341,14 @@ private fun HiveWords(line: HiveLine, to: HiveRoomSeat?, quoted: String?, string
         else MaterialTheme.typography.bodyLarge
     val size = if (LocalChatPreferences.current.animations && systemMotionAllowed()) Modifier.animateContentSize() else Modifier
     val action = size.combinedClickable(
-        onLongClick = { clipboard.setText(AnnotatedString(line.text)) }, onLongClickLabel = strings.commonCopy,
+        onLongClick = {
+            val label = try {
+                clipboard.setText(AnnotatedString(line.text))
+                strings.commonCopied
+            } catch (_: RuntimeException) { strings.commonFailedTryAgain }
+            Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
+        },
+        onLongClickLabel = strings.commonCopy,
         onClick = { if (long) expanded = !expanded },
     )
     val words: @Composable () -> Unit = {
@@ -350,6 +369,8 @@ private fun HiveWords(line: HiveLine, to: HiveRoomSeat?, quoted: String?, string
             else ChatMarkdown(
                 line.text,
                 labels = ChatMarkdownLabels.fromL10n(strings),
+                onLink = ::openWebPage,
+                onImage = ::openWebPage,
                 selectable = true,
                 useReadingFont = useReadingFont,
             )

@@ -365,10 +365,10 @@ fun AgentRoute(
                 !latest.listFailed && current()) onDetected?.invoke(latest.backends)
         }
         BackHandler(
-            // A pending blank workspace can delegate Back to its host. An attached
-            // session must return to the selected engine, even with an empty transcript.
-            enabled = state.history != null || overHive || directReturn || interceptEmptyBack ||
-                state.chat?.let { agentDrawer == null || it.key != null || it.sessionId != null } == true,
+            // Embedded Agent chats share the main drawer shell: at conversation root,
+            // system Back delegates to the host/OS instead of opening the left drawer.
+            enabled = state.history != null || overHive || directReturn ||
+                (if (agentDrawer != null) interceptEmptyBack else (state.chat != null || interceptEmptyBack)),
         ) {
             when {
                 state.history != null -> controller.closeHistory()
@@ -496,6 +496,7 @@ fun AgentRoute(
                 copyCurrent = { !overHive && rosterCurrent() }, onBack = onBack)
                 .copy(onLeaveChat = if (overHive || directReturn || agentDrawer != null) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
                     onOpenDrawer = onOpenDrawer.takeUnless { overHive },
+                    hideTopBarBack = agentDrawer != null && !overHive && !directReturn && onOpenDrawer == null,
                     sessionNavigation = !overHive, quickPanelEnabled = quickPanelEnabled,
                     quickLinks = quickLinks, hostLabel = hostLabel,
                     pluginPane = if (overHive || pluginPane == null) null else ({

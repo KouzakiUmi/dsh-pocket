@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.relay
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,7 +56,13 @@ private sealed interface BackupPrompt {
     class WorkspaceChoice(val rows: List<Workspace>) : BackupPrompt
     class SessionChoice(val rows: List<SessionSummary>) : BackupPrompt
     class Actions(val row: SessionBackup) : BackupPrompt
-    class Confirm(val text: String, val accept: () -> Unit) : BackupPrompt
+    class Confirm(
+        val title: String,
+        val text: String,
+        val confirmLabel: String,
+        val destructive: Boolean = false,
+        val accept: () -> Unit,
+    ) : BackupPrompt
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,10 +86,13 @@ internal fun WorkspaceBackupContent(page: WorkspaceBackupActions, s: L10n, onBac
     val ready = !page.busy
     val pending = store?.restores.orEmpty().filter { it.pending }
     val rows = store?.backups.orEmpty()
+    val context = LocalContext.current
     fun live() = page.available() && page.store === store && page.list === directory
     fun show(dialog: BackupPrompt) { if (live() && prompt == null) prompt = dialog }
     fun back() { if (!page.busy && prompt == null) onBack() }
-    BackHandler(enabled = page.busy) { }
+    BackHandler(enabled = page.busy) {
+        Toast.makeText(context, s.stateLoading, Toast.LENGTH_SHORT).show()
+    }
     DshSettingsScaffold(title = s.backupTitle, modifier = Modifier.testTag("backup-page"),
         onNavigateBack = ::back, backContentDescription = s.commonBack) {
         item {
@@ -144,7 +154,9 @@ internal fun WorkspaceBackupContent(page: WorkspaceBackupActions, s: L10n, onBac
                     })
                 DshSettingsRow(s.backupAcknowledge, Modifier.testTag("backup-pending-$index-acknowledge"),
                     enabled = ready, onClick = {
-                        show(BackupPrompt.Confirm(s.backupAcknowledgeConfirm) { page.acknowledge(item) })
+                        show(BackupPrompt.Confirm(s.backupAcknowledge, s.backupAcknowledgeConfirm, s.commonConfirm) {
+                            page.acknowledge(item)
+                        })
                     })
             }
         }
@@ -173,17 +185,20 @@ internal fun WorkspaceBackupContent(page: WorkspaceBackupActions, s: L10n, onBac
     fun active() = live() && prompt === dialog
     if (dialog != null) key(dialog) {
         when (dialog) {
-            is BackupPrompt.Confirm -> AlertDialog(onDismissRequest = ::close,
-                text = { Text(dialog.text) },
-                confirmButton = {
-                    TextButton({
-                        if (active()) {
-                            close()
-                            dialog.accept()
-                        }
-                    }, Modifier.testTag("backup-confirm")) { Text(s.commonConfirm) }
+            is BackupPrompt.Confirm -> DshConfirmDialog(
+                title = dialog.title,
+                message = dialog.text,
+                confirmLabel = dialog.confirmLabel,
+                dismissLabel = s.commonCancel,
+                destructive = dialog.destructive,
+                confirmModifier = Modifier.testTag("backup-confirm"),
+                onConfirm = {
+                    if (active()) {
+                        close()
+                        dialog.accept()
+                    }
                 },
-                dismissButton = { TextButton(::close) { Text(s.commonCancel) } },
+                onDismiss = ::close,
             )
             is BackupPrompt.WorkspaceChoice -> DshBottomSheet(::close, title = workspace?.title) {
                 LazyColumn {
@@ -224,7 +239,12 @@ internal fun WorkspaceBackupContent(page: WorkspaceBackupActions, s: L10n, onBac
                         if (active() && workspace != null && link?.canImport == true && store != null) {
                             close()
                             if (store.unresolved(row, link.peer) != null) page.restore(workspace, row)
-                            else show(BackupPrompt.Confirm(s.backupRestoreConfirm(row.title, workspace.title)) {
+                            else show(BackupPrompt.Confirm(
+                                s.backupRestore,
+                                s.backupRestoreConfirm(row.title, workspace.title),
+                                s.backupRestore,
+                                destructive = true,
+                            ) {
                                 page.restore(workspace, row)
                             })
                         }
@@ -232,7 +252,12 @@ internal fun WorkspaceBackupContent(page: WorkspaceBackupActions, s: L10n, onBac
                 DshSettingsRow(s.commonDelete, Modifier.testTag("backup-delete"), danger = true, onClick = {
                     if (active()) {
                         close()
-                        show(BackupPrompt.Confirm(s.backupDeleteConfirm) { page.delete(row) })
+                        show(BackupPrompt.Confirm(
+                            s.commonDelete,
+                            s.backupDeleteConfirm,
+                            s.commonDelete,
+                            destructive = true,
+                        ) { page.delete(row) })
                     }
                 })
             }

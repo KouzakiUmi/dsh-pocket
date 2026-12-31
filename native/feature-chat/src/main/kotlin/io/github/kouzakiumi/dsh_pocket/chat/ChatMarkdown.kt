@@ -93,6 +93,11 @@ import io.github.kouzakiumi.dsh_pocket.core.design.ThemeCodeBlockStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeCodeHeaderStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeHeadingStyle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAlertCaution
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAlertImportant
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAlertNote
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAlertTip
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAlertWarning
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatImage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatDockSpread
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCollapse
@@ -139,7 +144,13 @@ data class ChatMarkdownLabels(
             unwrap: String = "",
             formula: String = "",
             imageFallback: String = l10n.chatImage,
-            alertTitles: Map<MarkdownAlertKind, String> = emptyMap(),
+            alertTitles: Map<MarkdownAlertKind, String> = mapOf(
+                MarkdownAlertKind.NOTE to l10n.chatAlertNote,
+                MarkdownAlertKind.TIP to l10n.chatAlertTip,
+                MarkdownAlertKind.IMPORTANT to l10n.chatAlertImportant,
+                MarkdownAlertKind.WARNING to l10n.chatAlertWarning,
+                MarkdownAlertKind.CAUTION to l10n.chatAlertCaution,
+            ),
         ): ChatMarkdownLabels = ChatMarkdownLabels(
             copy = l10n.commonCopy,
             copied = l10n.commonCopied,

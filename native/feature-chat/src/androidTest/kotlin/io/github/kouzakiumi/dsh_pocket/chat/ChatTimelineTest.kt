@@ -61,7 +61,9 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityOutput
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityStepArguments
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityStepError
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityStepResult
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCustomCopyCommand
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommand
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopy

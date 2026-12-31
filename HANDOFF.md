@@ -1,5 +1,11 @@
 # DSH Pocket · 当前交接
 
+## 2026-12-31 · 2.3.49 跟进（修复缺失导入 + 对话返回键 + Batch 3/4 续修）
+
+前次 `b1bf022cf`（CI Run `52917710826`）在 `:core-design:compileDebugKotlin` / `compileReleaseKotlin` 因 `DshSettingsScaffold.kt` 缺失 `defaultMinSize` 导入失败，同时静态核查补出 `ChatComposerLabels.kt`（`chatMoreActions`）与 `ChatTimelineTest.kt`（`activityStepArguments`、`activityStepResult`）两处缺失导入，本次一并修复。另按用户反馈修复嵌入式 Agent 对话根部按系统返回键误打开左侧菜单（及宽屏常驻侧栏多余返回箭头），并继续落地 Batch 3/4 高收益 UX 优化（`ConversationDetails` 已访问 Tab 保活、`SessionLibrary` 弹窗防后台刷新消失与加载失败优先展示、`ScheduleSettings`/`SkillSettings`/`PersonalizationSettings` `BackHandler` 与摘要刷新、`SkillSettings` 搜索占位符、`AccountSettings` 错误文案、`WorkspaceBackupPage` 忙碌返回 toast 与 `DshConfirmDialog`、`ChatMarkdownLabels.fromL10n` 默认本地化告警标题、`ChildPromptScreen`/`HiveRoomTimeline` 外链与复制反馈）。
+
+手机只做轻量检查（自动化导入/L10n/括号核对、`git diff --check`、Python 工具单测）；全部 Kotlin/Android/Flutter 编译、单测、模拟器设备测试、签名与正式 Release 产物均**待 CI 验证**。
+
 ## 2026-12-31 · 2.3.49 补修并重发（编译阻断 + UX 统一修复）
 
 前次 `5434c270b` 的 CI 运行 `52902849121` 因 `NativeConversations.kt:1907` 缺失 `.core.` 包名编译失败，签名与发布任务已跳过，故 `2.3.49` 尚未发布。本次在同一版本号 `2.3.49+1` 上一并修复该编译错误并落地全端 UX 审计的核心高优项（Batch 0/1/2 及 Batch 3/4 的关键 P0：统一非命令工具卡片渲染与脱敏/复制/Pretty JSON、升级全屏阅读器、8 处工具别名归一化、审批参数预览与高危确认默认不勾选、模型入口单源规则、听写实时状态条、手势冲突与展开图标、附件分类报错、Hive `sending`/`canSend` 拆分与可关闭报错条、托管模式深色模式路由与预览态清理、`ReplayPage` `'!'` 渲染修复、`PluginInventory` 多语言与英文插件分类修复、`DshHoldToConfirmDialog`/`DshSettingsRow` 组件修复），并补齐/更新对应回归测试。

@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +49,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSwitch
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsGlyphSearch
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClear
@@ -236,6 +238,7 @@ internal fun SkillSettingsContent(
         SkillPageMode.HostDetail -> state.selectedHostSkill?.let { "/${it.name}" } ?: strings.featuresSkills
         SkillPageMode.LocalDetail -> state.selectedLocalSkill?.display ?: strings.phoneSkillsTitle
     }
+    BackHandler(enabled = state.mode != SkillPageMode.List, onBack = onBack)
 
     DshSettingsScaffold(
         title = pageTitle,
@@ -485,7 +488,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.hostSkillListItems(
                 .fillMaxWidth()
                 .padding(horizontal = DshSpace.md)
                 .testTag(SkillSettingsTags.Search),
-            placeholder = { Text(strings.shellSearchChats) },
+            placeholder = { Text(strings.botsGlyphSearch) },
             singleLine = true,
             trailingIcon = {
                 if (state.hostQuery.isNotEmpty()) {
@@ -809,7 +812,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillListItems(
                     .fillMaxWidth()
                     .padding(horizontal = DshSpace.md)
                     .testTag(SkillSettingsTags.Search),
-                placeholder = { Text(strings.shellSearchChats) },
+                placeholder = { Text(strings.botsGlyphSearch) },
                 singleLine = true,
                 trailingIcon = {
                     if (state.localQuery.isNotEmpty()) {

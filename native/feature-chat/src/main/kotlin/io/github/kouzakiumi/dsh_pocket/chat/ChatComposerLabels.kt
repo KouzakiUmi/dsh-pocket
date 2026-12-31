@@ -7,6 +7,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatComposerHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatConnectToSend
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatGeneratingSteerHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatListeningEllipsis
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatMoreActions
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQuoteSemantics
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatRemoveAttachment
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatRemoveQuote

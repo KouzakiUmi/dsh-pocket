@@ -1,5 +1,13 @@
 # Agent 与 Go 插件体验跟踪
 
+## 2026-12-31 · Run 52917710826 跟进：缺失导入 + 返回键 + Batch 3/4 续修（待 CI 验证）
+
+- `b1bf022cf` 的 CI `52917710826` 在 `:core-design` 因缺失 `defaultMinSize` 导入失败；全量静态导入扫描同时发现并修复 `ChatComposerLabels.kt`（`chatMoreActions`）与 `ChatTimelineTest.kt`（`activityStepArguments`、`activityStepResult`）。
+- 修复嵌入式 Agent 对话根部按系统返回键误打开左侧菜单（`AgentRoute.kt` 恢复尊重 `interceptEmptyBack`，`AgentScreen.kt` 新增 `hideTopBarBack` 隐藏宽屏多余箭头；同步更新 `NativeChatDeviceTest.kt` 改为点击顶栏抽屉按钮并在 `AgentScreenTest.kt` 新增回归用例）。
+- 落地 Batch 3/4 优化：`ConversationDetails` 已访问 Tab 保活、`SessionLibrary` 弹窗防后台刷新重置且错误优先展示、`ScheduleSettings`/`SkillSettings`/`PersonalizationSettings` 补齐 `BackHandler`（含 `SkillSettings` 占位符、`PersonalizationSettings` 返回刷新摘要）、`AccountSettings` 报错文案修正、`WorkspaceBackupPage` 忙碌返回 toast 与 `DshConfirmDialog`、`ChatMarkdownLabels.fromL10n` 默认告警标题本地化、`ChildPromptScreen`/`HiveRoomTimeline` 安全外链与长按复制 toast。
+- 手机端仅完成轻量静态核对与 Python 工具单测；全部原生编译、单测、设备测试与签名发布均**待 CI 验证**。
+- **剩余待办**：`AllFeaturesPage` 返回流阻断、4s 归档切引擎冲突、设置页编辑防丢、主题工坊 JPEG/Redo/工具栏标签/多语言、终端按键栏/直输模式/选字手柄、SSH/手机控制表单保护。
+
 ## 2026-12-31 · UX 审计修复合并进 2.3.49（待 CI 验证）
 
 - `5434c270b` 的 CI `52902849121` 因 `NativeConversations.kt` 中 `androidx.compose.animation.MutableTransitionState` 漏写 `.core.` 编译失败（未发布）。本次随 `2.3.49+1` 一并修复并合入以下高优 UX 改动：

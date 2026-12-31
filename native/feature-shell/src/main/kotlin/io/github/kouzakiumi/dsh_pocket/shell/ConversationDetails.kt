@@ -154,11 +154,16 @@ internal fun ConversationDetails(
                         DetailSegments(tabs, pager, strings, if (sheet) 20.dp else 16.dp) {
                             scope.launch { pager.animateScrollToPage(it) }
                         }
+                        val visited = remember(visit, tabs) { mutableStateListOf<DetailTab>() }
+                        LaunchedEffect(pager.settledPage, tabs) {
+                            tabs.getOrNull(pager.settledPage)?.let { if (it !in visited) visited.add(it) }
+                        }
                         HorizontalPager(pager, Modifier.weight(1f).padding(horizontal = if (sheet) 4.dp else 0.dp),
                             key = { tabs[it].name }) { index ->
                             val tab = tabs[index]
                             // A dragged preview must not start a writer, browser or plugin request.
-                            if (pager.settledPage == index) key(tab) {
+                            // Already-visited tabs stay mounted to avoid blank swipe previews and lost scroll.
+                            if (pager.settledPage == index || tab in visited) key(tab) {
                                 fun active() = current() && pager.settledPage == index &&
                                     !pager.isScrollInProgress && tabs.getOrNull(index) == tab
                                 when (tab) {

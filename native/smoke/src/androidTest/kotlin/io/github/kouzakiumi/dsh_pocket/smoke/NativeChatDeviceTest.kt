@@ -1814,14 +1814,14 @@ class NativeChatDeviceTest {
                 }
                 node("new-chat-engine").assertExists()
                 assertDraft(draft)
-                // Back keeps this engine selected. Browsing another installed CLI must not
-                // open a blank session. Only an explicit DSH selection restores its draft.
+                // Open the drawer explicitly via its top-bar button. System Back at the
+                // embedded Agent conversation root delegates to the host/OS instead of opening the drawer.
                 enabledNode("new-chat-engine").performScrollTo().performClick()
                 pickMissingAgent(host).performClick()
                 assertEquals("claude", take(host.opens).getString("backend"))
                 assertEquals(host.key, take(host.watches))
                 node("agent-workspace").assertExists()
-                UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+                node("open-session-list").performSemanticsAction(SemanticsActions.OnClick)
                 node("home-engine-claude").assertIsSelected()
                 node("home-engine-codex").performClick()
                 node("home-engine-codex").assertIsSelected()

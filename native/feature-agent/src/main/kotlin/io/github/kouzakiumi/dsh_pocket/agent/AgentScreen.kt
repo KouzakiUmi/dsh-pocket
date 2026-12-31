@@ -169,6 +169,7 @@ data class AgentScreenActions(
     val activity: AgentActivityController,
     val onBack: () -> Unit = {},
     val onOpenDrawer: (() -> Unit)? = null,
+    val hideTopBarBack: Boolean = false,
     val onRefresh: () -> Unit = {},
     val onNew: (backendId: String) -> Unit = {},
     val onHistory: (backendId: String) -> Unit = {},
@@ -1026,7 +1027,7 @@ private fun BoxWithConstraintsScope.ChatPage(
             ChatTopBar(
                 state = chat.header(strings, backend, narrow),
                 strings = strings,
-                onNavigateBack = if (actions.onOpenDrawer != null) null else actions.onLeaveChat,
+                onNavigateBack = if (actions.onOpenDrawer != null || actions.hideTopBarBack) null else actions.onLeaveChat,
                 onOpenDrawer = actions.onOpenDrawer,
                 menuTag = if (actions.onOpenDrawer != null) "open-session-list" else "chat-drawer",
                 onTitle = { details = !beside },
