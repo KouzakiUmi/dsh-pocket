@@ -1,5 +1,13 @@
 # Agent 与 Go 插件体验跟踪
 
+## 2026-12-31 · 本地 main 6810ca428，待 CI 验证
+
+- [Run 52925508201](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52925508201) 对应 `b8d42c3fc`，六个任务编译失败。已修改 `rememberChatImageInput` 回调顺序、`ChatMarkdownLabels` 与 `activitySummaryCommands` 导入，补齐 `ChatWorkspaceReceiptTest` 报告检查。远端与发布版尚未包含本轮修改。
+- 会话导航由 `NativeChatDeviceTest` 覆盖搜索取消、选中原会话以及文件标签切出后返回。`ChatHomeShellTest` 分别检查跨引擎撤销与到期只写一次。归档计时仍受登录及抽屉组件生命周期约束。
+- `ScheduleSettingsLogicTest` 和 `ScheduleSettingsTest` 覆盖表单放弃、迟到的初始任务、保存中返回和失败保留。`SshSettingsTest` 检查改回原值和凭据输入。`PhoneSettingsTest` 覆盖手机技能本地编辑及应用规则取消。手动配对、端口与脚本参数重命名共用安全弹窗，待设备复核。
+- `ThemeStudioDraftTest` 与 `ThemeStudioSheetTest` 覆盖重做历史、连续拖动、选图方向与失败清理、JSON 取消和六语言标签。工坊将 JPEG 转为 WebP，保留主题包既有格式。`AnsiScreenTest` 与 `TerminalInteractionTest` 覆盖终端直输切换、选区边界与输出刷新时拖选复制。
+- **后续跟踪** 由主线维护者继续核对其他设置编辑页、工坊高级字段和校验错误的多语言、详情页 Sheet 模式下的文件目录返回与动态标签变更，以及终端窄屏和不同输入法的表现。手机只做轻量检查，重型验证交给 CI。
+
 ## 2026-12-31 · Run 52917710826 跟进：缺失导入 + 返回键 + Batch 3/4 续修（待 CI 验证）
 
 - `b1bf022cf` 的 CI `52917710826` 在 `:core-design` 因缺失 `defaultMinSize` 导入失败；全量静态导入扫描同时发现并修复 `ChatComposerLabels.kt`（`chatMoreActions`）与 `ChatTimelineTest.kt`（`activityStepArguments`、`activityStepResult`）。

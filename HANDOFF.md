@@ -1,5 +1,13 @@
 # DSH Pocket · 当前交接
 
+## 2026-12-31 · 2.3.49+1 本地修复，待 CI 验证
+
+远端 `origin/main` 为 `b8d42c3fc`。[Run 52925508201](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52925508201) 的 verify、build 和四组设备任务均在编译阶段失败，签名和发布跳过。已发布版本仍为 `v2.3.48+12310014`。
+
+本地 `main` 的 `6810ca428` 修正图片输入尾随回调、蜂群 Markdown 标签类型、时间线测试导入及会话页重复导入。同步处理功能目录返回、同一登录内切引擎的归档撤销、文件标签返回处理、定时任务与手机控制编辑保护、SSH 改回原值误提示、主题工坊重做和 JPEG 选图、终端直输和选区调整。已更新发布说明。分支核对时已刷新 origin，原主题工作 `origin/ux246/mat49` 的 `79d6c0b8f` 已在主线祖先中。本轮没有创建工作树或临时分支。
+
+手机只做轻量检查，重型验证交给 CI。已核对差异、入口、六语言资源、CI 测试类清单及发布说明版本。未经授权未推送、发布或安装。Kotlin 和 Android 编译、单测、设备测试、签名与发布均**待 CI 验证**。后续重点检查切引擎后四秒内撤销与到期写入、窄屏放大字体下的工坊、输入法组合文字和终端拖选。更多未覆盖项见体验跟踪。
+
 ## 2026-12-31 · 2.3.49 跟进（修复缺失导入 + 对话返回键 + Batch 3/4 续修）
 
 前次 `b1bf022cf`（CI Run `52917710826`）在 `:core-design:compileDebugKotlin` / `compileReleaseKotlin` 因 `DshSettingsScaffold.kt` 缺失 `defaultMinSize` 导入失败，同时静态核查补出 `ChatComposerLabels.kt`（`chatMoreActions`）与 `ChatTimelineTest.kt`（`activityStepArguments`、`activityStepResult`）两处缺失导入，本次一并修复。另按用户反馈修复嵌入式 Agent 对话根部按系统返回键误打开左侧菜单（及宽屏常驻侧栏多余返回箭头），并继续落地 Batch 3/4 高收益 UX 优化（`ConversationDetails` 已访问 Tab 保活、`SessionLibrary` 弹窗防后台刷新消失与加载失败优先展示、`ScheduleSettings`/`SkillSettings`/`PersonalizationSettings` `BackHandler` 与摘要刷新、`SkillSettings` 搜索占位符、`AccountSettings` 错误文案、`WorkspaceBackupPage` 忙碌返回 toast 与 `DshConfirmDialog`、`ChatMarkdownLabels.fromL10n` 默认本地化告警标题、`ChildPromptScreen`/`HiveRoomTimeline` 外链与复制反馈）。
