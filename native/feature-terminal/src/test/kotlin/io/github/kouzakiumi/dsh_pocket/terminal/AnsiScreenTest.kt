@@ -210,6 +210,22 @@ class AnsiScreenTest {
         assertEquals("", terminalText(grid.lines()))
     }
 
+    @Test fun selectionHandlesAdjustEitherEndWithoutExpandingOneCellBackToAWholeLine() {
+        val lines = listOf(TermLine(listOf(TermRun("abcd", TermStyle())), wraps = true),
+            TermLine(listOf(TermRun("中", TermStyle(), 2), TermRun("ef", TermStyle()))))
+        val whole = TerminalSelection(lines, GridPoint(0, 2))
+        assertEquals("abcd", whole.text())
+        val tail = whole.adjust(true, GridPoint(0, 2))
+        assertEquals("cd", tail.text())
+        val one = tail.adjust(false, GridPoint(-1, -1))
+        assertEquals("c", one.text())
+        val extended = one.adjust(false, GridPoint(1, 0))
+        assertEquals("cd中", extended.text())
+        assertEquals("中", extended.adjust(true, GridPoint(2, 42)).text())
+        assertSame(lines, extended.lines)
+        assertEquals("abcd", whole.text())
+    }
+
     @Test fun aTallReadOnlyScreenFollowsThePromptInsteadOfBlankPadding() {
         assertEquals(0, followRow(total = 24, hostRows = 24, visible = 8, cursorLine = 0))
         assertEquals(6, followRow(total = 30, hostRows = 24, visible = 8, cursorLine = 7))

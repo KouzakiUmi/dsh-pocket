@@ -547,8 +547,9 @@ fun rememberChatImageInput(
     sessionKey: String,
     drafts: ChatDraftMedia? = null,
     draftKey: String = sessionKey,
-    onFailure: () -> Unit,
     onFailureDetail: ((ChatAttachmentFailure) -> Unit)? = null,
+    // Keep the generic callback last for existing trailing-lambda callers.
+    onFailure: () -> Unit,
 ): ChatImageInput {
     val app = LocalContext.current.applicationContext
     val holder: ChatImageHolder = viewModel { ChatImageHolder() }

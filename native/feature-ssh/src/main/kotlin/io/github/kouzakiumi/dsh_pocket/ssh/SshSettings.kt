@@ -165,11 +165,12 @@ internal fun SshSettingsContent(
             Confirm.DELETE -> Triple(
                 strings.remoteDeleteHostTitle(editor?.original?.name.orEmpty()), strings.remoteDeleteHostBody, strings.commonDelete,
             )
-            Confirm.DISCARD -> Triple(strings.botsDiscardTitle, strings.remoteHostSettings, strings.botsDiscard)
+            Confirm.DISCARD -> Triple(strings.botsDiscardTitle, strings.pluginConfigUnsaved, strings.botsDiscard)
         }
         DshConfirmDialog(
             title = title, message = body,
-            confirmLabel = button, dismissLabel = strings.commonCancel,
+            confirmLabel = button,
+            dismissLabel = if (action == Confirm.DISCARD) strings.botsKeepEditing else strings.commonCancel,
             onConfirm = page::confirmed, onDismiss = { page.confirm = null },
             destructive = true,
         )

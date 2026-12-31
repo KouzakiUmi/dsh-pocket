@@ -1981,6 +1981,23 @@ class NativeChatDeviceTest {
         assertTrue(prompts.isEmpty())
     }
 
+    @Test fun catalogueSearchBackKeepsTheListButChoosingTheCurrentChatRevealsItsDraft() = withMainChat(3) {
+        node("composer-field").performTextInput("keep catalogue draft")
+        node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+        node("home-features").performClick()
+        node("feature-list").performScrollToNode(hasTestTag("feature-search"))
+        node("feature-search").performScrollTo().performClick()
+        node("session-library-prompt").assertIsDisplayed()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(10_000) { gone("session-library") }
+        node("feature-search").assertIsDisplayed().performClick()
+        node("session-library-search").performTextInput("needle")
+        node("session-library-row:main").performClick()
+        compose.waitUntil(10_000) { gone("session-library") && gone("all-features") }
+        node("composer-field").assert(hasText("keep catalogue draft"))
+        assertTrue(prompts.isEmpty())
+    }
+
     @Test fun drawerSettingsReturnsToTheConversationWithBothBackControls() = withMainChat(3) {
         node("composer-field").performTextInput("keep settings draft")
         repeat(2) { visit ->
@@ -2213,7 +2230,10 @@ class NativeChatDeviceTest {
         node("workspace-refresh").assertIsEnabled()
         compose.onAllNodesWithTag("detail-back").assertCountEquals(1)
         compose.onNodeWithTag("dsh-settings-large-title").assertDoesNotExist()
+        node("detail-Changes").performScrollTo().performClick()
+        node("detail-Changes").assertIsSelected()
         node("detail-back").performClick()
+        compose.waitUntil(10_000) { gone("session-detail") }
         node("composer-field").assert(hasText("unsent in detail"))
         assertEquals(1, follows.get())
         assertEquals(1, events.get())

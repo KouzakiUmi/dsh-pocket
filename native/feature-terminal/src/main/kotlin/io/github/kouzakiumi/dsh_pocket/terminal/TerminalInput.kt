@@ -3,12 +3,14 @@ package io.github.kouzakiumi.dsh_pocket.terminal
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -75,6 +77,8 @@ internal fun ColumnScope.TerminalWorkspace(
     var alt by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf<PasteRequest?>(null) }
     var selection by remember(state.alternate) { mutableStateOf<TerminalSelection?>(null) }
+
+    BackHandler(enabled = selection != null) { selection = null }
 
     fun message(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     fun consume(modifiers: KeyModifiers): KeyModifiers {
@@ -170,6 +174,14 @@ internal fun ColumnScope.TerminalWorkspace(
         }
     }
 
+    fun editLine() {
+        if (editor.composition != null) draft += editor.text.removePrefix(" ")
+        editor = EmptyEditor
+        ctrl = false
+        alt = false
+        direct = false
+    }
+
     LaunchedEffect(command) {
         if (command != null) {
             consumed()
@@ -205,7 +217,9 @@ internal fun ColumnScope.TerminalWorkspace(
         onKey = { press(it, KeyModifiers()) },
         onCopy = ::copy,
         onPaste = ::paste,
-        onKeyboard = ::showKeyboard,
+        direct = direct,
+        selecting = selection != null,
+        onMode = { if (direct) editLine() else showKeyboard() },
     )
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         val options = KeyboardOptions(
@@ -227,17 +241,14 @@ internal fun ColumnScope.TerminalWorkspace(
                 },
                 modifier = Modifier.weight(1f).testTag(TerminalTags.Direct).focusRequester(inputFocus)
                     .then(hardware(false)),
-                label = { Text(strings.jobTerminalInput) },
+                label = { Text(strings.terminalDirectHint) },
                 enabled = enabled,
                 singleLine = true,
                 textStyle = style,
                 keyboardOptions = options,
                 keyboardActions = KeyboardActions(onSend = { press(TerminalKey.ENTER, KeyModifiers()) }),
             )
-            TextButton({
-                editor = EmptyEditor
-                direct = false
-            }) { Text(strings.commonEdit) }
+            TextButton(::editLine) { Text(strings.terminalLineMode) }
         } else {
             OutlinedTextField(
                 value = draft,
@@ -296,45 +307,47 @@ private fun TerminalKeyBar(
     onKey: (TerminalKey) -> Unit,
     onCopy: () -> Unit,
     onPaste: () -> Unit,
-    onKeyboard: () -> Unit,
+    direct: Boolean,
+    selecting: Boolean,
+    onMode: () -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth().testTag(TerminalTags.Keys).horizontalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for (key in TerminalKey.entries) {
-            if (key == TerminalKey.INTERRUPT) {
-                FilterChip(ctrl, onCtrl, { Text("Ctrl") }, Modifier.testTag(TerminalTags.Ctrl), enabled = enabled)
-                FilterChip(alt, onAlt, { Text("Alt") }, Modifier.testTag(TerminalTags.Alt), enabled = enabled)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        FilterChip(direct, onMode, { Text(strings.terminalDirectMode, maxLines = 1) },
+            Modifier.testTag(TerminalTags.DirectMode), enabled = enabled)
+        Row(
+            Modifier.weight(1f).testTag(TerminalTags.Keys).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (key in TerminalKey.entries) {
+                if (key == TerminalKey.INTERRUPT) {
+                    FilterChip(ctrl, onCtrl, { Text("Ctrl") }, Modifier.testTag(TerminalTags.Ctrl), enabled = enabled)
+                    FilterChip(alt, onAlt, { Text("Alt") }, Modifier.testTag(TerminalTags.Alt), enabled = enabled)
+                }
+                if (key == TerminalKey.PIPE) {
+                    TextButton(onPaste, Modifier.testTag(TerminalTags.Paste), enabled) { Text(strings.commonPaste) }
+                    TextButton(onCopy, Modifier.testTag(TerminalTags.Copy)) { Text(if (selecting) strings.commonCopy else strings.chatCopyAll) }
+                }
+                val description = when (key) {
+                    TerminalKey.ESCAPE -> strings.botsKeyEsc
+                    TerminalKey.TAB -> strings.botsKeyTab
+                    TerminalKey.LEFT -> strings.botsKeyLeft
+                    TerminalKey.UP -> strings.botsKeyUp
+                    TerminalKey.DOWN -> strings.botsKeyDown
+                    TerminalKey.RIGHT -> strings.botsKeyRight
+                    TerminalKey.PIPE -> strings.botsKeyPipe
+                    TerminalKey.TILDE -> strings.botsKeyTilde
+                    TerminalKey.SLASH -> strings.botsKeySlash
+                    TerminalKey.DASH -> strings.botsKeyDash
+                    else -> key.label
+                }
+                TextButton(
+                    { onKey(key) },
+                    Modifier.defaultMinSize(minWidth = 48.dp).testTag(TerminalTags.key(key)).semantics { contentDescription = description },
+                    enabled = enabled,
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                ) { Text(key.label, maxLines = 1) }
             }
-            if (key == TerminalKey.END_OF_INPUT) {
-                TextButton(onPaste, Modifier.testTag(TerminalTags.Paste), enabled) { Text(strings.commonPaste) }
-                TextButton(onCopy, Modifier.testTag(TerminalTags.Copy)) { Text(strings.chatCopyAll) }
-            }
-            if (key == TerminalKey.HOME) {
-                TextButton(onKeyboard, enabled = enabled) { Text(strings.botsTerminalShowKeyboard) }
-            }
-            val description = when (key) {
-                TerminalKey.ESCAPE -> strings.botsKeyEsc
-                TerminalKey.TAB -> strings.botsKeyTab
-                TerminalKey.LEFT -> strings.botsKeyLeft
-                TerminalKey.UP -> strings.botsKeyUp
-                TerminalKey.DOWN -> strings.botsKeyDown
-                TerminalKey.RIGHT -> strings.botsKeyRight
-                TerminalKey.PIPE -> strings.botsKeyPipe
-                TerminalKey.TILDE -> strings.botsKeyTilde
-                TerminalKey.SLASH -> strings.botsKeySlash
-                TerminalKey.DASH -> strings.botsKeyDash
-                else -> key.label
-            }
-            TextButton(
-                { onKey(key) },
-                Modifier.testTag(TerminalTags.key(key)).semantics { contentDescription = description },
-                enabled = enabled,
-                contentPadding = PaddingValues(horizontal = 6.dp),
-            ) { Text(key.label, maxLines = 1) }
         }
     }
 }

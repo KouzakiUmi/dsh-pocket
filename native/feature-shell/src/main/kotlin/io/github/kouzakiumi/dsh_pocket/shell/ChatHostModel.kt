@@ -454,6 +454,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun requestSession(previous: DshCarrier, id: String) {
         val source = host?.takeIf { it.carrier === previous && it.current() } ?: return
         source.drawer.dismissOverlay()
+        source.view.dismissFeatures()
         source.view.engine.select(null)
         source.view.state.cancelRestore()
         requestedSession = id
@@ -1047,6 +1048,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val source = directoryHost ?: return
         if (expected !== selection || (expected == null && source.newChat.busy)) return
         if (folderId != null && source.view.folders.layout.folders.none { it.id == folderId }) return
+        source.view.dismissFeatures()
         source.view.pendingFolder = folderId
         source.view.state.cancelRestore()
         source.view.engine.select(null)
@@ -1526,6 +1528,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun stageHiveChat(source: DshCarrier, id: String): Boolean {
         val owner = host?.takeIf { it.carrier === source && it.connection.hasDsh && it.current() } ?: return false
         if (id.isNotEmpty() && (id.isBlank() || id in workspace?.archivedIds.orEmpty())) return false
+        owner.view.dismissFeatures()
+        owner.view.engine.select(null)
         owner.view.state.cancelRestore()
         if (selection?.id != id) {
             owner.firstSend?.cancel()
@@ -1540,6 +1544,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun open(id: String) {
         val source = directoryHost ?: return
         if (sessions.none { it.sessionId == id } || id in workspace?.archivedIds.orEmpty()) return
+        source.view.dismissFeatures()
         source.view.engine.select(null)
         if (selection?.id != id) {
             host?.firstSend?.cancel()

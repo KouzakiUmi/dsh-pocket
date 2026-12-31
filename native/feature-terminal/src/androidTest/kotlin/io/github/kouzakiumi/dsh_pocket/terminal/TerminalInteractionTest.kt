@@ -18,6 +18,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -165,9 +168,32 @@ class TerminalInteractionTest {
         show()
         compose.onNodeWithTag(TerminalTags.Input).assertIsNotEnabled()
         compose.onNodeWithTag(TerminalTags.Paste).assertIsNotEnabled()
+        compose.onNodeWithTag(TerminalTags.DirectMode).assertIsNotEnabled()
         click(TerminalTags.Copy)
         compose.runOnIdle {
             assertEquals("中ok", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+            assertTrue(events.isEmpty())
+        }
+    }
+
+    @Test fun longPressShowsBothHandlesAndCopyUsesTheFrozenSelection() {
+        val line = "frozen snapshot"
+        state = state.copy(lines = listOf(TermLine(listOf(TermRun(line, TermStyle())))), cursor = null)
+        show()
+        compose.onNodeWithText(line).performTouchInput { longClick() }
+        compose.onNodeWithTag(TerminalTags.SelectionStart).assertIsDisplayed()
+        compose.onNodeWithTag(TerminalTags.SelectionEnd).assertIsDisplayed().performTouchInput {
+            down(center)
+            moveTo(Offset(0f, centerY), 60L)
+            moveTo(Offset(-width.toFloat(), centerY), 60L)
+            up()
+        }
+        compose.runOnIdle { state = state.copy(lines = emptyList()) }
+        click(TerminalTags.Copy)
+        compose.onNodeWithTag(TerminalTags.SelectionEnd).assertDoesNotExist()
+        compose.runOnIdle {
+            val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+            assertTrue(copied.isNotEmpty() && copied.length < line.length && line.startsWith(copied))
             assertTrue(events.isEmpty())
         }
     }
@@ -193,8 +219,17 @@ class TerminalInteractionTest {
     @Test fun directCommitsDoNotAppendEnterAndDraftDoesNotCrossControlGrants() {
         show()
         compose.onNodeWithTag(TerminalTags.Input).performTextInput("unsent")
-        compose.onNodeWithText(strings.botsTerminalShowKeyboard).performScrollTo().performClick()
+        click(TerminalTags.key(TerminalKey.F12))
+        compose.runOnIdle { assertEquals(listOf("key:F12"), events); events.clear() }
+        val mode = compose.onNodeWithTag(TerminalTags.DirectMode)
+        mode.assertIsDisplayed().assertIsNotSelected().performClick()
+        mode.assertIsSelected()
+        compose.onNodeWithText(strings.terminalDirectHint).assertIsDisplayed()
         compose.onNodeWithTag(TerminalTags.Direct).performTextInput("你好")
+        compose.onNodeWithText(strings.terminalLineMode).performClick()
+        mode.assertIsNotSelected()
+        compose.onNodeWithText("unsent").assertIsDisplayed()
+        mode.performClick()
         compose.runOnIdle {
             assertEquals(listOf("input:你好"), events)
             state = state.copy(generation = state.generation + 1)

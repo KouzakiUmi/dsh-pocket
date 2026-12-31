@@ -94,6 +94,22 @@ class SshSettingsTest {
         compose.onNodeWithTag(tag).performScrollTo().performTextInput(text)
     }
 
+    @Test fun leavingAChangedFormRequiresDiscardButRevertingTheEditDoesNot() {
+        show()
+        tap("ssh-add")
+        type("ssh-name", "Desk")
+        compose.onNodeWithContentDescription(strings.commonBack).performClick()
+        compose.onNodeWithText(strings.botsKeepEditing).performClick()
+        compose.onNodeWithTag("ssh-name").assertTextContains("Desk").performTextClearance()
+        compose.onNodeWithContentDescription(strings.commonBack).performClick()
+        tap("ssh-add")
+        type("ssh-password", "temporary")
+        compose.onNodeWithContentDescription(strings.commonBack).performClick()
+        compose.onNodeWithText(strings.botsDiscard).performClick()
+        awaitEnabled("ssh-add")
+        assertTrue(vault.isEmpty())
+    }
+
     @Test fun addsAttachOnlyWithoutEchoAndDeletesOnlyAfterConfirmation() {
         show()
         tap("ssh-add")

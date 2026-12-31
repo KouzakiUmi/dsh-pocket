@@ -303,9 +303,17 @@ fun ChatHomeShell(
     val entry = remember(state, visit) { state.drawerVisit(visit) }
     val list = rememberLazyListState()
     val focus = LocalFocusManager.current
-    val selection = if (engineChosenId != null) null else key(state, drawerActions) {
+    // Switching engines hides DSH controls. The login still owns pending archive writes and undo.
+    val drawerOwner = key(state, drawerActions) {
         val lifetime = rememberCoroutineScope()
         remember { drawerActions?.let { DrawerSelection(it, lifetime) } }
+    }
+    val selection = drawerOwner.takeIf { engineChosenId == null }
+    LaunchedEffect(drawerOwner, engineChosenId) {
+        if (engineChosenId != null) {
+            drawerOwner?.selected = null
+            drawerOwner?.sheet = null
+        }
     }
     // The compact drawer unmounts on close. Keep its history and scroll position in this
     // visit only, separate from the ordinary DSH list, and never load a hidden drawer.
@@ -391,7 +399,7 @@ fun ChatHomeShell(
             sessions = sessions,
             archivedIds = archivedIds,
             rows = scoped,
-            selection = selection, index = index, pinnedIds = pinnedIds, onShare = onShare,
+            selection = selection, receiptOwner = drawerOwner, index = index, pinnedIds = pinnedIds, onShare = onShare,
             groups = groups,
             labels = labels,
             state = state,
@@ -488,8 +496,8 @@ fun ChatHomeShell(
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     content(openDrawer)
-                    if (!persistent && !drawerVisible) selection?.notice?.let { receipt ->
-                        DrawerReceipt(receipt, selection, Modifier.align(Alignment.BottomCenter).imePadding().padding(16.dp))
+                    if (!persistent && !drawerVisible) drawerOwner?.notice?.let { receipt ->
+                        DrawerReceipt(receipt, drawerOwner, Modifier.align(Alignment.BottomCenter).imePadding().padding(16.dp))
                     }
                 }
             }
@@ -510,6 +518,7 @@ private fun Sidebar(
     rows: List<SessionSummary>,
     groups: List<ChatHomeGroup>,
     selection: DrawerSelection?,
+    receiptOwner: DrawerSelection?,
     index: ChatFolderIndex,
     pinnedIds: List<String>,
     onShare: ((SessionSummary) -> Unit)?,
@@ -755,9 +764,9 @@ private fun Sidebar(
                     onOpenFeatures, onOpenSettings, onSettingsSearch)
             }
         }
-        selection?.notice?.let { item ->
+        receiptOwner?.notice?.let { item ->
             val bottom = with(LocalDensity.current) { footerHeight.toDp() } + 8.dp
-            DrawerReceipt(item, selection, Modifier.align(Alignment.BottomCenter)
+            DrawerReceipt(item, receiptOwner, Modifier.align(Alignment.BottomCenter)
                 .padding(start = 10.dp, end = 10.dp, bottom = bottom))
         }
     }

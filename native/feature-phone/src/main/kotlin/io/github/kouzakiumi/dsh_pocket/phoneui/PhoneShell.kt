@@ -160,6 +160,7 @@ private fun PhoneScope.AdbDialog(target: SetupTarget, pair: Boolean, close: () -
         else -> phoneDndManualConnect
     }
     PhoneDialog(title, commonCancel, close, if (pair) androidShellPairSubmit else phoneDndConnect,
+        unsaved = strings.takeIf { code.isNotEmpty() || port.isNotEmpty() },
         enabled = canSubmit, onConfirm = {
             val request = if (pair) PhoneChange.Pair(target, code, number)
                 else PhoneChange.Connect(target, PhoneChannel.Adb, number)

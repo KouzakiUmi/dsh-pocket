@@ -1,0 +1,7 @@
+{
+  "terminalDirectMode": "직접 입력",
+  "terminalDirectHint": "입력 즉시 전송",
+  "terminalLineMode": "한 줄 편집",
+  "terminalSelectionStart": "선택 시작점",
+  "terminalSelectionEnd": "선택 끝점"
+}

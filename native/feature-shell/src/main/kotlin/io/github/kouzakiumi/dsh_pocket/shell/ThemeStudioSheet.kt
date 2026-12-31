@@ -19,6 +19,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -30,11 +32,19 @@ import io.github.kouzakiumi.dsh_pocket.settings.rememberWallpaperBackdropState
 import java.io.File
 import kotlinx.coroutines.*
 
-internal enum class StudioSection(val id: String, val zh: String, val en: String) {
-    Info("info", "基本信息", "Basics"), Colors("colors", "颜色", "Colors"),
-    Surfaces("surfaces", "材质与背景", "Material"), Typography("typography", "字体", "Fonts"),
-    Shapes("shapes", "形状与间距", "Shape"), Components("components", "界面组件", "Components"),
-    Empty("empty", "新对话页", "New chat"),
+internal enum class StudioSection(val id: String) {
+    Info("info"), Colors("colors"), Surfaces("surfaces"), Typography("typography"),
+    Shapes("shapes"), Components("components"), Empty("empty");
+
+    fun title(s: L10n): String = when (this) {
+        Info -> s.studioBasics
+        Colors -> s.studioColors
+        Surfaces -> s.studioSurfaces
+        Typography -> s.studioFonts
+        Shapes -> s.studioShapes
+        Components -> s.studioComponents
+        Empty -> s.commonNewChat
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,8 +100,8 @@ internal fun ThemeStudioSheet(
                     preview.showAsset(slot)
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) {
-                    issue = if (slot.font) s.studio("请选择有效的 TTF 或 OTF 字体。", "Choose a valid TTF or OTF font.")
-                    else s.studio("请检查图片的大小和格式。", "Check the image size and format.")
+                    issue = if (slot.font) s.studioFontError
+                    else s.studioImageError
                 } finally { busy = false }
             }
         }
@@ -101,7 +111,7 @@ internal fun ThemeStudioSheet(
         picking = asset
         try {
             picker.launch(if (asset.font) arrayOf("font/*", "application/x-font-ttf", "application/octet-stream")
-                else arrayOf("image/png", "image/webp", "image/gif"))
+                else arrayOf("image/png", "image/webp", "image/gif", "image/jpeg"))
         } catch (_: Exception) { picking = null; issue = s.commonFailedTryAgain }
     }
     fun commit() {
@@ -126,25 +136,25 @@ internal fun ThemeStudioSheet(
         Column(Modifier.fillMaxWidth().fillMaxHeight(.94f).imePadding()) {
             BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
                 val fontScale = LocalDensity.current.fontScale
-                val space = maxWidth - 192.dp
-                val title = s.studio("主题工坊", "Theme Studio")
-                val apply = s.studio("保存并启用", "Save & apply")
+                val toolbarWidth = maxWidth
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (space >= 24.dp + (if (s.locale.tag.startsWith("zh")) 154.dp else 192.dp) * fontScale) {
-                        Text(title, Modifier.weight(1f).padding(start = 8.dp),
+                    if (toolbarWidth >= 520.dp * fontScale.coerceAtLeast(1f)) {
+                        Text(s.studioTitle, Modifier.padding(horizontal = 8.dp),
                             style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                    } else Spacer(Modifier.weight(1f))
-                    StudioKey("undo", 0xe039, s.studio("撤销上一步", "Undo"), available && draft.canUndo, draft::undo)
-                    StudioKey("template", 0xe0c1, s.studio("切换起手模板", "Switch starter template"), available) { template = true }
-                    StudioKey("randomize", 0xe0d4, s.studio("随机灵感风格", "Random inspiration"), available) { draft.randomize() }
-                    StudioKey("json", 0xe09b, s.studio("直接编辑 JSON", "Edit as JSON"), available) { json = true }
-                    // Keep the sole commit action reachable from every section, including with the IME open.
-                    if (space >= 24.dp + 86.dp * fontScale) {
-                        Button(::commit, Modifier.testTag("theme-studio-save"), enabled = available,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                            Text(apply, maxLines = 1)
-                        }
-                    } else StudioKey("save", 0xe02f, apply, available, ::commit)
+                    }
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.SpaceEvenly) {
+                        StudioKey("undo", 0xe039, s.shellUndo, available && draft.canUndo, click = draft::undo)
+                        StudioKey("redo", 0xe024, s.studioRedo, available && draft.canRedo, click = draft::redo)
+                        StudioKey("template", 0xe0c1, s.studioTemplate, available) { template = true }
+                        StudioKey("randomize", 0xe0d4, s.studioRandom, available) { draft.randomize() }
+                        StudioKey("json", 0xe09b, "JSON", available, description = s.studioJson) { json = true }
+                    }
+                    // The commit action stays outside the scroller, including with large text and the IME open.
+                    Button(::commit, Modifier.widthIn(max = toolbarWidth * .45f).testTag("theme-studio-save"),
+                        enabled = available, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text(s.studioSaveApply, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -152,10 +162,10 @@ internal fun ThemeStudioSheet(
                 Modifier.fillMaxWidth().weight(1f), lightweight = lightweight, preview = preview)
         }
     }
-    if (discard) DshConfirmDialog(s.botsDiscardTitle, s.studio("主题尚未保存。", "Your theme has unsaved changes."),
+    if (discard) DshConfirmDialog(s.botsDiscardTitle, s.studioUnsaved,
         s.botsDiscard, s.botsKeepEditing, onConfirm = { discard = false; onClose() }, onDismiss = { discard = false },
         destructive = true)
-    if (template) DshBottomSheet({ template = false }, title = s.studio("切换起手模板", "Start from a Template")) {
+    if (template) DshBottomSheet({ template = false }, title = s.studioPickTemplate) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             ThemeStudioDraft.templates.forEach { pack ->
                 DshSettingsRow(pack.displayName(s.locale.tag), Modifier.testTag("theme-studio-template-${pack.id}"),
@@ -234,10 +244,10 @@ internal fun StudioEditorBody(
                 }
             }
         }
-        option("dark", s.studio("深色", "Dark"), dark) { dark = it }
-        if (wallpaper.available) option("wallpaper", s.studio("当前壁纸", "Wallpaper"), useWallpaper) { previewOptions.wallpaper = it }
+        option("dark", s.commonDark, dark) { dark = it }
+        if (wallpaper.available) option("wallpaper", s.wallpaperTitle, useWallpaper) { previewOptions.wallpaper = it }
         option("page", s.commonNewChat, newChat) { previewOptions.newChat = it }
-        option("draft", s.studio("试填文字", "Draft text"), typed) { typed = it }
+        option("draft", s.studioDraft, typed) { typed = it }
     }
     BoxWithConstraints(modifier) {
         // Keep the list's 300dp budget while IME insets animate. Removing a 120dp
@@ -254,14 +264,14 @@ internal fun StudioEditorBody(
                 if (!compact) Column(Modifier.width(148.dp).verticalScroll(rememberScrollState())) {
                     controls(false)
                     OutlinedButton({ expand(true) }, Modifier.fillMaxWidth().testTag("theme-studio-expand")) {
-                        Text(s.studio("放大预览", "Full preview"))
+                        Text(s.studioFullPreview)
                     }
                 }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (compact) {
-                    AssistChip({ expand(true) }, { Text(s.studio("预览", "Preview")) },
+                    AssistChip({ expand(true) }, { Text(s.wallpaperPreview) },
                         Modifier.testTag("theme-studio-expand"))
                     controls(true)
                 }
@@ -274,7 +284,7 @@ internal fun StudioEditorBody(
                             if (group == StudioSection.Surfaces) previewOptions.newChat = false
                             scope.launch { list.scrollToItem(index) }
                         }
-                    }, label = { Text(s.studio(group.zh, group.en)) },
+                    }, label = { Text(group.title(s)) },
                         modifier = Modifier.testTag("theme-studio-jump-${group.id}"))
                 }
             }
@@ -296,9 +306,16 @@ internal fun StudioEditorBody(
 }
 
 @Composable
-private fun StudioKey(id: String, code: Int, label: String, enabled: Boolean, click: () -> Unit) {
-    IconButton(click, Modifier.testTag("theme-studio-$id"), enabled = enabled) {
-        ChatGlyph(code, label, size = 20, color = LocalContentColor.current)
+private fun StudioKey(
+    id: String, code: Int, label: String, enabled: Boolean, description: String = label, click: () -> Unit,
+) {
+    TextButton(click, Modifier.testTag("theme-studio-$id").sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+        enabled = enabled, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            ChatGlyph(code, size = 20, color = LocalContentColor.current)
+            Text(label, Modifier.clearAndSetSemantics { contentDescription = description },
+                style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
     }
 }
 
@@ -312,7 +329,15 @@ private fun ThemeJsonEditor(draft: ThemeStudioDraft, close: () -> Unit, apply: (
     val s = draft.s
     val clipboard = LocalClipboardManager.current
     val focus = remember { FocusRequester() }
-    var field by remember { mutableStateOf(TextFieldValue(draft.json())) }
+    val initial = remember(draft) { draft.json() }
+    var field by remember(draft) { mutableStateOf(TextFieldValue(initial)) }
+    var discard by remember { mutableStateOf(false) }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { next ->
+        if (next == SheetValue.Hidden && field.text != initial) {
+            discard = true
+            false
+        } else true
+    })
     var checked by remember { mutableStateOf<ThemeJsonCheck?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     fun type(value: TextFieldValue) {
@@ -330,9 +355,13 @@ private fun ThemeJsonEditor(draft: ThemeStudioDraft, close: () -> Unit, apply: (
     }
     val answer = checked
     val offset = answer?.offset
-    DshBottomSheet(close, title = s.studio("直接编辑 JSON", "Edit as JSON")) {
+    fun dismiss() {
+        if (field.text != initial) discard = true else close()
+    }
+    DshBottomSheet(::dismiss, title = s.studioJson, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.88f).imePadding().padding(horizontal = 16.dp)) {
-            Row {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                TextButton(::dismiss, Modifier.testTag("theme-studio-json-cancel")) { Text(s.commonCancel) }
                 TextButton(onClick = { clipboard.setText(AnnotatedString(text)); note = s.commonCopied }) { Text(s.commonCopy) }
                 TextButton(onClick = {
                     clipboard.getText()?.text?.let { type(TextFieldValue(it, TextRange(it.length))) }
@@ -342,13 +371,13 @@ private fun ThemeJsonEditor(draft: ThemeStudioDraft, close: () -> Unit, apply: (
                 .testTag("theme-studio-json-text"), isError = answer?.error != null,
                 textStyle = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
             val status = when {
-                answer == null -> s.studio("检查中…", "Checking…")
+                answer == null -> s.studioChecking
                 offset != null -> {
                     val line = text.take(offset).count { it == '\n' } + 1
-                    s.studio("JSON 在第 $line 行附近写错了，点这里跳过去。", "JSON error near line $line. Tap to go there.")
+                    s.studioJsonLine(line.toLong())
                 }
                 answer.error != null -> s.themeProblem(answer.error)
-                else -> note ?: s.studio("格式没问题。", "Looks good.")
+                else -> note ?: s.studioValid
             }
             Text(status, Modifier.clickable(enabled = offset != null) {
                 if (offset != null) {
@@ -357,7 +386,9 @@ private fun ThemeJsonEditor(draft: ThemeStudioDraft, close: () -> Unit, apply: (
                 }
             }.padding(vertical = 8.dp), color = if (answer?.error == null) LocalContentColor.current else MaterialTheme.colorScheme.error)
             Button(enabled = answer?.pack != null, onClick = { checked?.pack?.let(apply) },
-                modifier = Modifier.fillMaxWidth().testTag("theme-studio-json-apply")) { Text(s.studio("应用", "Apply")) }
+                modifier = Modifier.fillMaxWidth().testTag("theme-studio-json-apply")) { Text(s.studioApply) }
         }
     }
+    if (discard) DshConfirmDialog(s.botsDiscardTitle, s.studioUnsaved,
+        s.botsDiscard, s.botsKeepEditing, onConfirm = close, onDismiss = { discard = false }, destructive = true)
 }

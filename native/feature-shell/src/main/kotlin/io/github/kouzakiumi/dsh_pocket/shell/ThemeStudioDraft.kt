@@ -50,10 +50,13 @@ internal class ThemeStudioDraft(
             titleZh = null, titleEn = null, tags = emptyList(), author = null, license = null, source = null)
     }
     private val history = ArrayDeque<Revision>()
+    private val future = ArrayDeque<Revision>()
     private val original = Revision(if (editing) initial.copy(id = initial.publicId) else remix(initial), false,
         initial.referencedImages + initial.referencedFonts)
     private var state by mutableStateOf(original)
     var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
         private set
     val pack get() = state.pack
     // Picked files have unique names and remain staged for undo. Removing the last
@@ -102,6 +105,8 @@ internal class ThemeStudioDraft(
 
     private fun change(next: Revision) {
         if (state == next) return
+        future.clear()
+        canRedo = false
         if (slider == null || slider !== lastSlider) {
             history.addLast(state)
             if (history.size > 30) history.removeFirst()
@@ -112,8 +117,19 @@ internal class ThemeStudioDraft(
     }
     fun undo() {
         endSlide()
-        state = history.removeLastOrNull() ?: return
+        val previous = history.removeLastOrNull() ?: return
+        future.addLast(state)
+        state = previous
         canUndo = history.isNotEmpty()
+        canRedo = true
+    }
+    fun redo() {
+        endSlide()
+        val next = future.removeLastOrNull() ?: return
+        history.addLast(state)
+        state = next
+        canUndo = true
+        canRedo = future.isNotEmpty()
     }
     fun update(edit: (ThemePack) -> ThemePack) = change(state.copy(pack = edit(pack)))
     fun name(value: String) = update {

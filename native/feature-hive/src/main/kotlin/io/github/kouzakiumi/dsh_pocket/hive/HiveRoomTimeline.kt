@@ -40,8 +40,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.serialization.json.intOrNull
-import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdown
-import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownParserLabels
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownLabels
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.serialization.json.JsonPrimitive

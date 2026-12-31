@@ -40,11 +40,11 @@ internal fun StudioFields(
     val more: @Composable () -> Unit = {
         TextButton(toggle, modifier = Modifier.testTag("theme-studio-more-${group.id}")) {
             ChatGlyph(if (open) 0xe008 else 0xe007, size = 16, color = LocalContentColor.current)
-            Text(if (open) s.commonCollapse else s.studio("更多选项", "More options"))
+            Text(if (open) s.commonCollapse else s.studioMore)
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(s.studio(group.zh, group.en), style = MaterialTheme.typography.titleSmall)
+        Text(group.title(s), style = MaterialTheme.typography.titleSmall)
         with(draft) {
             when (group) {
                 StudioSection.Info -> Basics(open, more)
@@ -238,7 +238,7 @@ private fun ThemeStudioDraft.Surfaces(
     Options(s.studio("背景渐变方向", "Backdrop gradient"), v.backdropGradient, ThemeBackdropGradient.entries) { option ->
         change { it.copy(backdropGradient = option) }
     }
-    Art(StudioAsset.Background, s.studio("选择背景图（PNG / WebP / GIF）", "Pick a backdrop (PNG / WebP / GIF)"), v.backdropImage, pick)
+    Art(StudioAsset.Background, s.studioBackdrop, v.backdropImage, pick)
     if (v.backdropImage != null) {
         Tune(s.studio("背景图不透明度", "Backdrop opacity"), v.backdropOpacity, 0.0, 1.0) { a -> change { it.copy(backdropOpacity = a) } }
         Toggle(s.studio("小图平铺", "Tile the image"), v.backdropRepeat) { a -> change { it.copy(backdropRepeat = a) } }

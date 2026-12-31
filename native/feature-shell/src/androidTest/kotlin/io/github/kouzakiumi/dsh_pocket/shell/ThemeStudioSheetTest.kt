@@ -280,15 +280,45 @@ class ThemeStudioSheetTest {
         compose.runOnIdle { assertEquals(listOf(true, false, false, true, false, false), choices.toList()) }
     }
 
+    @Test fun brokenJpegLeavesThePreviousAssetsAndDraftUntouched() {
+        val before = work.dir.listFiles().orEmpty().map { it.name }.toSet()
+        val broken = byteArrayOf(-1, -40, -1, 0)
+        assertTrue(runCatching { library.pick(work, broken.inputStream(), "broken.jpg", font = false) }.isFailure)
+        assertEquals(before, work.dir.listFiles().orEmpty().map { it.name }.toSet())
+        assertFalse(draft.dirty)
+    }
+
+    @Test fun jpegPickUsesContentAndSavesACompatibleUprightWebp() {
+        val photo = temp.resolve("camera.jpg")
+        val bitmap = android.graphics.Bitmap.createBitmap(60, 40, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            photo.outputStream().use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)) }
+        } finally { bitmap.recycle() }
+        android.media.ExifInterface(photo.path).apply {
+            setAttribute(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+        val name = photo.inputStream().use { library.pick(work, it, "photo.png", font = false) }
+        assertEquals("photo.webp", name)
+        assertEquals(ThemeArtwork(".webp", 40, 60), inspectThemeArtwork(work.dir.resolve(name).inputStream()))
+        draft.asset(StudioAsset.Background, name, picked = true)
+        val id = library.save(work, draft.forSave, null) { true }
+        assertEquals(name, library.selected(id)?.surfaces?.backdropImage)
+    }
+
     @Test fun randomAndTemplateChangesAreReversibleBeforeSave() {
         show()
         val original = draft.pack
         compose.onNodeWithTag("theme-studio-undo").assertIsNotEnabled()
-        compose.onNodeWithTag("theme-studio-randomize").performClick()
+        compose.onNodeWithTag("theme-studio-randomize").performScrollTo().performClick()
         compose.runOnIdle { assertNotEquals(original, draft.pack) }
-        compose.onNodeWithTag("theme-studio-undo").performClick()
+        compose.onNodeWithTag("theme-studio-undo").performScrollTo().performClick()
         compose.runOnIdle { assertFalse(draft.dirty) }
-        compose.onNodeWithTag("theme-studio-template").performClick()
+        compose.onNodeWithTag("theme-studio-redo").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { assertTrue(draft.dirty) }
+        compose.onNodeWithTag("theme-studio-redo").assertIsNotEnabled()
+        compose.onNodeWithTag("theme-studio-undo").performScrollTo().performClick()
+        compose.onNodeWithTag("theme-studio-template").performScrollTo().performClick()
         compose.onNodeWithTag("theme-studio-template-blank-canvas").performClick()
         compose.runOnIdle {
             assertEquals(original.id, draft.pack.id)
@@ -303,11 +333,29 @@ class ThemeStudioSheetTest {
         compose.runOnIdle { assertEquals(draft.forSave, requireNotNull(saved)) }
     }
 
+    @Test fun discardJsonLeavesTheOuterDraftAndItsHistoryIntact() {
+        draft.name("Outer draft")
+        show()
+        compose.onNodeWithTag("theme-studio-json").performScrollTo().performClick()
+        compose.onNodeWithTag("theme-studio-json-text").performTextReplacement("{")
+        compose.onNodeWithTag("theme-studio-json-cancel").performClick()
+        compose.onNodeWithText(s.botsDiscard).performClick()
+        compose.onNodeWithTag("theme-studio-json-text").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals("Outer draft", draft.pack.name)
+            assertTrue(draft.canUndo)
+            assertNull(saved)
+        }
+    }
+
     @Test fun jsonApplyWaitsForTheLastValidatedTextAndPreservesAdvancedValues() {
         show()
-        compose.onNodeWithTag("theme-studio-json").performClick()
+        compose.onNodeWithTag("theme-studio-json").performScrollTo().performClick()
         val input = compose.onNodeWithTag("theme-studio-json-text")
         input.performTextReplacement("""{"schema":1,"id":"invalid","name":"Invalid","unknown":1}""")
+        compose.onNodeWithTag("theme-studio-json-cancel").performClick()
+        compose.onNodeWithText(s.botsKeepEditing).performClick()
+        input.assertTextContains("invalid", substring = true)
         val apply = compose.onNodeWithTag("theme-studio-json-apply")
         apply.assertIsNotEnabled()
         assertNull(saved)

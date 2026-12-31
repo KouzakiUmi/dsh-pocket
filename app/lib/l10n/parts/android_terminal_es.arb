@@ -1,0 +1,7 @@
+{
+  "terminalDirectMode": "Directo",
+  "terminalDirectHint": "Se envía al escribir",
+  "terminalLineMode": "Editar línea",
+  "terminalSelectionStart": "Inicio de la selección",
+  "terminalSelectionEnd": "Fin de la selección"
+}

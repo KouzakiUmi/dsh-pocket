@@ -1,0 +1,33 @@
+{
+  "studioTitle": "主题工坊",
+  "studioRedo": "重做",
+  "studioTemplate": "模板",
+  "studioPickTemplate": "切换起手模板",
+  "studioRandom": "随机",
+  "studioJson": "编辑 JSON",
+  "studioSaveApply": "保存并启用",
+  "studioUnsaved": "主题尚未保存。",
+  "studioBasics": "基本信息",
+  "studioColors": "颜色",
+  "studioSurfaces": "材质与背景",
+  "studioFonts": "字体",
+  "studioShapes": "形状与间距",
+  "studioComponents": "界面组件",
+  "studioMore": "更多选项",
+  "studioDraft": "试填文字",
+  "studioFullPreview": "放大预览",
+  "studioBackdrop": "选择背景图（JPEG / PNG / WebP / GIF）",
+  "studioFontError": "请选择有效的 TTF 或 OTF 字体。",
+  "studioImageError": "请检查图片的大小和格式。",
+  "studioChecking": "检查中…",
+  "studioJsonLine": "JSON 在第 {line} 行附近写错了，点这里跳过去。",
+  "@studioJsonLine": {
+    "placeholders": {
+      "line": {
+        "type": "int"
+      }
+    }
+  },
+  "studioValid": "格式没问题。",
+  "studioApply": "应用"
+}

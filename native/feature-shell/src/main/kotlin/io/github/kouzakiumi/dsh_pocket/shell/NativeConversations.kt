@@ -112,7 +112,6 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame.Phase
 import java.net.URI
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
@@ -2370,11 +2369,15 @@ private fun ChatListContent(
             exit = catalogueMotion.exit(pop = true),
         ) {
             Surface(Modifier.fillMaxSize()) {
-                AllFeaturesPage(strings, chat != null, model.sessions.firstOrNull { it.sessionId == chat?.id }?.title,
+                // The DSH selection can remain cached behind an embedded Agent.
+                val featureChat = chat.takeIf { engineChoice == null }
+                AllFeaturesPage(strings, featureChat != null, model.sessions.firstOrNull { it.sessionId == featureChat?.id }?.title,
                     simple, back = { features = false }, host = model, botUnread = botAlerts?.inbox?.total ?: 0,
                     connectionMenu = if (!model.managedLocal && !model.remoteHost) ::showMore else null,
                     scroll = catalogVisit.scroll) { id ->
-                    if (model.drawer !== shell || model.selection !== chat || !features) return@AllFeaturesPage
+                    if (model.drawer !== shell || model.selection !== chat || !features || details != null ||
+                        model.chatView !== view || view.engine.visit != agentVisit ||
+                        view.engine.selected.takeIf { model.agentCarrier != null } != engineChoice) return@AllFeaturesPage
                     if (id == "settings-search") {
                         // Flutter pushed the settings hub, then search above it.
                         onSettings()

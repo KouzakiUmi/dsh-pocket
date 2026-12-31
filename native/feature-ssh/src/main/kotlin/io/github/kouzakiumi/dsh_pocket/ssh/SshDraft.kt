@@ -25,7 +25,15 @@ internal class SshDraft(val original: SshHost? = null, private val saved: SshSec
     var compression by mutableStateOf(original?.compression != false)
     var command by mutableStateOf(original?.launchCommand ?: DEFAULT_COMMAND)
     var directory by mutableStateOf(original?.workingDirectory.orEmpty())
-    var dirty by mutableStateOf(false)
+
+    // Compare the original form, including incomplete edits, without snapshotting or copying credentials.
+    val dirty: Boolean get() = name != original?.name.orEmpty() || host != original?.host.orEmpty() ||
+        user != original?.user.orEmpty() || port != (original?.port ?: 22).toString() ||
+        useKey != (original?.privateKey == true) || attachOnly != (original?.attachOnly == true) ||
+        remotePort != (original?.remotePort ?: 3080).toString() || compression != (original?.compression != false) ||
+        command != (original?.launchCommand ?: DEFAULT_COMMAND) || directory != original?.workingDirectory.orEmpty() ||
+        password.isNotEmpty() || key.isNotEmpty() || passphrase.isNotEmpty() || token.isNotEmpty() ||
+        pin != original?.pin
 
     private fun matches(value: SshHost) = value.host == host.trim() && value.port == port.trim().toIntOrNull()
     val pin get() = pinned?.takeIf(::matches)?.pin ?: original?.takeIf { !resetOriginal && matches(it) }?.pin
@@ -39,13 +47,11 @@ internal class SshDraft(val original: SshHost? = null, private val saved: SshSec
 
     fun accept(host: SshHost, pin: HostPin) {
         pinned = host.copy(pin = pin)
-        dirty = true
     }
 
     fun reset() {
         if (original != null && matches(original)) resetOriginal = true
         pinned = null
-        dirty = true
     }
 
     fun snapshot(): Pair<SshHost, SshSecrets> {

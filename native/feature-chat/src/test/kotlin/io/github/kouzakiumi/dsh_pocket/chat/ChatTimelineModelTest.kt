@@ -8,6 +8,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeShapeSpec
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activitySummaryCommands
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activitySummaryReadFiles
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent as Event
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent.Kind

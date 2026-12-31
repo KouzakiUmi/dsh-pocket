@@ -126,7 +126,6 @@ internal class SshPage(
         if (busy) return
         clearResult()
         action()
-        draft?.dirty = true
     }
 
     fun importKey(target: SshDraft, stream: () -> InputStream?) {
@@ -134,7 +133,6 @@ internal class SshPage(
         execute(Problem.KEY_FORMAT) {
             val text = withContext(Dispatchers.IO) { stream()?.use(::readKey) ?: failSsh(Problem.KEY_FORMAT) }
             target.key = text
-            target.dirty = true
         }
     }
 
