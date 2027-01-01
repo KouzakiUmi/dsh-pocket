@@ -672,10 +672,17 @@ class PluginSettingsTest {
         rule.onNodeWithTag(PluginSettingsTags.bundleToggle("bundle-a")).assertIsOn().performClick()
         assertEquals(listOf("bundle-a" to false), toggles)
 
-        // Search narrows list.
+        // A search miss must not turn a bundle host into a loader-only host.
         rule.onNodeWithTag(PluginSettingsTags.Search).performTextInput("search")
         rule.waitForIdle()
         rule.onNodeWithTag("plugins-connectors").assertDoesNotExist()
+        rule.onNodeWithTag(PluginSettingsTags.pluginRow("search")).assertDoesNotExist()
+        rule.onNodeWithTag(PluginSettingsTags.configureButton("search")).assertDoesNotExist()
+        rule.onNodeWithText(en.pluginsNoMatchingPlugins).assertExists()
+
+        rule.runOnIdle {
+            state = state.copy(bundles = emptyList(), capabilities = state.capabilities.copy(canListBundles = false))
+        }
         rule.onNodeWithTag(PluginSettingsTags.pluginRow("search")).assertIsDisplayed()
         rule.onNodeWithTag(PluginSettingsTags.bundleRow("bundle-a")).assertDoesNotExist()
         rule.onNodeWithTag(PluginSettingsTags.pluginToggle("search")).assertIsOn().performClick()

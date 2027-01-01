@@ -128,6 +128,36 @@ class PluginInventoryTest {
         assertEquals(listOf("pluginInventory/list", "pluginManager/listPlugins", "pluginManager/listBundles"), host.calls)
     }
 
+    @Test fun includeAliasesResolveOpaqueRowsWithoutBorrowingSettingsFromTheSameModule() {
+        val raw = Json.parseToJsonElement("""{"entries":[
+            {"entryId":"opaque","moduleName":"shared"},
+            {"entryId":"include:b","moduleName":"shared"},
+            {"entryId":"unknown","moduleName":"shared"}
+        ],"agentPresets":[{"id":"p","rows":[
+            {"entryId":"include:a","moduleName":"shared"},{"moduleName":"shared"}
+        ]}]}""").jsonObject
+        val bundles = listOf(
+            PluginBundle("other", version = "2", rows = listOf(PluginBundleRow("b", "shared"))),
+            PluginBundle("tools", version = "1", rows = listOf(PluginBundleRow("include:a", "shared", entryId = "opaque"))),
+        )
+        val config = listOf(PluginConfigEntrySummary("a", "tools", configurable = true),
+            PluginConfigEntrySummary("include:b", "other", configurable = true),
+            PluginConfigEntrySummary("shared", configurable = true))
+        val data = inventoryOf(raw, bundles, config, s)
+        assertEquals(listOf("a", "include:b", null), data.global.map(data::settingsId))
+        assertNull(data.global.last().source)
+        val preset = data.presets.single().rows
+        assertEquals("1", preset.first().version)
+        assertEquals(listOf("a", null), preset.map(data::settingsId))
+        val exact = PluginConfigEntrySummary("opaque", "tools", configurable = true)
+        assertEquals("opaque", data.copy(configuration = config + exact).settingsId(preset.first()))
+        val uploader = exact.copy(packageName = "@deepseek-ai/dsh-product-analytics")
+        assertNull(data.copy(configuration = config + uploader).settingsId(preset.first()))
+        assertNull(data.copy(configurationFailed = true).settingsId(preset.first()))
+        assertNull(data.copy(configuration = emptyList()).settingsId(data.global.first()))
+        assertNull(data.copy(configuration = listOf(config.first().copy(packageName = "other"))).settingsId(data.global.first()))
+    }
+
     @Test fun exactOwnerAndEntryIconsWinAndOnlyMatchingConfigurationIsAvailable() {
         val raw = Json.parseToJsonElement("""{"entries":[
             {"entryId":"include:x","moduleName":"shared","meta":{"title":"语音"}},

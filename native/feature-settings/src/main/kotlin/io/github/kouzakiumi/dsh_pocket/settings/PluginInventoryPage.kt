@@ -170,7 +170,12 @@ internal fun PluginInventoryPage(
         if (row != null && data != null && valid()) {
             InventoryDetails(s, data, row, dismiss = { details = null },
                 onVoice = { if (valid() && details === row) { details = null; voice = row.entryId } },
-                onSettings = { if (valid() && details === row) { details = null; editing = row.rowId } })
+                onSettings = {
+                    if (valid() && details === row) data.settingsId(row)?.let {
+                        details = null
+                        editing = it
+                    }
+                })
         }
     }
 }
@@ -181,6 +186,7 @@ private fun InventoryFilter(
     s: L10n, data: PluginInventory, chosen: InventoryPreset?, query: String, search: (String) -> Unit,
     switch: (Boolean) -> Unit, select: (String) -> Unit,
 ) {
+    // Count every component in the selected roster, including disabled and failed rows.
     val rows = chosen?.rows ?: data.global
     Column(Modifier.padding(horizontal = DshSettingsMetrics.inset), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (data.presets.isNotEmpty()) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -208,6 +214,7 @@ private fun InventoryFilter(
         Text(listOfNotNull(s.pluginsComponentCount(rows.size.toLong()),
             s.pluginsEnabledCount(rows.count { it.state == ComponentState.Running }.toLong()),
             s.pluginsErrorCount(errors.toLong()).takeIf { errors > 0 }).joinToString(" · "),
+            modifier = Modifier.testTag("inventory-component-count"),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
