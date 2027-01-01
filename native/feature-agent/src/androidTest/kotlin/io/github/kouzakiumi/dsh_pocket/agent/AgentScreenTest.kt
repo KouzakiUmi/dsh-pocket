@@ -30,6 +30,7 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsEnabled
@@ -60,6 +61,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerLabels
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatImageInput
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatImageInput
@@ -1198,19 +1200,39 @@ class AgentScreenTest {
         assertEquals(listOf("interrupt:first"), recorded())
     }
 
+    private fun enterAndSendPrompt(text: String) {
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        field.assertTextContains("").performTextInput(text)
+        field.assertIsFocused().assertTextContains(text)
+        // The same tag also identifies Stop. Click the current Send action directly
+        // so a moving IME inset cannot displace the target between down and up.
+        compose.onNodeWithTag(ChatComposerTags.Primary)
+            .assertIsDisplayed().assertIsEnabled()
+            .assertContentDescriptionEquals(ChatComposerLabels.from(strings).send)
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
+    }
+
     @Test fun aHostSteerPreferenceSelectsSteerOrInterruptOnlyForARunningPrompt() {
         val active = chat(AgentTimelineSnapshot(running = true))
         show(AgentUiState(chat = active), busySteer = true)
-        compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("first")
-        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        enterAndSendPrompt("first")
         assertEquals(listOf("mode:true:first"), recorded())
         compose.runOnIdle {
             state = state.copy(chat = AgentChat("acp:qwen", id = 2, key = "acp:qwen/s1",
                 connection = AgentConnection.Connected, timeline = AgentTimelineSnapshot(running = true)))
         }
-        compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("second")
-        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        compose.onNodeWithTag(ChatComposerTags.Primary)
+            .assertContentDescriptionEquals(ChatComposerLabels.from(strings).stop)
+        enterAndSendPrompt("second")
         assertEquals("interrupt:second", recorded().last())
+        assertEquals(listOf("mode:true:first", "interrupt:second"), recorded())
+    }
+
+    @Test fun aHostSteerPreferenceSendsNormallyWhenAcpIsIdle() {
+        val idle = AgentChat("acp:qwen", id = 2, key = "acp:qwen/s1", connection = AgentConnection.Connected)
+        show(AgentUiState(chat = idle), busySteer = true)
+        enterAndSendPrompt("idle")
+        assertEquals(listOf("send:idle"), recorded())
     }
 
     @Test fun failedHostSetupShowsPhoneGuidanceAndKeepsUnrecognizedDiagnostics() {
