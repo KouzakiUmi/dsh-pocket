@@ -1,5 +1,15 @@
 # DSH Pocket · 当前交接
 
+## 2027-01-02 · P2-28 工作树常驻状态/清理跟踪与执行主机占位工作区选择器合入本地 main（待 CI 验证）
+
+在 `55c189bf15` 之上完成并合并 P2-28 A/B 与插件页 P1，未推送、未发布、未安装，版本号未改：
+
+- **P2-28 A（`task_02ff1452cfe1`，2 user / 38 assistant，合并 `1e28e54248`，17 文件 +560/-97）**：`WorktreeClient.worktreeCleanup` 接入 `worktreeUi/worktreeCleanup`，仅 `failed` 视为失败；新增 `WorktreeSession` 共享单一 follow 订阅，`SessionProgressDock` 增加常驻工作树卡片，侧栏 `SessionWorktreeRow` 与 `WorktreeSheet` 复用同一状态；归档入口（抽屉/批量、详情、会话库）在归档成功后独立跟踪清理结果，失败仅提示 `worktreeCleanupFailed`，不改变归档成功/撤销/重试语义，也不隐式删除工作树。回归：`WorktreeLogicTest`、`SessionProgressDockLogicTest`、`SessionLibraryLogicTest`、`SessionProgressDockTest`、`WorkspaceActionsTest`。
+- **P2-28 B（`task_84695f4d65fc`，10 user / 68 assistant，合并 `ebe3467e72` / 分支提交 `7cc1da1f80`，7 文件 +243/-2）**：`ExecHostWorkspace.kt` 新增 `execHostOption/watchHosts|connect|listDirectories|createWorkspace` 协议客户端；`WorkspaceFolderLocations` 在非本地且四个端点均允许时渲染 `WorkspaceExecHosts`，支持主机连接阶段/日志、取消、失败重试与返回、目录浏览/隐藏项/截断提示、创建占位工作区并回填选择；成功后关闭选择器，失败保留并显示错误。回归：`ExecHostWorkspaceTest`（6 项）、`WorkspaceExecHostsLogicTest`（2 项）、`WorkspaceExecHostsTest`（5 项 Compose）。
+- **插件页 P1（`task_f50cc1e357f1`，6 user / 54 assistant，合并 `55c189bf15`，8 文件 +205/-46）**：主插件页仅按插件包维度展示，原始组件清单保留在插件清单/诊断入口；已安装包数与组件/加载项计数语义分离；`include:rowId` 与配置摘要归属修正并补单测。
+- **范围说明**：上游 `4052c3ac0f` 没有独立全局工作树管理页，P2-28 的“全局管理”落实为每会话常驻底栏/侧栏共享订阅与清理跟踪；未新增独立全局工作树管理页，未做工作区手工重排/批量归档/“清理全部已结束”。保留既有未完项（Pi 400、ACP 图片回放、真机复核等）。
+- **验证边界**：手机宿主仅做读代码、`git diff --check`、`git status`/worktree 核对，未运行任何 Gradle/Android/Flutter 构建、单测或设备测试，全部 Kotlin/Android 编译与测试均**待 CI 验证**。合并后主仓库仅保留未跟踪 `.codex-attachments/`；历史 worktree 与分支未清理。B 的 Compose 测试含异步流等待，若 CI 出现时序失败需优先复核 `WorkspaceExecHostsTest`。
+
 ## 2027-01-01 · 修复 Run 53107649267 的两处测试失败（本地 main，待推送与 CI 验证）
 
 [Run 53107649267](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53107649267)（`516ee47e8`）中 `build`、`settings-ui (smoke)`、`settings-ui (platform)`、`settings-ui (chat)`、`:core-platform:checkL10n` 与 `:feature-shell:connectedDebugAndroidTest` 通过，`settings-ui (settings)` 244/245 通过；因 `verify` 与 `settings-ui (settings)` 各有 1 处失败，`sign`/`release`/`sidecar` 跳过，最新发布仍为 `v2.3.49+101010838`。

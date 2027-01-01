@@ -1,5 +1,12 @@
 # Agent 与 Go 插件体验跟踪
 
+## 2027-01-02 · P2-28 A/B 与插件页 P1 合入本地 main（待 CI 验证）
+
+- **P2-28 A（`task_02ff1452cfe1`，2 user / 38 assistant，合并 `1e28e54248`，17 文件 +560/-97）**：`WorktreeLogic` 增加 `worktreeCleanup` 与 `restoring/creating`、`active/editable` 判定；新增 `WorktreeSession` 统一 follow 订阅，底栏 `SessionProgressDock` 增加常驻工作树卡片，侧栏/`WorktreeSheet` 共享状态；归档成功后独立跟踪清理结果（`scheduled` 带 revision 复查，仅 `failed` 提示 `worktreeCleanupFailed`），不改变归档语义、不隐式删除工作树。回归：`WorktreeLogicTest`、`SessionProgressDockLogicTest`、`SessionLibraryLogicTest`、`SessionProgressDockTest`、`WorkspaceActionsTest`。
+- **P2-28 B（`task_84695f4d65fc`，10 user / 68 assistant，合并 `ebe3467e72` / 分支提交 `7cc1da1f80`，7 文件 +243/-2）**：新增 `ExecHostWorkspace` 协议客户端（watch/connect/listDirectories/createWorkspace）；`WorkspaceExecHosts` 在 `WorkspaceFolderLocations` 非本地且端点全部允许时提供执行主机选择，覆盖连接阶段/日志、取消、失败重试/返回、远程目录浏览/隐藏项/截断提示与创建占位工作区，成功后关闭选择器。回归：`ExecHostWorkspaceTest`（6 项）、`WorkspaceExecHostsLogicTest`（2 项）、`WorkspaceExecHostsTest`（5 项 Compose）。
+- **插件页 P1（`task_f50cc1e357f1`，6 user / 54 assistant，合并 `55c189bf15`，8 文件 +205/-46）**：主插件页仅按包展示，原始组件清单保留在插件清单/诊断入口，已安装包数与组件/加载项计数分离，修正 `include:rowId` 与配置摘要归属；回归：`PluginInventoryTest`、`PluginSettingsLogicTest`、`PluginSettingsTest`、`EngineSettingsTest`。
+- **边界与后续**：上游 `4052c3ac0f` 无独立全局工作树管理页，本轮未新增该页，也未做工作区手工重排/批量归档/“清理全部已结束”；保留 Pi 400、ACP 图片回放、真机复核等未完项。手机只做轻量检查，未运行任何 Gradle/Android/Flutter 构建、单测或设备测试，全部**待 CI 验证**；未推送、发布或安装。B 的 Compose 测试含异步等待，CI 若失败优先复核 `WorkspaceExecHostsTest`。
+
 ## 2027-01-01 · 修复 Run 53107649267 的两处测试失败（本地 main，待推送与 CI 验证）
 
 - [Run 53107649267](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53107649267)（head `516ee47e8`）：`build`、`settings-ui (smoke)`、`settings-ui (platform)`、`settings-ui (chat)`、`:feature-shell:connectedDebugAndroidTest`、`:core-platform:checkL10n` 以及 `:feature-settings:connectedDebugAndroidTest` 的 244/245 项通过；`verify` 与 `settings-ui (settings)` 失败，`sign`/`release`/`sidecar` 跳过，当前最新发布仍为 `v2.3.49+101010838`。
