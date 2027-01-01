@@ -12,11 +12,22 @@ import io.github.kouzakiumi.dsh_pocket.settings.detectionTimedOut
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 
 /** Only a result from a live selector enters here. Drawer hints never prompt for login. */
-internal data class SelectedBackend(val row: AgentBackendInfo?, val details: Boolean = false) {
+internal data class SelectedBackend(
+    val row: AgentBackendInfo?, val details: Boolean = false, val newChat: Boolean = false,
+) {
     val chooseAfterLogin get() = row != null && !details && row.installed && !row.unchecked &&
         !row.detectionTimedOut && row.signInMissing
     val needsPage get() = row != null && (details || row.unchecked || row.detectionTimedOut ||
         !row.installed || chooseAfterLogin)
+}
+
+internal class EnginePickerRequest(private val emptyEditor: (() -> Boolean)? = null) {
+    fun resolve(destination: Any): Any? {
+        if (emptyEditor == null) return destination
+        if (!emptyEditor()) return null
+        return if (destination is SelectedBackend && !destination.needsPage)
+            destination.copy(newChat = true) else destination
+    }
 }
 
 /** A single explicit tap, scoped to its destination entry. Never restore a create/attach from disk. */
