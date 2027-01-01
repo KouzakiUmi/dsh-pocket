@@ -121,7 +121,11 @@ internal enum class AgentMaintenanceResult {
 }
 
 internal val updateableAgents = setOf("claude", "codex", "acp:pi", "acp:agy")
-internal val alwaysListedAgents = setOf("acp:agy", "acp:kiro", "acp:perch", "acp:devin")
+
+/** Unchecked and timed-out agents may still be available on the host. */
+internal fun List<AgentBackendInfo>.partitionByAvailability() = partition {
+    !it.acp || it.installed || it.unchecked || it.detectionTimedOut
+}
 
 internal fun AgentBackendInfo.supports(action: AgentMaintenance): Boolean = when (action) {
     AgentMaintenance.Install -> !installed && !unchecked && !detectionTimedOut && !installVersion.isNullOrBlank() &&

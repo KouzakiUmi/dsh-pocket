@@ -451,6 +451,89 @@ class AgentSettingsTest {
     }
 
     @Test
+    fun settingsSeparatesMissingAgentsFromAvailableAgentsAndCustomEntry() {
+        val missing = AgentBackendInfo("acp:pi", "Pi", true, false, installVersion = "2")
+        val ready = AgentBackendInfo("acp:ready", "Ready", true, true)
+        var customOpened = false
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                AgentSettingsScreen(
+                    AgentSettingsState(phase = AgentSettingsPhase.Ready, backends = listOf(missing, ready)),
+                    strings,
+                    AgentSettingsActions(
+                        onBack = {}, onReload = {}, onRefresh = {}, onEnabled = { _, _ -> },
+                        onRequestEnd = {}, onConfirmEnd = {}, onCancelEnd = {}, onIdleMinutes = {},
+                        onMaxLive = {}, onCodexLaunch = { _, _ -> }, onDismissNotice = {},
+                        onCustom = { customOpened = true },
+                    ),
+                )
+            }
+        }
+        val inMissing = hasAnyAncestor(hasTestTag("agent-settings-missing"))
+        await(AgentSettingsTags.backend(ready.id))
+        rule.onNodeWithTag(AgentSettingsTags.backend(ready.id)).assert(!inMissing)
+        await("agent-settings-missing")
+        val missingRow = hasTestTag(AgentSettingsTags.backend(missing.id))
+        rule.onNode(missingRow).assert(inMissing)
+        // The row status uses the same text as the section heading.
+        rule.onNode(inMissing and hasText(strings.agentBackendNotInstalled) and
+            !missingRow and !hasAnyAncestor(missingRow)).assertExists()
+        await("agent-settings-custom")
+        rule.onNodeWithTag("agent-settings-custom").assert(!inMissing).performClick()
+        rule.runOnIdle { assertTrue(customOpened) }
+    }
+
+    @Test
+    fun pickerExpandsMissingSelectionAndRoutesItToSettings() {
+        val missing = AgentBackendInfo("acp:agy", "AGY", true, false)
+        val pending = AgentBackendInfo("acp:pending", "Pending", true, false, unchecked = true)
+        var selected by mutableStateOf(pending.id)
+        val settings = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                AgentEnginePickerRows(strings, listOf(missing, pending), emptySet(), selected,
+                    hasNativeDsh = true, onPick = { error("Unexpected pick") }, onSettings = { settings += it.id },
+                    onManage = {}, modifier = Modifier.verticalScroll(rememberScrollState()))
+            }
+        }
+        val row = rule.onNodeWithTag("switcher-agent-acp:agy")
+        row.assertDoesNotExist()
+        rule.onNodeWithTag("switcher-agent-acp:pending").assertIsSelected().assert(hasText(strings.agentNotChecked))
+        rule.runOnIdle { selected = missing.id }
+        rule.onNodeWithTag("switcher-more").assert(hasText(strings.agentBackendNotInstalled))
+        row.assertIsSelected().assert(hasText(strings.agentBackendNotInstalled)).performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf(missing.id), settings) }
+    }
+
+    @Test
+    fun selectedMissingAgentStaysDisabledOnFailureAndWhileInstallingThenBecomesSelectable() {
+        val item = AgentBackendInfo("acp:pi", "Pi", true, false)
+        var failed by mutableStateOf(true)
+        var installed by mutableStateOf(false)
+        val picks = mutableListOf<String?>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                AgentEnginePickerRows(strings, listOf(item.copy(installed = installed)), emptySet(), item.id,
+                    hasNativeDsh = true, onPick = { picks += it?.id }, onSettings = { error("Unexpected settings") },
+                    onManage = {}, failed = failed, onRetry = { failed = false },
+                    installing = if (failed || installed) emptyMap() else mapOf(item.id to "2/3"),
+                    modifier = Modifier.verticalScroll(rememberScrollState()))
+            }
+        }
+        val group = rule.onNodeWithTag("switcher-more")
+        val row = rule.onNodeWithTag("switcher-agent-acp:pi")
+        group.assertIsNotEnabled()
+        row.assertIsSelected().assertIsNotEnabled()
+        rule.onNodeWithTag("switcher-retry").performScrollTo().performClick()
+        group.assertIsEnabled()
+        row.assertIsNotEnabled().assert(hasText(strings.agentBackendInstalling)).assert(hasText("2/3"))
+        rule.runOnIdle { installed = true }
+        group.assertDoesNotExist()
+        row.assertIsSelected().assertIsEnabled().performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf(item.id), picks) }
+    }
+
+    @Test
     fun livePickerRoutesSignInAndDetailsSeparatelyAndRetiresCollapsedRows() {
         val login = AgentBackendInfo("claude", "Claude", false, true, auth = "missing")
         val timeout = AgentBackendInfo("acp:qwen", "Qwen", true, false, hint = "detection timed out", installVersion = "1")
@@ -473,7 +556,7 @@ class AgentSettingsTest {
         row("agent-claude").assertIsSelected().assert(hasText(strings.agentBackendNeedsLogin))
             .performScrollTo().performClick().performSemanticsAction(SemanticsActions.OnLongClick)
         row("agent-acp:qwen").assert(hasText(strings.agentDetectionTimeout)).performScrollTo().performClick()
-        row("more").assert(hasText(strings.agentBackendMore)).performScrollTo().performClick()
+        row("more").assert(hasText(strings.agentBackendNotInstalled)).performScrollTo().performClick()
         val extra = row("agent-acp:other").performScrollTo().performClick()
         val stale = checkNotNull(extra.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         row("more").assert(hasText(strings.commonCollapse)).performScrollTo().performClick()

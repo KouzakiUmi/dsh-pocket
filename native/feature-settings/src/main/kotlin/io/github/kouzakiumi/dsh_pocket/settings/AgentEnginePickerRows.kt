@@ -28,7 +28,8 @@ import kotlinx.serialization.json.JsonPrimitive
 internal data class AgentPickerOptions(
     val nativeDsh: Boolean,
     val featured: List<AgentBackendInfo>,
-    val more: List<AgentBackendInfo>,
+    val missing: List<AgentBackendInfo>,
+    val selectedMissing: String?,
 )
 
 internal fun agentPickerOptions(
@@ -41,12 +42,8 @@ internal fun agentPickerOptions(
             it.id != "dsh" && it.id != "acp:gemini" && counts[it.id] == 1
     }
     val native = hasNativeDsh || visible.none { it.id == "acp:dsh" && it.installed }
-    val (featured, more) = visible.filterNot { native && it.id == "acp:dsh" }.partition {
-        val preset = manualAgentInstall(it.id) != null
-        !it.acp || it.installed || it.id == selected || it.id in alwaysListedAgents ||
-            (it.installVersion != null && (it.id == "acp:pi" || preset)) || (it.detectionTimedOut && preset)
-    }
-    return AgentPickerOptions(native, featured, more)
+    val (featured, missing) = visible.filterNot { native && it.id == "acp:dsh" }.partitionByAvailability()
+    return AgentPickerOptions(native, featured, missing, missing.firstOrNull { it.id == selected }?.id)
 }
 
 internal fun agentPickerSubtitle(strings: L10n, item: AgentBackendInfo, progress: String?): String? {
@@ -93,13 +90,16 @@ fun AgentEnginePickerRows(
         for (item in options.featured) key(item.id) {
             AgentPickerRow(strings, item, selected == item.id, installing[item.id], ready, onPick, onSettings)
         }
-        if (options.more.isNotEmpty()) {
-            var expanded by remember(options.more.map { it.id }) { mutableStateOf(false) }
-            DshSettingsRow(if (expanded) strings.commonCollapse else strings.agentBackendMore,
-                Modifier.testTag("switcher-more"), value = options.more.size.toString(), enabled = ready,
+        if (options.missing.isNotEmpty()) {
+            var expanded by remember(options.missing.map { it.id }, options.selectedMissing) {
+                mutableStateOf(options.selectedMissing != null)
+            }
+            DshSettingsRow(strings.agentBackendNotInstalled,
+                Modifier.testTag("switcher-more"), value = options.missing.size.toString(), enabled = ready,
+                subtitle = strings.commonCollapse.takeIf { expanded },
                 leading = { DshGlyph(0xe004) }, trailing = { DshGlyph(if (expanded) 0xe008 else 0xe007, size = 18) },
                 onClick = { if (scope.isActive && ready) expanded = !expanded })
-            if (expanded) for (item in options.more) key(item.id) {
+            if (expanded) for (item in options.missing) key(item.id) {
                 AgentPickerRow(strings, item, selected == item.id, installing[item.id], ready, onPick, onSettings)
             }
         }
