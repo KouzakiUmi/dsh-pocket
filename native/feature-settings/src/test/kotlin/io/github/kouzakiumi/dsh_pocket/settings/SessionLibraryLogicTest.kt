@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HostReadDelay
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionProjections
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSearchHit
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSearchPage
@@ -65,7 +66,11 @@ class SessionLibraryLogicTest {
         var onMore: suspend (List<String>) -> SessionSearchPage = { error("Unexpected continuation") }
         override suspend fun continueSearch(query: String, seen: List<String>) = onMore(seen)
 
-        override suspend fun listSessions(): List<SessionSummary> = sessions
+        var beforeList: () -> Unit = {}
+        override suspend fun listSessions(): List<SessionSummary> {
+            beforeList()
+            return sessions
+        }
 
         override suspend fun searchSessionsPage(query: String): SessionSearchPage {
             searchCalls.add(query)
@@ -213,8 +218,33 @@ class SessionLibraryLogicTest {
         assertEquals(listOf(1..2), libraryExcerpt("a𐐀b", listOf("𐐨")).matches)
     }
 
+    @Test fun libraryListRetriesOnlyWhileMounted(): Unit = runBlocking {
+        for (leave in listOf(false, true)) {
+            var calls = 0
+            val gateway = FakeGateway(sessions = listOf(summary("one", "First")))
+            gateway.beforeList = {
+                if (++calls == 1) throw DshRemoteException("gateway/not-ready", "starting")
+            }
+            lateinit var controller: SessionLibraryController
+            val scope = CoroutineScope(coroutineContext + HostReadDelay {
+                assertEquals(250L, it)
+                if (leave) controller.cancel()
+            })
+            controller = SessionLibraryController(gateway, scope)
+            try {
+                controller.start()
+                yield()
+                assertEquals(if (leave) 1 else 2, calls)
+                assertEquals(if (leave) emptyList() else gateway.sessions, controller.state.value.sessions)
+                assertTrue(controller.state.value.error == null)
+            } finally {
+                controller.cancel()
+            }
+        }
+    }
+
     @Test(timeout = 30_000)
-    fun searchDebouncesCancelsStaleQueriesAndDegradesOnFailure(): Unit = runBlocking {
+    fun searchDebouncesCancelsStaleQueriesAndDegradesOnFailure(): Unit = runBlocking(HostReadDelay {}) {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         val firstGate = CompletableDeferred<SessionSearchPage>()

@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
@@ -102,7 +103,9 @@ internal class CordisClient(private val host: PresetHost, private val relay: Boo
     val supported get() = !relay && host.allows(inventoryEndpoint)
     fun allows(action: CordisAction) = supported && host.allows(action.endpoint)
 
-    suspend fun inventory(): List<CordisPlugin> {
+    suspend fun inventory(): List<CordisPlugin> = readWhenReady(host::live) { readInventory() }
+
+    private suspend fun readInventory(): List<CordisPlugin> {
         check(supported)
         val response = host.request(inventoryEndpoint) as? JsonArray ?: throw DshProtocolException("Invalid Cordis inventory")
         val rows = response.filterIsInstance<JsonObject>().mapNotNull { CordisPlugin.parse(it) }
@@ -110,10 +113,12 @@ internal class CordisClient(private val host: PresetHost, private val relay: Boo
         return rows
     }
 
-    suspend fun titles(): Map<String, String> {
+    suspend fun titles(current: () -> Boolean = { true }): Map<String, String> {
         if (!host.allows("session/list")) return emptyMap()
         host.verify()
-        val rows = SessionDirectory.from(host.carrier).listSessions()
+        val rows = readWhenReady({ host.live() && current() }, optionalRoute = true) {
+            SessionDirectory.from(host.carrier).listSessions()
+        }
         host.verify()
         return rows.associate { it.sessionId to it.title.orEmpty().trim() }
     }
@@ -121,7 +126,7 @@ internal class CordisClient(private val host: PresetHost, private val relay: Boo
     /** Recheck the exact row before mutating. Stop and remove are never automatically retried. */
     suspend fun change(shown: CordisPlugin, action: CordisAction, current: () -> Boolean): Boolean {
         if (!allows(action) || !current() || (action == CordisAction.Stop && !shown.running)) return false
-        val fresh = inventory().singleOrNull { it.id == shown.id }
+        val fresh = readInventory().singleOrNull { it.id == shown.id }
         if (fresh != shown || !current()) return false
         val response = host.request(action.endpoint, buildJsonObject {
             put("agentId", shown.id.session)

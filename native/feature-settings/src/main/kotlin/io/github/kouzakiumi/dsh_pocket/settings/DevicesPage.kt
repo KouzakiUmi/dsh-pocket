@@ -35,14 +35,18 @@ fun rememberDevicesAvailable(carrier: DshCarrier?, current: () -> Boolean): Bool
         resumed = true
         onPauseOrDispose { resumed = false }
     }
-    LaunchedEffect(carrier) {
-        if (carrier != null) {
-            snapshotFlow { resumed && owns() }.first { it }
-            val list = try { carrier.signedDevices { owns() } }
+    var checked by remember(carrier) { mutableStateOf(false) }
+    val visible = resumed && owns()
+    LaunchedEffect(carrier, visible) {
+        if (carrier != null && visible && !checked) {
+            val list = try { carrier.signedDevices { resumed && owns() } }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
             ensureActive()
-            if (owns()) available = list != null
+            if (resumed && owns()) {
+                available = list != null
+                checked = true
+            }
         }
     }
     return available && current()
@@ -93,16 +97,11 @@ private fun DevicesContent(
                 snapshotFlow { active() && confirmation == null && signingOut == null }.first { it }
                 loading = true
                 failed = false
-                val result = try { carrier.signedDevices { owns() } }
+                val result = try { carrier.signedDevices(::active) }
                 catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { failed = true; null }
+                catch (_: Exception) { if (active()) failed = true; null }
                 ensureActive()
-                if (!owns()) {
-                    directory = null
-                    confirmation = null
-                    removed = emptySet()
-                    continue
-                }
+                if (!active()) continue
                 if (directory?.host != result?.host) removed = emptySet()
                 if (confirmation?.list !== result) confirmation = null
                 directory = result
@@ -139,7 +138,7 @@ private fun DevicesContent(
         }
     }
 
-    val snapshot = directory
+    val snapshot = directory.takeIf { owns() }
     val host = name?.takeIf { it.isNotBlank() } ?: s.commonRemoteHost
     val rows = snapshot?.devices.orEmpty().filterNot { it.id in removed }
     DshSettingsScaffold(
@@ -206,7 +205,7 @@ private fun DevicesContent(
             }
         }
     }
-    val ticket = confirmation
+    val ticket = confirmation.takeIf { owns() }
     if (ticket != null) key(ticket) {
         fun cancel() { if (confirmation === ticket) confirmation = null }
         AlertDialog(

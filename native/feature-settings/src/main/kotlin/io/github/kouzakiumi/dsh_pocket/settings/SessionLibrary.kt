@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.worktreeCleanupFailed
@@ -505,9 +506,11 @@ internal fun SessionLibraryContent(
         var supported by remember(session, epoch) { mutableStateOf(false) }
         LaunchedEffect(session, epoch) {
             if (!session.running) {
-                supported = try { checkDeletion() }
-                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                val available = try {
+                    readWhenReady({ confirmRestoreOpen === session }, optionalRoute = true) { checkDeletion() }
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                 catch (_: Exception) { false }
+                if (confirmRestoreOpen === session) supported = available
             }
         }
         AlertDialog(

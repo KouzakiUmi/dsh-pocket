@@ -75,6 +75,24 @@ class CordisTest {
         }
     }
 
+    @Test fun inventoryRetriesOnlyWhileTheHostIsLive(): Unit = runBlocking {
+        val host = Host("[$upgrade]")
+        var reads = 0
+        var live = true
+        val client = CordisClient(PresetHost(host) { live }, false)
+        host.observed = {
+            if (++reads != 2) throw DshRemoteException("gateway/not-ready", "cold")
+        }
+        kotlinx.coroutines.withContext(HostReadDelay { assertEquals(250L, it) }) {
+            assertEquals(parse(upgrade), client.inventory().single())
+        }
+        kotlinx.coroutines.withContext(HostReadDelay { live = false }) {
+            assertTrue(runCatching { client.inventory() }.exceptionOrNull() is DshClosedException)
+        }
+        assertEquals(3, reads)
+        assertTrue(host.writes.isEmpty())
+    }
+
     @Test fun panelCallsTargetTheOwningSessionAndPluginEvenWithSharedIds() = runBlocking {
         val other = upgrade.replace("owner", "other")
         val host = Host("[$other,$upgrade]")

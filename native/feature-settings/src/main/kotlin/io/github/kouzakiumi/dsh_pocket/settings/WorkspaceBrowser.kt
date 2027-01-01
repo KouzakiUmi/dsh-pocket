@@ -179,7 +179,9 @@ private fun BrowserForLogin(
                 }
                 while (current()) {
                     val loaded = try {
-                        withContext(Dispatchers.IO) { reader.read(target) }
+                        readWorkspacePage(::current) {
+                            withContext(Dispatchers.IO) { reader.read(target) }
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -332,7 +334,7 @@ private fun BrowserForLogin(
                         items(page.children, key = { "entry/${it.path}" }, contentType = { "entry" }) { entry ->
                             key(request) {
                                 WorkspaceEntryRow(entry, strings, reader.files, rowReads, listing, target.query.isNotBlank(),
-                                    enabled = !actions.busy, open = { openEntry(entry) },
+                                    current = ::current, enabled = !actions.busy, open = { openEntry(entry) },
                                     showMenu = { if (current()) menu = WorkspaceEntryMenu(entry, it) })
                             }
                         }
@@ -548,13 +550,26 @@ private fun workspaceTime(version: String?, strings: L10n): String? {
     }
 }
 
+// WorkspaceReader maps remote errors to display codes. Preserve the code on exhaustion.
+internal suspend fun readWorkspacePage(
+    current: () -> Boolean, read: suspend () -> WorkspacePage,
+): WorkspacePage = try {
+    readWhenReady(current) {
+        val page = read()
+        (page as? WorkspacePage.Failed)?.code?.let { throw DshRemoteException(it, it) }
+        page
+    }
+} catch (failure: DshRemoteException) {
+    WorkspacePage.Failed(failure.code)
+}
+
 private const val THUMBNAIL_LIMIT = 2 * 1024 * 1024
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun WorkspaceEntryRow(
     entry: WorkspaceFileEntry, strings: L10n, files: WorkspaceFileClient, reads: Semaphore, listing: Int, search: Boolean,
-    enabled: Boolean, open: () -> Unit, showMenu: (WorkspaceFileStat?) -> Unit,
+    current: () -> Boolean, enabled: Boolean, open: () -> Unit, showMenu: (WorkspaceFileStat?) -> Unit,
 ) {
     val kind = workspaceFileKind(entry.name)
     var stat by remember(entry) { mutableStateOf<WorkspaceFileStat?>(null) }
@@ -563,7 +578,9 @@ private fun WorkspaceEntryRow(
     if (!entry.directory && !search) LaunchedEffect(entry, listing) {
         reads.withPermit {
             try {
-                val revision = withContext(Dispatchers.IO) { files.stat(entry.path) }
+                val revision = readWhenReady(current) {
+                    withContext(Dispatchers.IO) { files.stat(entry.path) }
+                }
                 // Changes elsewhere in the same directory must not re-download the visible images.
                 if (picture != null && revision == stat) return@withPermit
                 picture = null
@@ -574,17 +591,19 @@ private fun WorkspaceEntryRow(
                 stat = revision
                 if (kind == WorkspaceFileKind.Image && files.canDownload && revision.version != null &&
                     (revision.bytes ?: entry.bytes ?: Long.MAX_VALUE) in 1L..THUMBNAIL_LIMIT.toLong()) {
-                    picture = withContext(Dispatchers.IO) {
-                        val sink = ByteArrayOutputStream()
-                        files.copyTo(entry.path, sink, revision, limit = THUMBNAIL_LIMIT.toLong())
-                        readBoundedPicture(sink.toByteArray().inputStream(), THUMBNAIL_LIMIT, 128)?.asImageBitmap()
+                    picture = readWhenReady(current) {
+                        withContext(Dispatchers.IO) {
+                            val sink = ByteArrayOutputStream()
+                            files.copyTo(entry.path, sink, revision, limit = THUMBNAIL_LIMIT.toLong())
+                            readBoundedPicture(sink.toByteArray().inputStream(), THUMBNAIL_LIMIT, 128)?.asImageBitmap()
+                        }
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 // An unsupported stat or unreadable image still has a usable name and type glyph.
-                picture = null
+                if (isActive && current()) picture = null
             }
         }
     }

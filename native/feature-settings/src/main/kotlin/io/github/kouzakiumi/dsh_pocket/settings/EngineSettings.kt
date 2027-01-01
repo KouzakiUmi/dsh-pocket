@@ -16,6 +16,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import kotlinx.serialization.json.JsonPrimitive
 
 internal class EngineOwner(val host: DshCarrier) {
@@ -37,7 +38,7 @@ fun rememberHostBusyEnter(
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            value = null
+            if (owns()) value = null
         } finally {
             api.retire()
         }
@@ -104,10 +105,11 @@ internal class EngineScreen(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
+                if (!isActive || !api.live()) return@launch
                 catalog = null
                 modelError = true
             } finally {
-                loadingModels = false
+                if (isActive && api.live()) loadingModels = false
             }
         }
     }
@@ -126,23 +128,25 @@ internal class EngineScreen(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
+                if (!isActive || !api.live()) return@launch
                 val issue = (error as? EngineFailure)?.issue ?: EngineIssue.Read
                 if (issue == EngineIssue.Locked && ns != null) denied = denied + ns
                 if (issue in setOf(EngineIssue.Host, EngineIssue.Target, EngineIssue.Conflict, EngineIssue.Unconfirmed,
                         EngineIssue.Locked, EngineIssue.ReadOnly, EngineIssue.Environment)) {
                     edit = null
                     pendingModels = false
-                    snapshot = if (issue == EngineIssue.Host) null else try {
+                    val refreshed = if (issue == EngineIssue.Host) null else try {
                         api.load()
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
                         null
                     }
+                    if (isActive && api.live()) snapshot = refreshed
                 }
-                problem = issue
+                if (isActive && api.live()) problem = issue
             } finally {
-                busy = false
+                if (isActive && api.live()) busy = false
             }
         }
     }

@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -21,6 +22,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecret
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 private const val ACCEPTED = "plugin_market_disclaimer_accepted_v1"
@@ -69,12 +71,12 @@ internal fun PluginMarket(
     var failed by remember(activeSource) { mutableStateOf(false) }
     var lastLocale by remember(linked) { mutableStateOf(locale.tag) }
     LaunchedEffect(prefs) {
-        withContext(Dispatchers.IO) {
-            if (runCatching { prefs.string(COMMUNITY) }.getOrNull() == MarketSource.Dshfind.key) {
-                uiState.community = MarketSource.Dshfind
-            }
-            accepted = runCatching { prefs.boolean(ACCEPTED) }.getOrNull() == true
+        val (savedCommunity, consent) = withContext(Dispatchers.IO) {
+            runCatching { prefs.string(COMMUNITY) }.getOrNull() to
+                runCatching { prefs.boolean(ACCEPTED) }.getOrNull()
         }
+        if (savedCommunity == MarketSource.Dshfind.key) uiState.community = MarketSource.Dshfind
+        accepted = consent == true
     }
     if (accepted == false) {
         PluginPrompt(
@@ -86,7 +88,7 @@ internal fun PluginMarket(
             onDismiss = if (linked == null) onInstalled else onBack,
         )
     }
-    LaunchedEffect(accepted, activeSource, refresh, locale.tag) {
+    LaunchedEffect(accepted, activeSource, refresh, locale.tag, linked) {
         if (accepted != true) return@LaunchedEffect
         if (lastLocale != locale.tag) {
             lastLocale = locale.tag
@@ -98,14 +100,16 @@ internal fun PluginMarket(
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             @Suppress("DEPRECATION")
             val version = "${info.versionName}+${info.versionCode}"
-            val loaded = loadMarket(activeSource, locale.tag, version, linked)
+            val loaded = readWhenReady({ isActive && accepted == true }) {
+                loadMarket(activeSource, locale.tag, version, linked)
+            }
             uiState.catalogs = uiState.catalogs + (activeSource to loaded)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            failed = true
+            if (isActive) failed = true
         } finally {
-            loading = false
+            if (isActive) loading = false
         }
     }
     LaunchedEffect(accepted) {
