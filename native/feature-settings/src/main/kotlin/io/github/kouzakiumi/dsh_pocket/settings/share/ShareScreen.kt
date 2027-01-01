@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings.share
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import android.net.Uri
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import androidx.activity.compose.BackHandler
@@ -63,7 +64,8 @@ fun L10n.ShareScreen(
     val scope = rememberCoroutineScope()
     val service = remember(context) { HostedShares(FlutterSecureSecretStore(context)) }
     val owner = remember { current }
-    val live = { scope.isActive && owner() && current() }
+    val latestOwner by rememberUpdatedState(current)
+    val live = { scope.isActive && owner() && latestOwner() }
     val snapshot = remember { items.toList() }
     val storedSession = remember(sourceCarrier, sourceSession) {
         if (session == null && sourceCarrier != null && sourceSession != null)
@@ -97,13 +99,13 @@ fun L10n.ShareScreen(
     var undo by remember { mutableStateOf<HostedDeletion?>(null) }
     val canAct = live() && !busy && !picking
 
-    LaunchedEffect(attempts) {
+    LaunchedEffect(attempts, storedSession, session, registration) {
         if (!attached || initial != null || file != null || hostedOnly || profileOnly || !live()) return@LaunchedEffect
         loadError = null
         try {
             val frame = if (registration != null && session?.state?.value?.actions === registration)
                 session?.shareHistory(live) else null
-            val ready = storedSession?.read(strings) ?: withContext(Dispatchers.Default) {
+            val ready = storedSession?.let { readWhenReady(live) { it.read(strings) } } ?: withContext(Dispatchers.Default) {
                 shareSource(frame?.items ?: snapshot, frame?.title ?: title, strings, frame?.artifactLog?.trajectory().orEmpty())
             }
             if (live()) {

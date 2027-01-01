@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -210,6 +211,10 @@ fun AgentSettings(
     val controller = model.bind(carrier, lang, availability)
     val state by key(controller) { controller.state.collectAsState() }
     val active by rememberUpdatedState(current)
+    DisposableEffect(controller) {
+        controller.pageCurrent = { model.owns(controller) && active() }
+        onDispose { controller.leavePage() }
+    }
     val providers by rememberUpdatedState(onProviders)
     val requested by rememberUpdatedState(initialBackend?.takeIf { initialChoose && it.isNotBlank() })
     val select by rememberUpdatedState(onUse)
@@ -245,7 +250,7 @@ fun AgentSettings(
     }
     LaunchedEffect(controller, state.detection) {
         val latest = controller.state.value
-        if (latest.detection != 0 && latest.detection == state.detection && !latest.refreshing &&
+        if (active() && model.owns(controller) && latest.detection != 0 && latest.detection == state.detection && !latest.refreshing &&
             latest.loadError == null && latest.phase == AgentSettingsPhase.Ready) onDetected?.invoke(latest.backends)
     }
     val leave = {

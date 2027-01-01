@@ -68,6 +68,10 @@ internal fun botSessionWritable(
     hasData: Boolean, hasInfo: Boolean, readOnly: String?, busy: Boolean, fatalProblem: String?, handshake: Boolean,
 ): Boolean = hasData && hasInfo && readOnly == null && !busy && fatalProblem == null && handshake
 
+// A missing dsBot route leads to installation guidance. A registered bot must answer chat reads.
+internal suspend fun BotClient.startupHello(current: () -> Boolean): JsonObject =
+    readWhenReady({ this.current() && current() }, optionalRoute = true) { hello() }
+
 internal fun botThreadCanWrite(loaded: Boolean, writable: Boolean): Boolean = loaded && writable
 
 private class BotLogin(val carrier: DshCarrier) {
@@ -215,18 +219,20 @@ private fun BotSession(
         refreshError = null
         handshake = false
         connected = false
+        fun starting() = isActive && client.current() && connection == attempt
         try {
-            val hello = client.hello()
+            val hello = client.startupHello(::starting)
             if (hello["api"] != JsonPrimitive(1)) {
                 problem = s.botsUpdateRequired
                 return@LaunchedEffect
             }
             acceptHello(hello)
-            updateTeam(client.state(locale))
+            updateTeam(readWhenReady(::starting, optionalRoute = true) { client.state(locale) })
             handshake = true
             connected = alerts?.connected == true
             if (alerts != null && !connected) alerts.retry()
         } catch (c: CancellationException) { throw c } catch (e: Exception) {
+            if (!starting()) return@LaunchedEffect
             problem = when {
                 e is DshCarrierRefusedException || (e as? DshRemoteException)?.code == "METHOD_NOT_ALLOWED" -> s.botsRelayUnavailable
                 (e as? DshRemoteException)?.code in listOf("bot/not-found", "bot/read-only") -> s.botsUpdateRequired
@@ -473,10 +479,16 @@ private fun BotThread(
     LaunchedEffect(client, feed) {
         snapshotFlow { Triple(feed.reload, pages, refresh) }.collect { (_, requested, _) ->
             try {
-                more = feed.load(requested) { client.chat(address, it) }
+                val next = feed.load(requested) { cursor ->
+                    readWhenReady({ client.current() && current() }) { client.chat(address, cursor) }
+                }
+                if (!client.current() || !current()) return@collect
+                more = next
                 loaded = true
                 failed = false
-            } catch (c: CancellationException) { throw c } catch (_: Exception) { failed = true }
+            } catch (c: CancellationException) { throw c } catch (_: Exception) {
+                if (isActive && client.current() && current()) failed = true
+            }
         }
     }
     val approvals = address.approvals(state)

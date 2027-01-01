@@ -253,6 +253,16 @@ class EngineSettingsLogicTest {
         assertEquals(1, peer.mutations.size)
     }
 
+    @Test fun busyPreferenceRecoversWithoutReadingCredentials(): Unit = runBlocking(HostReadDelay {}) {
+        var reads = 0
+        peer.afterRead = { if (++reads == 1) throw DshHttpException(503, "cold") }
+        peer.change("ui-conversation", "busyEnter", JsonPrimitive("steer"))
+        assertTrue(api.busySteer())
+        assertEquals(2, reads)
+        assertEquals(0, peer.secretCalls)
+        assertTrue(peer.mutations.isEmpty())
+    }
+
     @Test fun agentBusyModeReadsOnlyTheExplicitHostChoiceAndDropsReplacedHosts(): Unit = runBlocking {
         assertFalse(api.busySteer())
         peer.change("ui-conversation", "busyEnter", JsonPrimitive("steer"))

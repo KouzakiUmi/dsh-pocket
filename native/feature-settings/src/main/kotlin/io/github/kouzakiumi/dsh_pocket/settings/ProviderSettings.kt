@@ -65,7 +65,13 @@ fun ProviderSettings(
             value = null
             if (localSecrets != null && localOrigin != null && onAccount != null && owns() && state.snapshot != null) {
                 val api = AccountService(PresetHost(carrier) { owns() }, localOrigin, "", strings.locale.tag)
-                val view = if (api.supported) runCatching { api.state() }.getOrNull() else null
+                val view = if (api.supported) try {
+                    readWhenReady({ owns() }, optionalRoute = true) { api.state() }
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                } else null
                 if (owns()) value = when {
                     view?.signedIn == true -> strings.engineProvidersAccount(strings.commonSignedIn)
                     view?.active == true -> strings.engineProvidersSigningIn

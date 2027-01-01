@@ -38,6 +38,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 
 @Composable
 fun ChannelSettings(carrier: DshCarrier, strings: L10n, onBack: () -> Unit) =
@@ -76,13 +77,18 @@ fun ChannelSettings(
                 piChanged?.invoke(provider, offered, offOnly)
             }, current = { live() })
         }
-        ModelRouteList(routes, strings, backend, onBack)
+        ModelRouteList(routes, strings, backend, { live() }, onBack)
     }
 }
 
 @Composable
-internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String? = null, onBack: () -> Unit) {
+internal fun ModelRouteList(
+    routes: ModelRoutes, strings: L10n, initial: String? = null,
+    current: () -> Boolean = { true }, onBack: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
+    val owner by rememberUpdatedState(current)
+    fun active() = scope.isActive && owner()
     var data by remember { mutableStateOf<ChannelDirectory?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -100,24 +106,26 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
             try {
                 val result = request()
                 ensureActive()
+                if (!active()) return@launch
                 data = result
                 if (closeEditor) editor = false
             } catch (e: CancellationException) {
                 throw e
             } catch (e: DshRemoteException) {
+                if (!active()) return@launch
                 error = if (e.code == "agent-backends/unknown-op" || e.code == "agent-backends/unsupported") {
                     strings.modelChannelsUnsupported
                 } else failure
             } catch (_: Exception) {
                 // Never display a provider response or a URL that could contain a secret.
-                error = failure
+                if (active()) error = failure
             } finally {
-                busy = false
+                if (active()) busy = false
             }
         }
     }
 
-    fun reload() = execute(strings.modelChannelsLoadFailed) { routes.loadWhenReady() }
+    fun reload() = execute(strings.modelChannelsLoadFailed) { routes.loadWhenReady(::active) }
     LaunchedEffect(routes) { reload() }
 
     DshSettingsScaffold(

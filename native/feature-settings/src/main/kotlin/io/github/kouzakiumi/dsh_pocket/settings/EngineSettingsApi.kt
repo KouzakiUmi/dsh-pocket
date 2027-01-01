@@ -45,7 +45,7 @@ internal class EngineSettingsApi(
 
     fun retire() { retired.set(true) }
 
-    private fun live() = !retired.get() && current()
+    internal fun live() = !retired.get() && current()
 
     private suspend fun checkLive() {
         currentCoroutineContext().ensureActive()
@@ -108,7 +108,7 @@ internal class EngineSettingsApi(
 
     /** The Host's busy-send preference (`steer`, `queue`, or null when unset). */
     suspend fun busyEnter(): String? = serial.withLock {
-        val raw = describe(readCredentials = false).sections["ui-conversation"]?.get("busyEnter")?.value
+        val raw = describe(readCredentials = false, startup = true).sections["ui-conversation"]?.get("busyEnter")?.value
         (raw as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it == "steer" || it == "queue" }
     }
 

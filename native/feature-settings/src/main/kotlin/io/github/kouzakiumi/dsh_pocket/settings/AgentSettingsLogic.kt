@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaultsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
@@ -13,6 +14,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.CodexLaunchPatch
 import io.github.kouzakiumi.dsh_pocket.core.protocol.CodexLaunchSettings
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -158,6 +160,16 @@ internal class AgentSettingsController(
     private val io: CoroutineContext = Dispatchers.IO,
 ) {
     private val operations = AgentOperations(channel)
+    internal var pageCurrent: () -> Boolean = { true }
+    private fun live() = scope.isActive && pageCurrent()
+    private var retriedChoice = false
+
+    internal fun leavePage() {
+        pageCurrent = { false }
+        listGeneration++
+        limitsGeneration++
+    }
+
     private val mutableState = MutableStateFlow(AgentSettingsState())
     val state: StateFlow<AgentSettingsState> = mutableState.asStateFlow()
 
@@ -167,6 +179,7 @@ internal class AgentSettingsController(
     private var limitsGeneration = 0
     private var agySettingsGeneration = 0
     private var agyRequestedDetection: Int? = null
+    private var agyReadInterrupted = false
     private var agyCatalogGeneration = 0
 
     internal val defaultsStore: AgentChatDefaultsStore? get() = availability?.defaultsStore
@@ -196,7 +209,7 @@ internal class AgentSettingsController(
         loadLimits()
         val detected = state.first { !it.refreshing }
         val item = detected.backends.singleOrNull { it.id == id } ?: return null
-        if (!scope.isActive || listGeneration != 1 || !detected.owns(item, 1) || detected.detail != id ||
+        if (!live() || retriedChoice || listGeneration != 1 || !detected.owns(item, 1) || detected.detail != id ||
             detected.authentication != null || detected.maintenance != null || detected.toggling != null ||
             detected.saving != null || !item.installed || item.unchecked || item.detectionTimedOut ||
             availability != null && detected.disabled == null || detected.disabled?.contains(id) == true) return null
@@ -318,9 +331,22 @@ internal class AgentSettingsController(
         }
         scope.launch {
             try {
-                val snapshot = operations.list(lang, refresh, only = only)
+                var attempted = false
+                val snapshot = readWhenReady({ live() && generation == listGeneration }) {
+                    // A recovered list may populate the page, but must never auto-select a backend.
+                    if (attempted && checkAvailability) retriedChoice = true
+                    attempted = true
+                    try {
+                        Result.success(operations.list(lang, refresh, only = only))
+                    } catch (failure: DshTransportException) {
+                        // AgentSocketChannel also reports a full CLI probe timeout without a cause.
+                        // Do not launch another full probe for that ambiguous failure.
+                        if (failure.cause != null) throw failure
+                        Result.failure(failure)
+                    }
+                }.getOrThrow()
                 val disabled = if (checkAvailability && availability != null) withContext(io) { availability.read() } else null
-                if (generation != listGeneration) return@launch
+                if (!live() || generation != listGeneration) return@launch
                 mutableState.update {
                     it.copy(
                         phase = AgentSettingsPhase.Ready,
@@ -334,8 +360,9 @@ internal class AgentSettingsController(
                         loadError = null,
                     )
                 }
-            } catch (error: DshException) {
-                if (generation != listGeneration) return@launch
+            } catch (error: Exception) {
+                if (error !is DshException && error !is java.io.IOException) throw error
+                if (!live() || generation != listGeneration) return@launch
                 mutableState.update {
                     val unsupported = error is DshRemoteException && error.code == "agent-backends/unsupported"
                     it.copy(
@@ -357,8 +384,14 @@ internal class AgentSettingsController(
         if (mutableState.value.saving != null) return
         val generation = ++limitsGeneration
         scope.launch {
-            val limits = readLimits()
-            if (generation == limitsGeneration) mutableState.update { it.copy(limits = limits) }
+            val limits = try {
+                readWhenReady({ live() && generation == limitsGeneration }) { operations.settings() }
+            } catch (_: java.io.IOException) {
+                null
+            } catch (_: DshException) {
+                null
+            }
+            if (live() && generation == limitsGeneration) mutableState.update { it.copy(limits = limits) }
         }
     }
 
@@ -371,10 +404,13 @@ internal class AgentSettingsController(
 
     private fun loadDisabled() {
         val store = availability ?: return
+        val owner = pageCurrent
         if (mutableState.value.toggling != null) return
         scope.launch {
             val disabled = withContext(io) { store.read() }
-            if (mutableState.value.toggling == null) mutableState.update { it.copy(disabled = disabled) }
+            if (live() && owner === pageCurrent && mutableState.value.toggling == null) {
+                mutableState.update { it.copy(disabled = disabled) }
+            }
         }
     }
 
@@ -525,32 +561,44 @@ internal class AgentSettingsController(
         return live
     }
 
+    internal fun leaveAgyDetail() {
+        if (state.value.agySettingsLoading || state.value.agyCatalogLoading) {
+            agyReadInterrupted = true
+            agySettingsGeneration++
+            agyCatalogGeneration++
+        }
+    }
+
     internal fun needsAgyLoad(detection: Int): Boolean {
         val current = state.value
-        return !current.agySettingsSaving && current.agyLoadedDetection != detection &&
-            (agyRequestedDetection != detection || (!current.agySettingsLoading && !current.agyCatalogLoading))
+        return !current.agySettingsSaving && (agyReadInterrupted || current.agyLoadedDetection != detection &&
+            (agyRequestedDetection != detection || (!current.agySettingsLoading && !current.agyCatalogLoading)))
     }
 
     /** Loads AGY CLI settings and available model catalog without blocking the detail screen. */
-    fun loadAgyConfig(reloadCatalog: Boolean = false, detection: Int? = null) {
+    fun loadAgyConfig(
+        reloadCatalog: Boolean = false, detection: Int? = null, current: () -> Boolean = { true },
+    ) {
         if (mutableState.value.agySettingsSaving) return
         val target = detection ?: mutableState.value.detection
-        val superseding = agyRequestedDetection != null && agyRequestedDetection != target
+        val superseding = agyReadInterrupted || agyRequestedDetection != null && agyRequestedDetection != target
+        agyReadInterrupted = false
         agyRequestedDetection = target
         val settingsGen = ++agySettingsGeneration
+        fun settingsCurrent() = live() && current() && settingsGen == agySettingsGeneration
         mutableState.update { it.copy(agySettingsLoading = true, agySettingsFailed = false,
             agySettingsUnsupported = false) }
         scope.launch {
             try {
-                val loaded = operations.agySettings()
-                if (settingsGen == agySettingsGeneration) {
+                val loaded = readWhenReady(::settingsCurrent) { operations.agySettings() }
+                if (settingsCurrent()) {
                     mutableState.update { it.copy(agySettings = loaded, agySettingsLoading = false,
                         agySettingsFailed = false, agyLoadedDetection = target) }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: DshRemoteException) {
-                if (settingsGen == agySettingsGeneration) {
+                if (settingsCurrent()) {
                     val unsupported = error.code in setOf("agent-backends/unknown-op", "agent-backends/unsupported")
                     if (unsupported) agyCatalogGeneration++
                     mutableState.update { it.copy(
@@ -564,7 +612,7 @@ internal class AgentSettingsController(
                     ) }
                 }
             } catch (_: Exception) {
-                if (settingsGen == agySettingsGeneration) {
+                if (settingsCurrent()) {
                     mutableState.update { it.copy(agySettingsLoading = false, agySettingsFailed = true) }
                 }
             }
@@ -573,11 +621,14 @@ internal class AgentSettingsController(
         val refresh = reloadCatalog || superseding
         if (refresh || (mutableState.value.agyCatalog == null && !mutableState.value.agyCatalogLoading)) {
             val catalogGen = ++agyCatalogGeneration
+            fun catalogCurrent() = live() && current() && catalogGen == agyCatalogGeneration
             mutableState.update { it.copy(agyCatalogLoading = true, agyCatalogFailed = false) }
             scope.launch {
                 try {
-                    val catalog = operations.agyModels(refresh = refresh)
-                    if (catalogGen == agyCatalogGeneration) {
+                    val catalog = readWhenReady(::catalogCurrent) {
+                        operations.agyModels(refresh = refresh)
+                    }
+                    if (catalogCurrent()) {
                         mutableState.update {
                             if (it.agySettingsUnsupported) it.copy(agyCatalog = null, agyCatalogLoading = false)
                             else it.copy(agyCatalog = catalog, agyCatalogLoading = false,
@@ -587,7 +638,7 @@ internal class AgentSettingsController(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    if (catalogGen == agyCatalogGeneration) {
+                    if (catalogCurrent()) {
                         mutableState.update { it.copy(agyCatalogLoading = false, agyCatalogFailed = true) }
                     }
                 }

@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -27,6 +28,7 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 
 internal fun L10n.marketMetrics(row: MarketCounts?, liked: Boolean): String? {
     if (row == null || !row.hasCounts) return null
@@ -161,19 +163,21 @@ internal fun MarketDetails(
         readmeFailed = false
         scope.launch {
             try {
-                val text = loadReadme(entry)
-                if (currentEntryKey == targetKey) {
+                val text = readWhenReady({ isActive && currentEntryKey == targetKey }, optionalRoute = true) {
+                    loadReadme(entry)
+                }
+                if (isActive && currentEntryKey == targetKey) {
                     readmeText = text
                     readmeLoaded = true
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (currentEntryKey == targetKey) {
+                if (isActive && currentEntryKey == targetKey) {
                     readmeFailed = true
                 }
             } finally {
-                if (currentEntryKey == targetKey) {
+                if (isActive && currentEntryKey == targetKey) {
                     readmeLoading = false
                 }
             }

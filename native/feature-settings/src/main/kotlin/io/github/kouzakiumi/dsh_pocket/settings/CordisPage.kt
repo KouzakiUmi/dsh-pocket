@@ -21,6 +21,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 
 private class CordisVisit(val id: CordisId)
 
@@ -74,9 +75,9 @@ private fun CordisPageBody(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (source.live()) failed = true
+                if (isActive && source.live()) failed = true
             } finally {
-                loading = false
+                if (isActive && source.live()) loading = false
             }
         }
     }
@@ -114,13 +115,14 @@ private fun CordisPageBody(
     var titles by remember(visit) { mutableStateOf(emptyMap<String, String>()) }
     LaunchedEffect(visit) {
         // Session metadata is optional. Keep the plugin usable without it.
-        titles = try {
-            client.titles()
+        val loaded = try {
+            client.titles { selection === visit }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             emptyMap()
         }
+        if (isActive && selection === visit && source.live()) titles = loaded
     }
     fun active() = selection === visit && web == null && !loading && source.live() && plugin in rows
     key(visit) {
@@ -232,7 +234,7 @@ private fun CordisIslandSeat(
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            seat = null
+            if (isActive && owner()) seat = null
         }
     }
     val spec = seat ?: return

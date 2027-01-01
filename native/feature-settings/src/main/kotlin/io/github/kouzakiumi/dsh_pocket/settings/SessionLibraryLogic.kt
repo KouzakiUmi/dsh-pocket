@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
@@ -230,7 +231,7 @@ internal class SessionLibraryController(
         _state.update { it.copy(loading = true, error = null) }
         loadJob = scope.launch {
             try {
-                val items = gateway.listSessions()
+                val items = readWhenReady({ !cancelled && gen == loadGeneration }) { gateway.listSessions() }
                 if (cancelled || gen != loadGeneration) return@launch
                 _state.update { it.copy(sessions = items, loading = false, error = null) }
             } catch (c: CancellationException) {
@@ -265,7 +266,11 @@ internal class SessionLibraryController(
         _state.update { it.copy(contentSearchStatus = SessionContentSearchStatus.Searching) }
         searchJob = scope.launch {
             try {
-                val page = withTimeoutOrNull(20_000) { gateway.continueSearch(state.query.trim(), seen) }
+                val page = withTimeoutOrNull(20_000) {
+                    readWhenReady({ !cancelled && gen == searchGeneration }, optionalRoute = true) {
+                        gateway.continueSearch(state.query.trim(), seen)
+                    }
+                }
                     ?: error("Search timed out")
                 if (cancelled || searchGeneration != gen) return@launch
                 val hits = (state.contentHits + page.items).distinctBy { it.sessionId }
@@ -318,7 +323,9 @@ internal class SessionLibraryController(
             if (searchDebounceMs > 0L) delay(searchDebounceMs)
             if (cancelled || gen != searchGeneration) return@launch
             try {
-                val page = withTimeoutOrNull(20_000) { gateway.searchSessionsPage(trimmed) }
+                val page = withTimeoutOrNull(20_000) {
+                    readWhenReady({ !cancelled && gen == searchGeneration }, optionalRoute = true) { gateway.searchSessionsPage(trimmed) }
+                }
                     ?: error("Session search timed out")
                 if (cancelled || gen != searchGeneration) return@launch
                 _state.update {

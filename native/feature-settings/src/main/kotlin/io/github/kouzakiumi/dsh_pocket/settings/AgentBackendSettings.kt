@@ -175,6 +175,10 @@ internal fun AgentBackendSettings(
     var manual by remember(controller, id, state.detection) { mutableStateOf(false) }
     val defaultsStore = controller.defaultsStore
     val scope = rememberCoroutineScope()
+    fun detailCurrent() = scope.isActive && active() && controller.state.value.detail == id
+    DisposableEffect(controller, id) {
+        onDispose { if (id == "acp:agy") controller.leaveAgyDetail() }
+    }
     val route = channel?.route ?: backend.modelRoute()
     val latestRoute by rememberUpdatedState(route)
     val verifiedRoute = route != AgentModelRoute.Unknown && (channel == null || channel.check == ChannelCheck.Verified)
@@ -208,7 +212,7 @@ internal fun AgentBackendSettings(
             val revision = defaultsRevision
             val read = defaultsStore.load(id, route)
             ensureActive()
-            if (revision == defaultsRevision && !defaultsSaving) displayDefaults(read)
+            if (detailCurrent() && revision == defaultsRevision && !defaultsSaving) displayDefaults(read)
         }
     }
     LaunchedEffect(route, verifiedRoute) {
@@ -218,7 +222,8 @@ internal fun AgentBackendSettings(
         if (verified && id == "acp:agy" && !pairingSignInMissing && state.detection > 0 &&
             controller.needsAgyLoad(state.detection)
         ) {
-            controller.loadAgyConfig(reloadCatalog = state.agyCatalogFailed, detection = state.detection)
+            controller.loadAgyConfig(reloadCatalog = state.agyCatalogFailed, detection = state.detection,
+                current = ::detailCurrent)
         }
     }
     val catalog = state.agyCatalog.takeIf { verifiedRoute && !state.agyCatalogFailed && !state.agyCatalogLoading }
@@ -331,7 +336,7 @@ internal fun AgentBackendSettings(
             loading = state.agyCatalogLoading,
             loadFailed = state.agyCatalogFailed,
             refreshLabel = s.commonRetry,
-            onRefresh = { if (owns()) controller.loadAgyConfig(reloadCatalog = true) },
+            onRefresh = { if (owns()) controller.loadAgyConfig(reloadCatalog = true, current = ::detailCurrent) },
             onPick = { picked ->
                 agyPicker = null
                 val latest = controller.state.value
@@ -535,7 +540,7 @@ internal fun AgentBackendSettings(
                 onDefault = { if (owns() && ownsRoute()) defaultsPicker = "pair" },
                 onRole = { if (owns()) agyPicker = it },
                 onCredits = { if (owns()) controller.saveAgySettings(useG1Credits = it) },
-                onReload = { if (owns()) controller.loadAgyConfig(reloadCatalog = true) },
+                onReload = { if (owns()) controller.loadAgyConfig(reloadCatalog = true, current = ::detailCurrent) },
             )
         }
         if (verified && id == "acp:pi") item {
