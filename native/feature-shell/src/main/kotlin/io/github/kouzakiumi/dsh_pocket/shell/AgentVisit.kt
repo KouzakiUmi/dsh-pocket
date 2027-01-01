@@ -21,11 +21,14 @@ internal data class SelectedBackend(
         !row.installed || chooseAfterLogin)
 }
 
-internal class EnginePickerRequest(private val emptyEditor: (() -> Boolean)? = null) {
+internal class EnginePickerRequest(
+    private val createNewChat: Boolean = true,
+    private val isCurrent: (() -> Boolean)? = null,
+) {
     fun resolve(destination: Any): Any? {
-        if (emptyEditor == null) return destination
-        if (!emptyEditor()) return null
-        return if (destination is SelectedBackend && !destination.needsPage)
+        if (isCurrent == null) return destination
+        if (!isCurrent()) return null
+        return if (createNewChat && destination is SelectedBackend && !destination.needsPage)
             destination.copy(newChat = true) else destination
     }
 }

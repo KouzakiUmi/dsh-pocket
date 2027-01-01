@@ -2345,7 +2345,9 @@ private fun ChatListContent(
                                     hive = { HiveHeaderButton(model, null, strings) { memberBack?.invoke() ?: visit(RoomsRoute(it)) } },
                                     onAgents = {
                                         if (model.chatView === view && !draft.busy) {
-                                            picker = EnginePickerRequest { model.newChat === draft && model.selection == null && !draft.busy }
+                                            picker = EnginePickerRequest(createNewChat = false) {
+                                                model.newChat === draft && model.selection == null && !draft.busy
+                                            }
                                         }
                                     },
                                     workspaceTitle = newChatWorkspace(shell.workspaceId, model.defaultCwd,
