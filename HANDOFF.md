@@ -1,5 +1,16 @@
 # DSH Pocket · 当前交接
 
+## 2027-01-02 · 2.3.51+1 发布准备与本轮 4 项修复合入本地 main（待推送与 CI 验证）
+
+在 `82768ae3ce` 之上完成并合并 4 个 Worker 任务，本地 `main` HEAD 为 `5fb4ff8e57`（origin/main 仍为 `52092e9627`，即 `v2.3.50+101012150` 发布提交）；本轮未推送、未发布、未安装，全部 Kotlin/Android/Flutter/Dart 编译与测试均**待 CI 验证**。
+
+- **AGY orchestrator opaque ID 统一识别**（`task_6155c599075c`，3 user / 20 assistant，合并 `048ec2cf4d` / 分支 `e8b45ee4d9`，5 文件 +204/-9）：`AgentController` 新增 `knownPair(id, caps)` 与 `catalogPair(id, setting)`，统一复用 `isAgyOrchestrator(id, label)` 从当前/已保存模型列表与 AGY catalog 识别 orchestrator，覆盖 ACP 返回通用 label 但 catalog 中带 orchestrator label 的 opaque ID；配对模型不再单独恢复旧 effort；`AgentChatDefaultsStore` 的 `agyOrchestratorChoices` 改用 `isAgyOrchestrator`，`picks()` 补读 `models`。回归：`AgentControllerTest`、`AgentChatDefaultsStoreTest`、`AgentSettingsLogicTest`。
+- **picker 新会话语义与 NativeConversations 首读重试**（`task_2129590faec7`，2 user / 30 assistant，合并 `5441f8e9e5` / 分支 `9d367d3333`，7 文件 +167/-34）：`AgentRouteEntry.enter` 改以显式 `newChat` 授权（仅空编辑器 Change 传入的 `stillEmpty` 回调仍为空时触发），普通 picker 选择只切换当前引擎不新建；`SelectedBackend.newChat`、`EnginePickerRequest` 与 `ChatEngineChoice` 防止重复点选撤销或误建；`NativeConversations` 抽屉可见性按 `pageCurrent()` 门控，新增 `initialDrawerLive` 使首读 `live()` 共享同一 `HostRead` 预算（`list()` 保持共享异步探测，不叠加第二份预算）。回归：`AgentInitialSessionTest`、`ChatHomeShellModelTest`、`ChatHostModelTest`。
+- **剩余设置页与 shell 页面首读重试**（`task_e296da0a342a`，2 user / 48 assistant，合并 `bfb9fcc673` / 分支 `f85e424524`，22 文件 +452/-97）：`AgentSettingsLogic` 增加 `pageCurrent`/`leavePage` 与 `leaveAgyDetail`，对 `list`、`settings`、`agySettings`、`agyModels` 使用 `readWhenReady` 并校验页面仍当前；`Cordis`、`PluginMarket`、`MarketDetails`、`ChannelSettings`、`DevicesPage`、`EngineSettings`、`ProviderSettings`、`SessionLibrary`、`WorkspaceBrowser`、`ShareScreen`、`BotPage` 等首读统一接入重试/离开页面后丢弃结果。新增 `PageReadRetryTest.kt`、`ShellPageReadRetryTest.kt` 并扩展 `CordisTest`、`EngineSettingsLogicTest`、`SessionLibraryLogicTest`。
+- **2.3.51+1 发布准备**（`task_b57ef2f21c25`，4 user / 18 assistant，合并 `5fb4ff8e57` / 分支 `cb2f340356`，3 文件 +46/-34）：`app/pubspec.yaml` 与 `app/lib/state/app_info.dart` 升至 `2.3.51+1`；`RELEASE_NOTES.md` 重写为约 50 行，第一行严格为 `# DSH Pocket 2.3.51+1 `（保留 CI 校验所需的末尾空格），覆盖 P2-28 A/B、插件页 P1、Pi RPC 运行时与模型、6 项修复 C/A/D/B、本轮首读重试与 picker/AGY 修复、已知限制与升级注意，全文不含「开发中」「未发布」。合并时合并工具曾把相同 3 个文件副本写入主仓库未提交区，核对与分支提交内容一致后还原主仓库副本并重试合并成功。
+- **轻量检查与边界**：`python -I app/tool/l10n_merge.py --check` 通过（122 parts, 9279 keys）；`git diff --check` 仅报 `RELEASE_NOTES.md:1` 的 CI 必需尾随空格；主仓库 `git status --short` 仅保留未跟踪 `.codex-attachments/`。手机未运行任何 Gradle/Android/Flutter/Dart 构建、单测、设备测试、全量静态分析或 APK 构建。
+- **后续**：推送 `origin/main` 触发 CI（verify/settings-ui/native-package/android-tests/build/sign/release/sidecar），核对发布资产 `dsh-pocket-2.3.51-arm64.apk`、`metadata-v2.3.51+101012150`、`delta-v2.3.51+101012150` 与 tag `v2.3.51+1`；长期未完项继续跟踪 Pi 新会话 400、ACP 图片回放、旧会话恢复与真机复核。
+
 ## 2027-01-02 · 6 项问题（思维翻译 / AGY orchestrator / 会话切换 / 切换 Agent / 当前目录新建 / 启动等待与首读重试）修复合入本地 main（待 CI 验证）
 
 在 `9fb0fa36c4` 之上完成并合并 4 个 Worker 任务（C/A/D/B），全部改动已进入本地 `main`（HEAD `82768ae3ce`），未推送、未发布、未安装，版本号未改；本轮 B/D 的 worktree 与分支已由 Pirten 自动清理，历史残留 worktree/分支未动。
