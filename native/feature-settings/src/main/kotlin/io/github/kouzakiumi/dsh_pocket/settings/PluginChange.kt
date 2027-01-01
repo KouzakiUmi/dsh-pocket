@@ -42,8 +42,9 @@ internal data class PluginChange(
 
     suspend fun apply(
         gateway: CarrierPluginSettingsGateway, approved: List<String>, requestId: String,
-        installing: (String) -> Unit = {}, integrity: suspend (String, String) -> String? = ::npmIntegrity,
+        installing: (String) -> Unit = {},
         onStage: (PluginChangeStage) -> Unit = {},
+        integrity: suspend (String, String) -> String? = ::npmIntegrity,
     ): PluginOperationResult {
         check(allowed && gateway.canInstall())
         // Public npm metadata, checked before an update removes anything. pnpm verifies its own download.

@@ -1,5 +1,14 @@
 # Agent 与 Go 插件体验跟踪
 
+## 2027-01-01 · 修复 Run 53107649267 的两处测试失败（本地 main，待推送与 CI 验证）
+
+- [Run 53107649267](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53107649267)（head `516ee47e8`）：`build`、`settings-ui (smoke)`、`settings-ui (platform)`、`settings-ui (chat)`、`:feature-shell:connectedDebugAndroidTest`、`:core-platform:checkL10n` 以及 `:feature-settings:connectedDebugAndroidTest` 的 244/245 项通过；`verify` 与 `settings-ui (settings)` 失败，`sign`/`release`/`sidecar` 跳过，当前最新发布仍为 `v2.3.49+101010838`。
+- 根因与修复：
+  1. `PluginChange.kt` 将 `onStage` 移到 `integrity` 之前，保持 `integrity` 位于末尾以兼容 `PluginSettingsLogicTest.kt:196-200` 的尾随 lambda 调用（修复 `:feature-settings:compileDebugUnitTestKotlin` 失败）。
+  2. `PluginSettingsTest.kt:215` 为模拟 bundle 补上 `"installed": true`，匹配插件 P1 新增的 `installedPluginCount()` 语义（修复 `capabilityRowsSurviveRecyclingButOpeningAPageRechecksTheLogin` 期待 `Installed 1` 失败；`enabled` 仍为 `false`，路径与 6 项断言不变）。
+  3. 同步修正 `MarketEngagementTest.kt:262` scoped npm 包 README URL 断言为 `https://registry.npmjs.org/@scope%2Fdemo`（匹配 OkHttp `HttpUrl.Builder.addPathSegment` 保留 `@` 并编码 `/` 为 `%2F`）。
+- 手机只做轻量检查，未运行任何 Gradle/Flutter/Dart 构建或测试。已提交本地 `main`，待用户确认后推送 `origin/main` 重跑 `2.3.50+1` CI。
+
 ## 2027-01-01 · 2.3.50+1 推送交接（P2-27 / P2-29 与批次 1–3，待 CI 验证）
 
 - 在 `6647bcf15`（Batch 1：14 项 P1/P2）与 `f429d4b9d`（Batch 2：P1-13/14、P2-30 与插件 P1）之上，完成 Batch 3：

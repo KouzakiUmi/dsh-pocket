@@ -259,7 +259,7 @@ class MarketEngagementTest {
         )
         assertEquals("https://registry.npmjs.org/demo-plugin", marketReadmeUrl(npm))
         assertEquals(
-            "https://registry.npmjs.org/%40scope%2Fdemo",
+            "https://registry.npmjs.org/@scope%2Fdemo",
             marketReadmeUrl(npm.copy(name = "@scope/demo", target = MarketTarget("1.0.0", "@scope/demo@1.0.0"))),
         )
         assertEquals(

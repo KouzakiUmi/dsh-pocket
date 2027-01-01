@@ -1,5 +1,16 @@
 # DSH Pocket · 当前交接
 
+## 2027-01-01 · 修复 Run 53107649267 的两处测试失败（本地 main，待推送与 CI 验证）
+
+[Run 53107649267](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53107649267)（`516ee47e8`）中 `build`、`settings-ui (smoke)`、`settings-ui (platform)`、`settings-ui (chat)`、`:core-platform:checkL10n` 与 `:feature-shell:connectedDebugAndroidTest` 通过，`settings-ui (settings)` 244/245 通过；因 `verify` 与 `settings-ui (settings)` 各有 1 处失败，`sign`/`release`/`sidecar` 跳过，最新发布仍为 `v2.3.49+101010838`。
+
+已在本地 `main` 完成修复（未推送、未改版本号 `2.3.50+1`）：
+- `PluginChange.kt`：将 `PluginChange.apply` 的 `onStage` 移到 `integrity` 之前，修复 `PluginSettingsLogicTest.kt:196-200` 尾随 lambda 编译失败（`PluginChangeDialog` 与 `MarketEngagementTest` 均使用具名参数）。
+- `PluginSettingsTest.kt`：第 215 行模拟 bundle 补充 `"installed": true`，匹配插件 P1 的 `installedPluginCount()` 口径（保留 `enabled = false` 与全部断言）。
+- `MarketEngagementTest.kt`：第 262 行 scoped 包 URL 断言修正为 `https://registry.npmjs.org/@scope%2Fdemo`，对齐 OkHttp `addPathSegment` 编码行为。
+
+手机只做轻量检查，未运行任何 Gradle/Flutter/Dart 构建或测试；全部验证与 `2.3.50+1` 发布均**待推送后 CI 验证**。
+
 ## 2027-01-01 · 2.3.50+1 推送交接（待 CI 验证）
 
 按用户指示（「继续，然后推送」），在 `6647bcf15`（Batch 1）与 `f429d4b9d`（Batch 2）之上合入 Batch 3（P2-27、P2-29）并完成 `2.3.50+1` 版本与发布说明更新，推送 `origin/main` 触发 CI 与发布：

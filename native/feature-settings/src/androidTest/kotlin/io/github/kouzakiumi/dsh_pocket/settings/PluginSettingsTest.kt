@@ -213,7 +213,9 @@ class PluginSettingsTest {
             override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
                 check(endpoint == "pluginManager/listBundles")
                 val count = reads.incrementAndGet()
-                return DshRpcResult.Ok(JsonArray((1..count).map { JsonObject(mapOf("name" to JsonPrimitive("p$it"))) }))
+                return DshRpcResult.Ok(JsonArray((1..count).map {
+                    JsonObject(mapOf("name" to JsonPrimitive("p$it"), "installed" to JsonPrimitive(true)))
+                }))
             }
         }
         val page = PluginHostPage(PresetOwnerKey(carrier), "test", false, "gone")
