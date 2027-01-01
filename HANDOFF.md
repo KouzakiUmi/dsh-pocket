@@ -1,5 +1,16 @@
 # DSH Pocket · 当前交接
 
+## 2027-01-01 · 2.3.50+1 推送交接（待 CI 验证）
+
+按用户指示（「继续，然后推送」），在 `6647bcf15`（Batch 1）与 `f429d4b9d`（Batch 2）之上合入 Batch 3（P2-27、P2-29）并完成 `2.3.50+1` 版本与发布说明更新，推送 `origin/main` 触发 CI 与发布：
+
+- **P2-29 插件安装阶段与按需 README**：`PluginChange.kt` 新增 `PluginChangeStage` 与 `pluginChangeStageMessage` 展示五阶段进度；`MarketCatalog.kt` 新增 `isSafeMarketUrl`、`sanitizeMarketMarkdown`、`marketReadmeUrl`、`extractMarketReadme`、`loadMarketReadme`（复用匿名 `marketHttp`，不带凭据且不跟随重定向）；`MarketDetails.kt` 改用 `ChatMarkdown` 渲染简介与按需 README，并增加安全主页入口与失败重试。回归：`MarketEngagementTest`、`MarketEngagementComposeTest`。
+- **P2-27 独立 Agent 默认后端**：`AgentModeDefaults.kt` 新增按主机 `agent_default_backend.<hostKey>` 读写；`AgentRoute.kt` 新增 `connectedDefaultBackend` 并仅在非蜂群且 `AgentConnection.Connected` 时保存；`AgentScreen.kt` 透传 `defaultBackendId`；`AgentListPage.kt` 通过 `prioritizeDefaultBackend` 置顶并标注 `commonDefault`（不自动建会话）。回归：`AgentInitialSessionTest`、`AgentListPageTest`。
+- **版本与发布说明**：`app/pubspec.yaml`、`app/lib/state/app_info.dart` 升至 `2.3.50+1`，`RELEASE_NOTES.md` 覆盖自 `v2.3.49+101010838` 以来的全部批次变更（含已知限制与升级注意）。
+- **保留未完项**：P2-28（工作树全局管理/清理跟踪/执行主机占位工作区选择器）、Pi 400、ACP 图片回放及真机复核继续在体验跟踪中跟进。
+
+手机只做轻量检查，未运行任何 Gradle/Flutter/Dart 构建或测试。推送后全部编译、单测、设备测试、签名与 Release 均**CI 运行中 / 待 CI 验证**。
+
 ## 2027-01-01 · P1-13 / P1-14 / P2-30 与插件 P1（本地 main，待 CI 验证）
 
 在 `6647bcf15` 之上继续合入本地 `main`（未推送、未发布、未改版本号）：

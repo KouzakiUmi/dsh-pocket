@@ -1,5 +1,13 @@
 # Agent 与 Go 插件体验跟踪
 
+## 2027-01-01 · 2.3.50+1 推送交接（P2-27 / P2-29 与批次 1–3，待 CI 验证）
+
+- 在 `6647bcf15`（Batch 1：14 项 P1/P2）与 `f429d4b9d`（Batch 2：P1-13/14、P2-30 与插件 P1）之上，完成 Batch 3：
+  - P2-27：`AgentModeDefaults` 按主机保存 `agent_default_backend.<hostKey>`，`AgentRoute` 仅在非蜂群且 `AgentConnection.Connected` 时持久化，`AgentListPage` 置顶并标注 `commonDefault`。回归：`AgentInitialSessionTest`、`AgentListPageTest`。
+  - P2-29：`PluginChange` 新增 `PluginChangeStage` 阶段回调与 `pluginChangeStageMessage`；`MarketCatalog` / `MarketDetails` 支持 `ChatMarkdown` 简介渲染、主页安全外链与按需匿名 npm README 读取（拒绝 `git+`/非 HTTPS、屏蔽 `![`、处理空哨兵与代理对截断、失败可重试）。回归：`MarketEngagementTest`、`MarketEngagementComposeTest`。
+- 已更新 `app/pubspec.yaml`、`app/lib/state/app_info.dart` 至 `2.3.50+1` 并重写 `RELEASE_NOTES.md`，按用户授权推送 `origin/main` 触发 CI 与发布。
+- 未解决项继续保留跟踪：P2-28（工作树全局管理/清理跟踪/执行主机占位工作区选择器）、Pi 新会话 400、ACP 图片回放、真实账号与设备复核。手机只做轻量检查，全部构建、测试、签名与发布**待 CI 验证**。
+
 ## 2027-01-01 · 本地 main 续修 P1-13 / P1-14 / P2-30 与插件 P1（待 CI 验证）
 
 - P1-13：`ShellSaveRetry` / `ShellModel.retrySave()` / `ShellSaveErrorBanner` 接入 6 处设置保存错误提示，`AgentBackendSettings` 默认值读取失败支持点击重试。回归：`ChatHostModelTest`、`AppearanceSettingsTest`。
