@@ -61,12 +61,14 @@ class NativeChatDeviceTest {
     private annotation class QueueComposeEffects
 
     private lateinit var compose: AndroidComposeTestRule<ActivityScenarioRule<NativeMainActivity>, NativeMainActivity>
+    private var queuedEffects = false
 
     @OptIn(ExperimentalTestApi::class)
     @get:Rule val composeRule = TestRule { base, description ->
         // Select before activity launch. Unconfined effects can resume on an IO worker
         // and apply the Agent list's window insets there during the engine switch.
-        compose = if (description.getAnnotation(QueueComposeEffects::class.java) != null) {
+        queuedEffects = description.getAnnotation(QueueComposeEffects::class.java) != null
+        compose = if (queuedEffects) {
             createAndroidComposeRule<NativeMainActivity>(effectContext = StandardTestDispatcher())
         } else {
             createAndroidComposeRule<NativeMainActivity>()
@@ -187,10 +189,34 @@ class NativeChatDeviceTest {
         val addresses = LinkedBlockingQueue<JSONObject>()
     }
 
+    private fun scrollAndClick(tag: String, requireEnabled: Boolean = false) {
+        val target = if (requireEnabled) enabledNode(tag) else node(tag)
+        if (!queuedEffects) {
+            target.performScrollTo().performClick()
+            return
+        }
+        // ui-test 1.9.4 performScrollTo loops until the bounds move. ScrollBy can
+        // just enqueue work on StandardTestDispatcher, invisible to Espresso's
+        // idle check. Return to waitUntil after each request so it pumps a frame.
+        val container = target.onAncestors().filter(hasScrollAction()).onFirst()
+        compose.waitUntil("scroll $tag into view", 10_000) {
+            val viewport = container.fetchSemanticsNode().boundsInRoot
+            val item = target.fetchSemanticsNode()
+            val top = item.positionInRoot.y
+            val dy = verticalScrollDelta(top, top + item.size.height, viewport.top, viewport.bottom)
+            if (dy == 0f) return@waitUntil target.isDisplayed()
+            container.performSemanticsAction(SemanticsActions.ScrollBy) { scroll ->
+                check(scroll(0f, dy)) { "ScrollBy rejected for $tag" }
+            }
+            false
+        }
+        target.assertIsDisplayed().performClick()
+    }
+
     private fun signIn(port: Int) {
         node("engine-port").performTextInput(port.toString())
         node("engine-token").performTextInput("fixture")
-        node("engine-login").performScrollTo().performClick()
+        scrollAndClick("engine-login")
     }
 
     /** Opt-in only in the mock host on the isolated Android 11 parity runner. The
@@ -571,17 +597,17 @@ class NativeChatDeviceTest {
             }
             server.start(InetAddress.getByName("127.0.0.1"), 0)
             node("open-chats").performClick()
-            node("notice-Welcome").performScrollTo().performClick()
+            scrollAndClick("notice-Welcome")
             node("notice-Channels").assertExists()
             assertTrue(prefs.getBoolean("flutter.onboarding_welcome_seen", false))
             assertFalse(prefs.getBoolean("flutter.onboarding_official_channels_seen", false))
             compose.activityRule.scenario.recreate()
-            node("notice-Channels").performScrollTo().performClick()
+            scrollAndClick("notice-Channels")
             node("engine-port").assertExists()
             assertTrue(prefs.getBoolean("flutter.onboarding_official_channels_seen", false))
             exercise(server.port)
             openChatActions()
-            node("disconnect").performScrollTo().performClick()
+            scrollAndClick("disconnect")
             node("engine-token").assert(hasText("fixture").not())
             assertEquals(expectedConnections, follows.get())
             assertEquals(expectedConnections, events.get())
@@ -1743,8 +1769,8 @@ class NativeChatDeviceTest {
             withChatHost(0, agents = host) { port ->
                 signIn(port)
                 node("directory-ready").assertExists()
-                enabledNode("new-chat-engine").performScrollTo().performClick()
-                enabledNode("switcher-agent-codex").performScrollTo().performClick()
+                scrollAndClick("new-chat-engine", requireEnabled = true)
+                scrollAndClick("switcher-agent-codex", requireEnabled = true)
                 node("agent-list").assertExists()
                 node("open-session-list").performSemanticsAction(SemanticsActions.OnClick)
                 node("home-engine-codex").assertIsSelected()
@@ -3451,6 +3477,22 @@ private class WorkspaceCalls : AutoCloseable {
 
     @Synchronized override fun toString() =
         "consumed=$consumed remaining=$pending unusedReplies=$replies unusedRenameRejection=${heldRename != null}"
+}
+
+// Align the nearer edge. A row spanning the viewport must not oscillate between edges.
+private fun verticalScrollDelta(top: Float, bottom: Float, start: Float, end: Float): Float = when {
+    top < start && bottom < end -> maxOf(top - start, bottom - end)
+    top > start && bottom > end -> minOf(top - start, bottom - end)
+    else -> 0f
+}
+
+class SmokeScrollTest {
+    @Test fun scrollsOnlyUntilTheRowFitsOrCoversTheViewport() {
+        assertEquals(40f, verticalScrollDelta(120f, 150f, 10f, 110f), 0f)
+        assertEquals(-15f, verticalScrollDelta(-5f, 25f, 10f, 110f), 0f)
+        assertEquals(0f, verticalScrollDelta(80f, 110f, 10f, 110f), 0f)
+        assertEquals(0f, verticalScrollDelta(0f, 120f, 10f, 110f), 0f)
+    }
 }
 
 class WorkspaceCallsTest {
