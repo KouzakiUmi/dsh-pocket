@@ -120,7 +120,7 @@ class ReasoningTranslationTest {
         }
     }
 
-    @Test fun startupProbeRecoversOrStopsQuietly(): Unit = runBlocking {
+    @Test fun startupProbeRecoversOrStopsQuietly(): Unit = runBlocking(HostReadDelay {}) {
         var calls = 0
         val recovered = probe {
             when (++calls) {
@@ -133,8 +133,24 @@ class ReasoningTranslationTest {
         assertEquals(3, calls)
         calls = 0
         assertNull(probe { calls++; throw DshHttpException(504, "starting") }.limits())
-        assertEquals(3, calls)
+        assertEquals(5, calls)
         assertNull(probe { throw DshProtocolException("invalid envelope") }.limits())
+    }
+
+    @Test fun startupProbeAcceptsSuccessOnLastGatewayRetry(): Unit = runBlocking(HostReadDelay {}) {
+        var calls = 0
+        val recovered = probe {
+            if (++calls <= 4) throw DshHttpException(504, "starting")
+            DshRpcResult.Ok(buildJsonObject {})
+        }.limits()
+        assertEquals("bing", recovered?.provider)
+        assertEquals(5, calls)
+    }
+
+    @Test fun startupProbeStopsAfterTwoTransportRetries(): Unit = runBlocking(HostReadDelay {}) {
+        var calls = 0
+        assertNull(probe { calls++; throw DshTransportException("starting") }.limits())
+        assertEquals(3, calls)
     }
 
     @Test fun expiredProbeIsCancelledBeforeDispatch(): Unit = runBlocking {
