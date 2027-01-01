@@ -133,4 +133,18 @@ class WorkspaceBackupPageTest {
         assertEquals(1, calls.count { it.endsWith(".commit") })
         assertFalse(calls.any { it.endsWith(".abort") })
     }
+
+    @Test fun topBackButtonIsDisabledWhileRestoreIsBusyAndReenabledAfterFinish() {
+        show(true)
+        val back = compose.onNodeWithContentDescription(s.commonBack)
+        back.assertIsEnabled()
+        node("item-0").performScrollTo().performClick()
+        node("restore").performClick()
+        node("confirm").performClick()
+        compose.waitUntil(5_000) { calls.any { it.endsWith(".commit") } }
+        back.assertIsNotEnabled()
+        finish.complete(Unit)
+        compose.waitUntil(5_000) { updated == 1 }
+        back.assertIsEnabled()
+    }
 }

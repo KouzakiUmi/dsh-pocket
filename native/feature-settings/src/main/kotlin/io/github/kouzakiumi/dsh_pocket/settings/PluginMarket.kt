@@ -26,34 +26,52 @@ import kotlinx.coroutines.withContext
 private const val ACCEPTED = "plugin_market_disclaimer_accepted_v1"
 private const val COMMUNITY = "market.community.source"
 
+internal class PluginMarketUiState {
+    var source by mutableStateOf(MarketSource.Official)
+    var community by mutableStateOf(MarketSource.Pro)
+    var query by mutableStateOf("")
+    var officialFilter by mutableStateOf(MarketFilter())
+    var communityFilter by mutableStateOf(MarketFilter())
+    var catalogs by mutableStateOf<Map<MarketSource, List<MarketEntry>>>(emptyMap())
+
+    fun resolveDetail(name: String?, active: MarketSource): MarketEntry? {
+        if (name == null) return null
+        return catalogs[active]?.firstOrNull { it.name == name }
+            ?: catalogs.values.asSequence().flatten().firstOrNull { it.name == name }
+    }
+}
+
 @Composable
 internal fun PluginMarket(
     strings: L10n, state: PluginSettingsState, onBack: () -> Unit, reload: () -> Unit,
-    linked: String?, onInstalled: () -> Unit, commandOnly: Boolean = false, onSelect: (PluginChange) -> Unit,
+    linked: String?, onInstalled: () -> Unit, commandOnly: Boolean = false,
+    uiState: PluginMarketUiState = remember { PluginMarketUiState() },
+    onSelect: (PluginChange) -> Unit,
 ) = with(strings) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val prefs = remember(context) { FlutterSharedPrefsStore(context) }
     val scope = rememberCoroutineScope()
     var accepted by remember { mutableStateOf<Boolean?>(null) }
-    var source by remember { mutableStateOf(MarketSource.Official) }
-    var community by remember { mutableStateOf(MarketSource.Pro) }
+    val source = uiState.source
+    val community = uiState.community
     var refresh by remember { mutableIntStateOf(0) }
-    var query by remember { mutableStateOf("") }
-    var officialFilter by remember { mutableStateOf(MarketFilter()) }
-    var communityFilter by remember { mutableStateOf(MarketFilter()) }
+    val query = uiState.query
     val official = source == MarketSource.Official
-    val filter = if (official) officialFilter else communityFilter
-    var details by remember(source, refresh, linked) { mutableStateOf(linked) }
+    val filter = if (official) uiState.officialFilter else uiState.communityFilter
+    val activeSource = if (linked == null) source else community
+    val catalog = uiState.catalogs[activeSource]
+    var details by remember(linked) { mutableStateOf(linked) }
     var stats by remember { mutableStateOf(emptyMap<String, MarketCounts>()) }
     var choices by remember { mutableStateOf<Map<String, MarketChoice>?>(null) }
     val votes = remember(context) { MarketVotes(FlutterSecureSecretStore(context.applicationContext)) }
-    var catalog by remember(source, refresh) { mutableStateOf<List<MarketEntry>?>(null) }
-    var failed by remember(source, refresh) { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var failed by remember(activeSource) { mutableStateOf(false) }
+    var lastLocale by remember(linked) { mutableStateOf(locale.tag) }
     LaunchedEffect(prefs) {
         withContext(Dispatchers.IO) {
             if (runCatching { prefs.string(COMMUNITY) }.getOrNull() == MarketSource.Dshfind.key) {
-                community = MarketSource.Dshfind
+                uiState.community = MarketSource.Dshfind
             }
             accepted = runCatching { prefs.boolean(ACCEPTED) }.getOrNull() == true
         }
@@ -68,17 +86,26 @@ internal fun PluginMarket(
             onDismiss = if (linked == null) onInstalled else onBack,
         )
     }
-    LaunchedEffect(accepted, source, refresh, locale.tag) {
+    LaunchedEffect(accepted, activeSource, refresh, locale.tag) {
         if (accepted != true) return@LaunchedEffect
+        if (lastLocale != locale.tag) {
+            lastLocale = locale.tag
+            uiState.catalogs = emptyMap()
+        }
+        loading = true
+        failed = false
         try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             @Suppress("DEPRECATION")
             val version = "${info.versionName}+${info.versionCode}"
-            catalog = loadMarket(if (linked == null) source else community, locale.tag, version, linked)
+            val loaded = loadMarket(activeSource, locale.tag, version, linked)
+            uiState.catalogs = uiState.catalogs + (activeSource to loaded)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
             failed = true
+        } finally {
+            loading = false
         }
     }
     LaunchedEffect(accepted) {
@@ -106,7 +133,7 @@ internal fun PluginMarket(
             else -> entry.version
         }
     }
-    val detail = details?.let { name -> catalog?.firstOrNull { it.name == name } }
+    val detail = uiState.resolveDetail(details, activeSource)
     if (detail != null) {
         val name = detail.name
         val target = "plugin:$name"
@@ -132,22 +159,30 @@ internal fun PluginMarket(
             TextButton(enabled = accepted == true, onClick = { refresh++; reload() }) { Text(pluginsRefresh) }
         },
     ) {
-        if (accepted != true) return@DshSettingsScaffold
+        if (accepted == null) {
+            if (linked == null) item { PluginTabs(strings, market = true, onInstalled) }
+            item { DshSettingsRow(pluginsMarketLoading, trailing = { CircularProgressIndicator() }) }
+            return@DshSettingsScaffold
+        }
+        if (accepted == false) {
+            if (linked == null) item { PluginTabs(strings, market = true, onInstalled) }
+            return@DshSettingsScaffold
+        }
         if (linked == null) item { PluginTabs(strings, market = true, onInstalled) }
         if (linked == null) item {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(source == MarketSource.Official, { source = MarketSource.Official }, { Text(marketViewOfficial) })
-                    FilterChip(source != MarketSource.Official, { source = community }, { Text(marketViewCommunity) })
+                    FilterChip(source == MarketSource.Official, { uiState.source = MarketSource.Official }, { Text(marketViewOfficial) })
+                    FilterChip(source != MarketSource.Official, { uiState.source = uiState.community }, { Text(marketViewCommunity) })
                 }
                 if (!official) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (next in listOf(MarketSource.Pro, MarketSource.Dshfind)) {
                             FilterChip(source == next, {
                                 if (source != next) {
-                                    source = next
-                                    community = next
-                                    communityFilter = communityFilter.reset()
+                                    uiState.source = next
+                                    uiState.community = next
+                                    uiState.communityFilter = uiState.communityFilter.reset()
                                     scope.launch(Dispatchers.IO) { runCatching { prefs.putString(COMMUNITY, next.key) } }
                                 }
                             }, { Text(if (next == MarketSource.Pro) marketSourcePro else marketSourceDshfind) })
@@ -159,17 +194,23 @@ internal fun PluginMarket(
                     )
                 }
                 OutlinedTextField(
-                    value = query, onValueChange = { query = it }, singleLine = true,
+                    value = query, onValueChange = { uiState.query = it }, singleLine = true,
                     placeholder = { Text(pluginsSearch) }, modifier = Modifier.fillMaxWidth(),
                 )
                 MarketFilterRows(strings, results, filter, official) {
-                    if (official) officialFilter = it else communityFilter = it
+                    if (official) uiState.officialFilter = it else uiState.communityFilter = it
                 }
             }
         }
         if (state.error != null) item { PluginListRetry(strings, state.error, retry = reload) }
+        if (loading && catalog != null) item {
+            LinearProgressIndicator(Modifier.fillMaxWidth().testTag("market-refreshing"))
+        }
+        if (failed && catalog != null) item {
+            DshSettingsRow(pluginsMarketLoadFailed, value = commonRetry, onClick = { refresh++ })
+        }
         when {
-            failed -> item { DshSettingsRow(pluginsMarketLoadFailed, value = commonRetry, onClick = { refresh++ }) }
+            catalog == null && failed -> item { DshSettingsRow(pluginsMarketLoadFailed, value = commonRetry, onClick = { refresh++ }) }
             catalog == null -> item { DshSettingsRow(pluginsMarketLoading, trailing = { CircularProgressIndicator() }) }
             entries.isEmpty() -> item {
                 DshSettingsRow(if (linked == null) marketNoFilteredPlugins else marketLinkNotFound(linked))

@@ -90,6 +90,7 @@ fun DshSettingsScaffold(
     backModifier: Modifier = Modifier,
     listModifier: Modifier = Modifier,
     itemSpacing: Dp = DshSettingsMetrics.groupGap,
+    backEnabled: Boolean = true,
     content: LazyListScope.() -> Unit,
 ) {
     val surfaces = DshThemeTokens.surfaces
@@ -126,7 +127,7 @@ fun DshSettingsScaffold(
                     },
                     navigationIcon = {
                         if (onNavigateBack != null) {
-                            IconButton(onClick = onNavigateBack, modifier = backModifier) {
+                            IconButton(onClick = onNavigateBack, enabled = backEnabled, modifier = backModifier) {
                                 Icon(
                                     imageVector = DshIcons.ArrowBack,
                                     contentDescription = backContentDescription,

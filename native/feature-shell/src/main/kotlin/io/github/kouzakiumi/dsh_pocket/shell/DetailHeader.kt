@@ -78,7 +78,8 @@ internal fun DetailSegments(
             })
         }
     }
-    ChatDetailTabs(items, pager.currentPage,
+    val page = pager.currentPage.coerceIn(0, items.lastIndex.coerceAtLeast(0))
+    ChatDetailTabs(items, page,
         Modifier.testTag("detail-tabs").padding(horizontal = gutter, vertical = 4.dp),
-        position = pager.currentPage + pager.currentPageOffsetFraction, select = select)
+        position = page + pager.currentPageOffsetFraction, select = select)
 }

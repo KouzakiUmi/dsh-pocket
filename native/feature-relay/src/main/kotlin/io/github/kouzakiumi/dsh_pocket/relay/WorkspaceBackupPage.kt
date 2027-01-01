@@ -94,7 +94,7 @@ internal fun WorkspaceBackupContent(page: WorkspaceBackupActions, s: L10n, onBac
         Toast.makeText(context, s.stateLoading, Toast.LENGTH_SHORT).show()
     }
     DshSettingsScaffold(title = s.backupTitle, modifier = Modifier.testTag("backup-page"),
-        onNavigateBack = ::back, backContentDescription = s.commonBack) {
+        onNavigateBack = ::back, backContentDescription = s.commonBack, backEnabled = !page.busy) {
         item {
             Text(s.backupHint, Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

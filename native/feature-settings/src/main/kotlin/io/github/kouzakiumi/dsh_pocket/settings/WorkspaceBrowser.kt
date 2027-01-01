@@ -40,6 +40,8 @@ import kotlinx.coroutines.sync.withPermit
  * location lends it the same up action that handles Android Back. */
 class WorkspaceBrowserNavigation {
     internal var up: (() -> Unit)? = null
+    internal var canGoUp: (() -> Boolean)? = null
+    val hasInnerBack: Boolean get() = canGoUp?.invoke() == true
     fun back(close: () -> Unit) = (up ?: close).invoke()
 }
 
@@ -149,8 +151,13 @@ private fun BrowserForLogin(
         BackHandler(enabled = active) { up() }
         DisposableEffect(navigation, request, active) {
             val handler = if (active) ::up else null
+            val inner = if (active) ({ state.canGoUp(request, initialFile) }) else null
             navigation?.up = handler
-            onDispose { if (navigation?.up === handler) navigation?.up = null }
+            navigation?.canGoUp = inner
+            onDispose {
+                if (navigation?.up === handler) navigation?.up = null
+                if (navigation?.canGoUp === inner) navigation?.canGoUp = null
+            }
         }
 
         val reloads = remember(request) { Channel<Unit>(Channel.CONFLATED) }

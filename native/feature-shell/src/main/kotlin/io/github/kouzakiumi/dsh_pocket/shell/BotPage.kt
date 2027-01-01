@@ -64,6 +64,12 @@ internal class BotDraft {
 private enum class BotSheet { Bot, Room }
 private enum class BotScreen { Chat, Details, Record }
 
+internal fun botSessionWritable(
+    hasData: Boolean, hasInfo: Boolean, readOnly: String?, busy: Boolean, fatalProblem: String?, handshake: Boolean,
+): Boolean = hasData && hasInfo && readOnly == null && !busy && fatalProblem == null && handshake
+
+internal fun botThreadCanWrite(loaded: Boolean, writable: Boolean): Boolean = loaded && writable
+
 private class BotLogin(val carrier: DshCarrier) {
     override fun equals(other: Any?) = other is BotLogin && other.carrier === carrier
     override fun hashCode() = System.identityHashCode(carrier)
@@ -98,6 +104,7 @@ private fun BotSession(
     var revision by remember(client) { mutableIntStateOf(0) }
     var info by remember(client) { mutableStateOf<JsonObject?>(null) }
     var problem by remember(client) { mutableStateOf<String?>(null) }
+    var refreshError by remember(client) { mutableStateOf<String?>(null) }
     var actionError by remember(client) { mutableStateOf<String?>(null) }
     var busy by remember(client) { mutableStateOf(false) }
     var attempt by remember(client) { mutableIntStateOf(0) }
@@ -168,7 +175,7 @@ private fun BotSession(
         }
     }
     val readOnly = data?.textValue("readOnly") ?: info?.textValue("readOnly")
-    val writable = data != null && info != null && readOnly == null && !busy && problem == null && handshake
+    val writable = botSessionWritable(data != null, info != null, readOnly, busy, problem, handshake)
     fun leave() {
         if (webOpen) webOpen = false
         else if (sheet != null) sheet = null
@@ -198,12 +205,14 @@ private fun BotSession(
             sheet = null
             team = null
             drafts.clear()
+            refreshError = null
             actionError = null
         }
         info = hello
     }
     LaunchedEffect(client, attempt, locale, alerts) {
         problem = null
+        refreshError = null
         handshake = false
         connected = false
         try {
@@ -316,12 +325,13 @@ private fun BotSession(
                 }
                 revision++
                 problem = null
-            } catch (c: CancellationException) { throw c } catch (_: Exception) { problem = s.botsTeamLoadFailed }
+                refreshError = null
+            } catch (c: CancellationException) { throw c } catch (_: Exception) { refreshError = s.botsTeamLoadFailed }
         }
     }
     // Re-check the immutable destination and the full approval after the last user interaction.
     // The fresh state may belong to a newly created part even when the Bot id is unchanged.
-    fun perform(action: suspend (JsonObject) -> Unit) {
+    fun perform(failureMessage: String = s.stateSendFailed, action: suspend (JsonObject) -> Unit) {
         val expected = info ?: return
         if (!client.current() || !ownsVisit() || !writable || busy || problem != null) return
         busy = true
@@ -341,7 +351,7 @@ private fun BotSession(
                     attempt++
                 }
             } catch (c: CancellationException) { throw c } catch (_: Exception) {
-                if (active() && ownsVisit()) actionError = s.stateSendFailed
+                if (active() && ownsVisit()) actionError = failureMessage
             } finally { busy = false; refresh() }
         }
     }
@@ -358,7 +368,7 @@ private fun BotSession(
         if (data != null && modal != null && target == null) {
             fun close() { if (sheet == modal && !busy) { sheet = null; actionError = null } }
             fun create(payload: JsonObject) {
-                perform { fresh ->
+                perform(s.commonFailedTryAgain) { fresh ->
                     check(sheet == modal && selected == null)
                     val room = modal == BotSheet.Room
                     if (room) check(payload.ids("members").all {
@@ -395,10 +405,14 @@ private fun BotSession(
                 }
                 return@BotContent
             }
-            if (failure != null || actionError != null) {
+            if (failure != null || refreshError != null || actionError != null) {
                 Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(failure ?: actionError.orEmpty(), Modifier.weight(1f))
-                    TextButton({ actionError = null; if (failure != null) attempt++ else refresh() }) { Text(s.commonRetry) }
+                    Text(failure ?: refreshError ?: actionError.orEmpty(), Modifier.weight(1f))
+                    TextButton({
+                        actionError = null
+                        refreshError = null
+                        if (failure != null) attempt++ else refresh()
+                    }) { Text(s.commonRetry) }
                 }
             }
             if (data == null) {
@@ -423,14 +437,15 @@ private fun BotSession(
                 when (screen) {
                     BotScreen.Record -> BotRecord(client, checkNotNull(target.part), s) { onTarget() && screen == BotScreen.Record }
                     BotScreen.Details -> BotDetails(
-                        client, catalog, s, profile, hello, revision, writable, problem == null && handshake, ::perform,
+                        client, catalog, s, profile, hello, revision, writable, problem == null && handshake,
+                        { action -> perform(s.commonSaveFailed, action) },
                         current = { onTarget() && screen == BotScreen.Details }, refresh = ::refresh, open = ::open,
                         created = { created(it, false) }, deleted = { selected = null; stack.clear(); screen = BotScreen.Chat },
                         record = { if (onTarget()) screen = BotScreen.Record },
                         saveError = problem ?: actionError,
                     )
                     BotScreen.Chat -> BotThread(client, s, data, target, title,
-                        drafts.getOrPut(target) { BotDraft() }, writable, busy, ::perform,
+                        drafts.getOrPut(target) { BotDraft() }, writable, busy, { perform(action = it) },
                         feed = checkNotNull(feed), connected = connected, catalog = catalog, open = ::open,
                         current = { onTarget() && screen == BotScreen.Chat },
                         saveError = problem ?: actionError,
@@ -477,7 +492,7 @@ private fun BotThread(
             refresh++
         }
     }
-    val canWrite = loaded && !failed && writable
+    val canWrite = botThreadCanWrite(loaded, writable)
     val pending = address.pending(state)
     val item = checkNotNull(state.row(address))
     val mentions = remember(draft) { BotMentions(draft.field) }

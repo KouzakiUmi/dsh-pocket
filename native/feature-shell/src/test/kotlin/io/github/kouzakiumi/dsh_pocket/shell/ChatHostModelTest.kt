@@ -1340,4 +1340,22 @@ class ChatHostModelTest {
         val idleAttempt = Attempt("hi", emptyList())
         assertEquals(PromptMode.QUEUE, idleAttempt.modeForDispatch(null, running = false, defaultBusyMode = PromptMode.STEER))
     }
+
+    @Test fun remoteHostsRoutePreservesSettingsReturnFlagsAndDetailVisitTracksTabShifts() {
+        val plain = RemoteHostsPage()
+        assertNull(plain.focus)
+        assertFalse(plain.fromSettings)
+        assertFalse(plain.reopenRelay)
+        val scoped = RemoteHostsPage(focus = "sessionBackup", fromSettings = true, reopenRelay = true)
+        assertEquals("sessionBackup", scoped.focus)
+        assertTrue(scoped.fromSettings)
+        assertTrue(scoped.reopenRelay)
+
+        val visit = DetailVisit(null, DetailTab.Plugins, delegated = false)
+        val withoutJobs = visit.tabs(0, plugins = true)
+        assertEquals(DetailTab.Plugins, withoutJobs[visit.index(withoutJobs)])
+        val withJobs = visit.tabs(2, plugins = true)
+        assertTrue(visit.index(withJobs) > visit.index(withoutJobs))
+        assertEquals(DetailTab.Plugins, withJobs[visit.index(withJobs)])
+    }
 }

@@ -101,4 +101,18 @@ class BotInteractionsTest {
             assertTrue(runCatching { BotPending(false, raw).request(bot, obj("{}")) }.isFailure)
         }
     }
+
+    @Test fun transientRefreshFailureDoesNotLockLoadedBotSessionOrThreadComposer() {
+        assertTrue(botSessionWritable(hasData = true, hasInfo = true, readOnly = null, busy = false, fatalProblem = null, handshake = true))
+        assertFalse(botSessionWritable(hasData = false, hasInfo = true, readOnly = null, busy = false, fatalProblem = null, handshake = true))
+        assertFalse(botSessionWritable(hasData = true, hasInfo = false, readOnly = null, busy = false, fatalProblem = null, handshake = true))
+        assertFalse(botSessionWritable(hasData = true, hasInfo = true, readOnly = "locked", busy = false, fatalProblem = null, handshake = true))
+        assertFalse(botSessionWritable(hasData = true, hasInfo = true, readOnly = null, busy = true, fatalProblem = null, handshake = true))
+        assertFalse(botSessionWritable(hasData = true, hasInfo = true, readOnly = null, busy = false, fatalProblem = "fatal", handshake = true))
+        assertFalse(botSessionWritable(hasData = true, hasInfo = true, readOnly = null, busy = false, fatalProblem = null, handshake = false))
+
+        assertTrue(botThreadCanWrite(loaded = true, writable = true))
+        assertFalse(botThreadCanWrite(loaded = false, writable = true))
+        assertFalse(botThreadCanWrite(loaded = true, writable = false))
+    }
 }

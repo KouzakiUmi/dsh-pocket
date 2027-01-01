@@ -117,7 +117,11 @@ import kotlinx.coroutines.flow.first
 
 // null is the normal home. An empty member id opens the unsent draft over Hive.
 @Serializable internal data class ChatListRoute(val hiveSession: String? = null)
-@Serializable internal object RemoteHostsPage
+@Serializable internal data class RemoteHostsPage(
+    val focus: String? = null,
+    val fromSettings: Boolean = false,
+    val reopenRelay: Boolean = false,
+)
 @Serializable internal object AddSshHostPage
 @Serializable internal data class RoomsRoute(val room: String? = null)
 @Serializable internal object WorkspaceBrowserPage
@@ -178,7 +182,7 @@ internal class SettingsVisit(val page: ShellPage, val back: () -> Unit, val chat
 
 // Host-bound settings share the active connection but must have their own route stack.
 internal fun ShellPage.menuRoute(): Any? = when {
-    this == ShellPage.Remote -> RemoteHostsPage
+    this == ShellPage.Remote -> RemoteHostsPage()
     availableBeforeLogin -> HostSettingsPage(this)
     else -> ShellEntry.Page(this).hostRoute()
 }
@@ -434,7 +438,7 @@ internal fun NativeConversations(
             }) {
                 WithHostHive(model, carrier) {
                     HostDestinations(strings, model, carrier, activityLifecycle, publisher, inbox, options, onVisualReplies,
-                        onEngine, onSettings, onSettingsSearch, quick, onSetupPage, shell, menu)
+                        onEngine, onSettings, onSettingsSearch, quick, onSetupPage, shell, menu, onCloseRemoteMenu)
                 }
             }
             if (voiceModel != null) VoiceModelNotices(strings, voiceModel)
@@ -449,6 +453,7 @@ private fun HostDestinations(
     inbox: ShellInbox, options: ShellOptions, onVisualReplies: (Boolean) -> Unit,
     onEngine: () -> Unit, onSettings: () -> Unit, onSettingsSearch: () -> Unit, quick: QuickPanelState,
     onSetupPage: (ShellPage) -> Unit, shell: ShellModel, menu: SettingsVisit?,
+    onCloseRemoteMenu: () -> Unit = {},
 ) {
     val context = LocalContext.current.applicationContext
     val application = context as? StandaloneChatHost
@@ -574,8 +579,13 @@ private fun HostDestinations(
             if (request != null && (request.entry.opensRemote() || page?.availableBeforeLogin == true)) LaunchedEffect(request) {
                 if (inbox.current === request && model.carrier === carrier) {
                     if (page?.availableBeforeLogin == true) openDestination(HostSettingsPage(page)) else {
+                        val remotePage = request.entry as? ShellEntry.Page
                         model.stagePairing(carrier, request.entry as? ShellEntry.Pairing)
-                        openDestination(RemoteHostsPage)
+                        openDestination(RemoteHostsPage(
+                            focus = remotePage?.focus,
+                            fromSettings = remotePage?.fromSettings == true,
+                            reopenRelay = request.entry == ShellEntry.RelaySwitch,
+                        ))
                     }
                     model.finishEntry(request)
                 }
@@ -716,10 +726,20 @@ private fun HostDestinations(
                 if (model.carrier === carrier) nav.popBackStack()
             }
         }
-        composable<RemoteHostsPage> {
-            RemoteHostPicker(strings, model, carrier, model.pairing(carrier), focus = menu?.focus) {
+        composable<RemoteHostsPage> { entry ->
+            val route = entry.toRoute<RemoteHostsPage>()
+            RemoteHostPicker(
+                strings, model, carrier, model.pairing(carrier),
+                reopenRelay = route.reopenRelay,
+                focus = route.focus ?: menu?.focus,
+            ) {
                 model.stagePairing(carrier, null)
-                back()
+                if (route.fromSettings) {
+                    if (nav.currentBackStackEntry === entry) nav.popBackStack()
+                    onCloseRemoteMenu()
+                } else {
+                    back()
+                }
             }
         }
         composable<AgentRoutePage> { entry ->
@@ -728,7 +748,7 @@ private fun HostDestinations(
             val terminal = rememberAgentTerminal(model, carrier, ::current)
             val palette = rememberAgentCommandPalette(model, strings, terminal, ::current)
             val agentExtras = remember(model, carrier, strings) { shellAgentCallbacks(model, carrier, strings) }
-            val disabled by produceState<Set<String>?>(null, availability) {
+            val disabled by produceState<Set<String>?>(model.disabledAgents, availability) {
                 value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
             }
             val hidden = disabled
@@ -845,7 +865,7 @@ private fun HostDestinations(
                         AgentQuickLink(item.id, item.label(strings), item.icon) {
                             if (current()) when (item) {
                                 QuickPanelDestination.Web -> nav.navigate(SessionWebRoute)
-                                QuickPanelDestination.Remote -> nav.navigate(RemoteHostsPage)
+                                QuickPanelDestination.Remote -> nav.navigate(RemoteHostsPage())
                                 QuickPanelDestination.Plugins -> nav.navigate(PluginSettingsPage())
                                 QuickPanelDestination.Engine -> if (model.managedLocal) onEngine() else nav.navigate(EngineSettingsPage())
                                 QuickPanelDestination.Settings -> onSettings()
@@ -1076,7 +1096,7 @@ private fun HostDestinations(
                             if (!model.owns(carrier) || model.selection !== selected || nav.currentBackStackEntry !== entry) return
                             when (item) {
                                 QuickPanelDestination.Web -> nav.navigate(SessionWebRoute)
-                                QuickPanelDestination.Remote -> nav.navigate(RemoteHostsPage)
+                                QuickPanelDestination.Remote -> nav.navigate(RemoteHostsPage())
                                 QuickPanelDestination.Plugins -> nav.navigate(PluginSettingsPage())
                                 QuickPanelDestination.Engine -> if (model.managedLocal) onEngine() else nav.navigate(EngineSettingsPage())
                                 QuickPanelDestination.Settings -> onSettings()
@@ -1432,7 +1452,7 @@ private fun HostDestinations(
                     runCatching { FlutterSharedPrefsStore(context.applicationContext).putBoolean("hive_seen", true) }
                 }
             }
-            val disabled by produceState<Set<String>?>(null, availability) {
+            val disabled by produceState<Set<String>?>(model.disabledAgents, availability) {
                 value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
             }
             val hidden = disabled
@@ -1574,7 +1594,7 @@ private fun AgentOnlyHome(
         item {
             DshSettingsSection {
                 DshSettingsRow(strings.remoteSwitchHost, Modifier.testTag("open-remote"),
-                    leading = { ChatGlyph(0xe07b) }, onClick = { openDestination(RemoteHostsPage) })
+                    leading = { ChatGlyph(0xe07b) }, onClick = { openDestination(RemoteHostsPage()) })
                 DshSettingsDivider()
                 DshSettingsRow(strings.commonSettings,
                     leading = { ChatGlyph(0xe03c) }, onClick = onSettings)
@@ -1756,7 +1776,7 @@ private fun ChatListContent(
             closePanels()
             when (item) {
                 QuickPanelDestination.Web -> navigate(SessionWebRoute)
-                QuickPanelDestination.Remote -> navigate(RemoteHostsPage)
+                QuickPanelDestination.Remote -> navigate(RemoteHostsPage())
                 QuickPanelDestination.Plugins -> navigate(PluginSettingsPage())
                 QuickPanelDestination.Engine -> if (model.managedLocal) onEngine() else navigate(EngineSettingsPage())
                 QuickPanelDestination.Settings -> onSettings()
@@ -1814,7 +1834,7 @@ private fun ChatListContent(
                 "models" -> navigate(ProviderSettingsPage)
                 "permission" -> navigate(HostSettingsPage(ShellPage.Permissions))
                 "phone" -> onSetupPage(ShellPage.Phone)
-                "remote" -> navigate(RemoteHostsPage)
+                "remote" -> navigate(RemoteHostsPage())
                 "settings-search" -> onSettingsSearch()
                 "settings" -> onSettings()
                 "new-chat" -> createChat(shell.workspaceId)
@@ -2122,7 +2142,7 @@ private fun ChatListContent(
                 DropdownMenuItem(text = { Text(strings.shellSearchChats) },
                     onClick = { expanded = false; navigate(LibraryRoute()) }, modifier = Modifier.testTag("open-library"))
                 DropdownMenuItem(text = { Text(strings.remoteSwitchHost) },
-                    onClick = { expanded = false; navigate(RemoteHostsPage) }, modifier = Modifier.testTag("open-remote"))
+                    onClick = { expanded = false; navigate(RemoteHostsPage()) }, modifier = Modifier.testTag("open-remote"))
                 if (chat != null) DropdownMenuItem(text = { Text(strings.commonShare) }, onClick = {
                     expanded = false
                     if (model.selection === chat) inbox.offer(ShellEntry.Share(conversation = chat))
@@ -2411,7 +2431,7 @@ private fun ChatListContent(
             }
             RemoteHostPicker(strings, model, source, null,
                 switcher = HostSwitcher(
-                    hive = { go(RoomsRoute()) }, manage = { go(RemoteHostsPage) },
+                    hive = { go(RoomsRoute()) }, manage = { go(RemoteHostsPage()) },
                     agents = { go(AgentSettingsPage) }, selectAgent = ::go,
                 ),
                 onBack = { switchingHost = false })
@@ -2787,7 +2807,7 @@ private fun EmbeddedAgentSurface(
             AgentAvailability(FlutterSharedPrefsStore(context.applicationContext), it.substringBefore(':'), it.substringAfter(':'))
         }
     }
-    val disabled by produceState<Set<String>?>(null, availability) {
+    val disabled by produceState<Set<String>?>(model.disabledAgents, availability) {
         value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
     }
     val extras = remember(model, dshCarrier, strings) { shellAgentCallbacks(model, dshCarrier, strings) }

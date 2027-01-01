@@ -1,5 +1,19 @@
 # DSH Pocket · 当前交接
 
+## 2027-01-01 · 同步 origin/main（58b4a4ade）并完成 P1/P2 交互批次（本地 main，待 CI 验证）
+
+已执行 `git fetch --all --tags && git merge --ff-only origin/main`，本地 `main` 快进至 `58b4a4ade`（包含全绿发布的 `v2.3.49+101010838`）。核对全部 71 个远端分支与本地引用一致，仅单一工作树，保留 `docs/design/` 中 5 份原有未跟踪设计文档未动。随后在本地 `main` 推进 `docs/design/ux-review-2026-12-30.md` 下一批 14 项 P1/P2 修复（未推送、未发布、未改版本号）：
+
+- **P1-19 备份页返回按钮**：`DshSettingsScaffold.kt` 新增 `backEnabled: Boolean = true`（位于 trailing lambda 前）并透传到返回 `IconButton`；`WorkspaceBackupPage.kt` 传 `backEnabled = !page.busy`，保留 `BackHandler` 提示与提交中禁用取消。回归：`WorkspaceBackupPageTest`。
+- **P1-09 Relay 加载与错误提示**：`RelayPresenter.kt` 增加 `retryableError`、`dismissError()`、`reportError()`（仅 `restoreHost` 为可重试）；`RelaySettings.kt` 将非 `Operation.Connect` 的通用操作改为 `stateLoading`，非重试错误按钮改为 `commonClose`（`relay-error-action`）不清空输入。回归：`RelaySettingsTest`。
+- **P1-07 / P1-08 / P1-21 / P2-25 远程主机与切换器**：`RemoteHosts.kt` 抽取 `HostChooserRows` 与 `HostChooserRelayItem`，加载时保留既有主机并显示 `switcher-loading`；移除 `RemoteDirectoryPage` 刷新按钮的登录态限制（`remote-refresh`）；`HostChooser` 用 `rememberUpdatedState` + `rememberModalBottomSheetState` 拦截连接中收起；`LiveAgentPicker` 移除 `key` 中的 `model.connecting` 并修复 `detecting` 滞留；`RemoteHostPicker` 用 `SideEffect` 更新 `lastOverlay`。回归：`RemoteHostsTest`。
+- **P1-10 / P1-20 Agent 闪烁与远程路由参数**：`NativeConversations.kt` 三处 `disabled` 改以 `model.disabledAgents` 为初值避免切页/切引擎空白闪条；`RemoteHostsPage` 改为 `data class(focus, fromSettings, reopenRelay)` 并透传到 `RemoteHostPicker`（返回时支持 `onCloseRemoteMenu()`），同步更新 `WebHomeRoute.kt` 及全部调用点。回归：`ChatHostModelTest`。
+- **P1-18 / P1-22 / P2-26 详情页返回栈、Pager 与无障碍**：`WorkspaceFileState.kt` 与 `WorkspaceBrowser.kt` 新增 `canGoUp` / `hasInnerBack`；`ConversationDetails.kt` 的 `pager` 与 `visited` 仅按 `visit` 持有，`tabs` 变化时对齐页码，Sheet/Panel 返回尊重文件目录栈，Panel 关闭按钮无障碍改为 `commonClose`；`DetailHeader.kt` 增加页码越界保护。回归：`WorkspaceReaderTest`、`ChatHostModelTest`。
+- **P1-11 / P2-24 插件市场状态保留**：`PluginMarket.kt` 新增 `PluginMarketUiState` 由 `PluginSettings.kt` 持有，按 `MarketSource` 缓存目录、切 tab 保留搜索与筛选、刷新期间保留旧列表并显示 `market-refreshing`、详情不随刷新/切源关闭、`accepted == null` 显示标签页与加载态。回归：`PluginSettingsLogicTest`。
+- **P1-12 Bot 刷新报错隔离**：`BotPage.kt` 拆分 `refreshError` 与致命 `problem`，抽出 `botSessionWritable`/`botThreadCanWrite` 避免临时轮询失败锁死输入框；创建与详情保存分别使用 `commonFailedTryAgain` 与 `commonSaveFailed`；`BotThread` 的 `::perform` 改为显式 lambda `{ perform(action = it) }`。回归：`BotInteractionsTest`。
+
+手机只做轻量检查（`git diff --check`、括号/字符串/注释平衡、导入与 L10n 键核对、`RemoteHostsPage` 全仓调用检查、`tooling/check_native_results.py` 接线核对），未运行任何 Gradle/Flutter/Dart 构建或测试。全部 Kotlin/Android 编译、单测、模拟器设备测试、签名与发布均**待 CI 验证**。本轮未推送、发布或安装。
+
 ## 2027-01-01 · 2.3.49 全绿发布（Run 53063132297）
 
 `origin/main` 已更新至 `1957f0fdbad1376b8c67c7aa6ce6b40088778022`。[Run 53063132297](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53063132297) 全部成功并发布 `v2.3.49+101010838`。

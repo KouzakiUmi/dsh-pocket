@@ -67,15 +67,28 @@ internal class RelayPresenter(
     var operation by mutableStateOf<Operation?>(null)
         private set
     var error by mutableStateOf<String?>(null)
+    var retryableError by mutableStateOf(false)
+        private set
     val busy get() = operation != null
     val selected get() = origin != null && origin == server.trim()
     private var job: Job? = null
     private var account: RelayAccount? = null
     private var disposed = false
 
-    private fun perform(type: Operation, action: suspend () -> Unit) {
+    fun dismissError() {
+        error = null
+        retryableError = false
+    }
+
+    fun reportError(code: String) {
+        retryableError = false
+        error = code
+    }
+
+    private fun perform(type: Operation, retryable: Boolean = false, action: suspend () -> Unit) {
         if (busy || disposed) return
         error = null
+        retryableError = false
         operation = type
         prompt = null
         job = scope.launch {
@@ -84,6 +97,7 @@ internal class RelayPresenter(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                retryableError = retryable
                 error = when (e) {
                     is RelayFailure -> e.code
                     is SecretStoreException -> "SECRETS_UNREADABLE"
@@ -108,7 +122,7 @@ internal class RelayPresenter(
 
     fun restore() = restoreHost(null)
 
-    fun restoreHost(id: String?, directory: Boolean = false) = perform(Operation.Load) {
+    fun restoreHost(id: String?, directory: Boolean = false) = perform(Operation.Load, retryable = true) {
         val saved = withContext(Dispatchers.IO) {
             storedOrigin(preferences.string(SERVER_PREF)) to (preferences.boolean(COMPACT_PREF) ?: false)
         }
@@ -246,9 +260,9 @@ internal class RelayPresenter(
         prompt = null
         try {
             prompt = RelayPrompt.Scan(PairingScan.parse(raw))
-            error = null
+            dismissError()
         } catch (e: RelayFailure) {
-            error = e.code
+            reportError(e.code)
         }
     }
 

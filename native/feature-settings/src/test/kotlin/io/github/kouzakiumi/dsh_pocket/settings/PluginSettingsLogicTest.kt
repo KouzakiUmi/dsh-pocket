@@ -781,4 +781,33 @@ class PluginSettingsLogicTest {
             supervisor.cancel()
         }
     }
+
+    @Test
+    fun marketUiStateRetainsFiltersCatalogsAndDetailAcrossTabAndSourceSwitches() {
+        val officialEntry = MarketEntry(
+            "@dsh-go/alpha", "Alpha", "Official entry", "", MarketTarget("1.0.0", "@dsh-go/alpha@1.0.0"),
+            false, "low", emptyList(), null, null, emptyList(), true, listed = true,
+        )
+        val proEntry = MarketEntry(
+            "@community/beta", "Beta", "Community entry", "", MarketTarget("2.0.0", "@community/beta@2.0.0"),
+            false, "low", emptyList(), null, null, emptyList(), true, listed = true,
+        )
+        val ui = PluginMarketUiState()
+        ui.query = "alpha"
+        ui.officialFilter = MarketFilter(category = "tools", order = MarketOrder.Likes)
+        ui.communityFilter = MarketFilter(web = true, order = MarketOrder.Newest)
+        ui.catalogs = mapOf(MarketSource.Official to listOf(officialEntry), MarketSource.Pro to listOf(proEntry))
+        ui.source = MarketSource.Pro
+        ui.community = MarketSource.Pro
+
+        assertEquals("alpha", ui.query)
+        assertEquals(MarketSource.Pro, ui.source)
+        assertEquals("tools", ui.officialFilter.category)
+        assertEquals(MarketOrder.Likes, ui.officialFilter.order)
+        assertTrue(ui.communityFilter.web)
+        assertEquals(MarketOrder.Newest, ui.communityFilter.order)
+        assertEquals(proEntry, ui.resolveDetail("@community/beta", MarketSource.Pro))
+        assertEquals(officialEntry, ui.resolveDetail("@dsh-go/alpha", MarketSource.Pro))
+        assertNull(ui.resolveDetail("@missing/none", MarketSource.Official))
+    }
 }

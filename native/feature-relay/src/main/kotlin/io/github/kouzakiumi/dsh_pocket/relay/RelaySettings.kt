@@ -83,8 +83,8 @@ internal fun String.display() = filterNot {
 internal fun RelayScreen(s: L10n, page: RelayPresenter, initialHost: String? = null, onBack: () -> Unit) {
     DisposableEffect(page) { onDispose { page.dispose() } }
     LaunchedEffect(page) { page.restoreHost(initialHost) }
-    val scan = rememberQrScanner(page::scan) { page.error = "SCAN_FAILED" }
-    val picture = rememberQrImagePicker(page::scan) { page.error = "IMAGE_FAILED" }
+    val scan = rememberQrScanner(page::scan) { page.reportError("SCAN_FAILED") }
+    val picture = rememberQrImagePicker(page::scan) { page.reportError("IMAGE_FAILED") }
     var email by remember(page.origin) { mutableStateOf("") }
     val enabled = !page.busy && page.selected
     fun back() {
@@ -108,12 +108,19 @@ internal fun RelayScreen(s: L10n, page: RelayPresenter, initialHost: String? = n
                                 Operation.Browser -> s.remoteBrowserSignInPending
                                 Operation.Pair -> s.remotePairClaiming
                                 Operation.Resolve -> s.remotePairReading
-                                else -> s.remoteConnecting
+                                Operation.Connect -> s.remoteConnecting
+                                else -> s.stateLoading
                             }, Modifier.weight(1f).testTag("relay-notice"))
                             if (page.busy) {
                                 TextButton(onClick = page::cancel) { Text(s.commonCancel) }
+                            } else if (page.retryableError) {
+                                TextButton(onClick = page::restore, modifier = Modifier.testTag("relay-error-action")) {
+                                    Text(s.commonRetry)
+                                }
                             } else {
-                                TextButton(onClick = page::restore) { Text(s.commonRetry) }
+                                TextButton(onClick = page::dismissError, modifier = Modifier.testTag("relay-error-action")) {
+                                    Text(s.commonClose)
+                                }
                             }
                         }
                     }

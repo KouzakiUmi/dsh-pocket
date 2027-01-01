@@ -119,7 +119,7 @@ internal fun WebHomeRoute(
             }
         }
         RemoteHostPicker(s, model, carrier, null, switcher = HostSwitcher(
-            hive = { go(RoomsRoute()) }, manage = { go(RemoteHostsPage) },
+            hive = { go(RoomsRoute()) }, manage = { go(RemoteHostsPage()) },
             agents = { go(AgentSettingsPage) }, selectAgent = ::go,
         ), onBack = { switching = false })
     }

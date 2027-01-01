@@ -237,6 +237,10 @@ internal class WorkspaceFileState {
         request = WorkspaceFileRequest(WorkspaceLocation(path))
     }
 
+    fun canGoUp(source: WorkspaceFileRequest, initialFile: String?): Boolean =
+        source === request && source.location.path != initialFile &&
+            (source.location.query.isNotEmpty() || parents.isNotEmpty())
+
     fun up(source: WorkspaceFileRequest, exit: () -> Unit) {
         if (source !== request) return
         if (source.location.query.isNotEmpty()) {

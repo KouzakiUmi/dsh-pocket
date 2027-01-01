@@ -15,6 +15,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.*
 import org.junit.After
 import org.junit.Assert.*
@@ -182,5 +183,47 @@ class RelaySettingsTest {
         compose.onNodeWithText(strings.commonCancel).performClick()
         assertNull(prefs.string(SERVER_PREF))
         assertEquals(listOf("account/getState", "account/getProfile"), calls.toList())
+    }
+
+    @Test fun initialLoadUsesLoadingTextAndNonRetryableErrorClosesWithoutWipingInput() {
+        val gate = CompletableDeferred<Unit>()
+        val secrets = object : SecretStore {
+            override suspend fun contains(key: String) = false
+            override suspend fun read(key: String): String? {
+                gate.await()
+                return null
+            }
+            override suspend fun readAll() = emptyMap<String, String>()
+            override suspend fun write(key: String, value: String) = error("Unconfirmed secret write")
+            override suspend fun delete(key: String) = error("Unconfirmed delete")
+            override suspend fun deleteAll() = error("Unconfirmed wipe")
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val scope = rememberCoroutineScope()
+                val page = remember {
+                    val source = PairingAccount(null, "http://127.0.0.1:9821", "1", "en")
+                    RelayPresenter(scope, prefs, secrets, "1", source,
+                        { error("No browser") }, { _, _, _ -> error("No connection") }, { false })
+                }
+                RelayScreen(strings, page) {}
+            }
+        }
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithTag("relay-notice").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("relay-notice").assertTextEquals(strings.stateLoading)
+        gate.complete(Unit)
+        compose.waitUntil(5_000L) {
+            compose.onAllNodes(hasTestTag("relay-server") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        row("relay-server").performTextReplacement("http://public.example.org")
+        row("relay-select-server").performClick()
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithText(strings.remoteErrInvalidServer).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("relay-error-action").assertTextEquals(strings.commonClose).performClick()
+        compose.onNodeWithTag("relay-notice").assertDoesNotExist()
+        row("relay-server").assertTextContains("http://public.example.org")
     }
 }

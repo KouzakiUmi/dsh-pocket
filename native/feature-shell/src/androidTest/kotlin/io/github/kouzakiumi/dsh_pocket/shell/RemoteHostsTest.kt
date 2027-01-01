@@ -3,8 +3,13 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
@@ -13,12 +18,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.relay.WorkspaceBackupPage
 import io.github.kouzakiumi.dsh_pocket.computer.ComputerBookmark
+import io.github.kouzakiumi.dsh_pocket.ssh.SshBookmark
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Rule
@@ -108,5 +117,84 @@ class RemoteHostsTest {
         compose.onNodeWithContentDescription(s.commonBack).performClick()
         compose.onNodeWithTag("remote-session-backup").assertIsDisplayed()
         compose.onNodeWithTag("sign-in").assertDoesNotExist()
+    }
+
+    @Test fun hostChooserRowsKeepExistingHostsVisibleWhileLoadingAndShowRetryOnlyWhenDone() {
+        val loading = mutableStateOf(true)
+        val hosts = mutableStateOf<List<SshBookmark>?>(listOf(SshBookmark("s1", "Lab", "lab:22")))
+        val computers = listOf(ComputerBookmark("c1", "Desk", "desk:1000"))
+        val relays = listOf(HostChooserRelayItem("r1", "Office", true))
+        var reloads = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                DshSettingsSection {
+                    HostChooserRows(
+                        s = s,
+                        profile = null,
+                        available = true,
+                        computers = computers,
+                        hosts = hosts.value,
+                        relaySignedIn = true,
+                        relayHosts = relays,
+                        relayBusy = false,
+                        loading = loading.value,
+                        reload = { reloads++ },
+                        choose = { _, _ -> },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("switcher-loading").assertIsDisplayed()
+        compose.onNodeWithTag("switcher-computer-c1").assertIsDisplayed()
+        compose.onNodeWithTag("switcher-ssh-s1").assertIsDisplayed()
+        compose.onNodeWithTag("switcher-relay-r1").assertIsDisplayed()
+        compose.onNodeWithText(s.commonRetry).assertDoesNotExist()
+        compose.runOnIdle {
+            loading.value = false
+            hosts.value = null
+        }
+        compose.onNodeWithTag("switcher-loading").assertDoesNotExist()
+        compose.onNodeWithText(s.commonRetry).assertIsDisplayed().performClick()
+        compose.onNodeWithTag("switcher-computer-c1").assertIsDisplayed()
+        compose.onNodeWithTag("switcher-relay-r1").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, reloads) }
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test fun hostChooserDismissGuardBlocksHideWhileConnectingAndAllowsAfterward() {
+        val available = mutableStateOf(true)
+        var dismissed = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val scope = rememberCoroutineScope()
+                val canDismiss by rememberUpdatedState(available.value)
+                val sheet = rememberModalBottomSheetState(
+                    skipPartiallyExpanded = true,
+                    confirmValueChange = { it != SheetValue.Hidden || canDismiss },
+                )
+                DshBottomSheet(
+                    onDismissRequest = { if (canDismiss) dismissed++ else scope.launch { sheet.show() } },
+                    modifier = Modifier.testTag("host-switcher"),
+                    title = s.remoteSwitchHost,
+                    closeContentDescription = s.commonClose,
+                    sheetState = sheet,
+                ) {
+                    Column(Modifier.height(240.dp).testTag("switcher-body")) {
+                        Text(s.commonThisPhone)
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("switcher-body").assertIsDisplayed()
+        compose.runOnIdle { available.value = false }
+        compose.onNodeWithTag("switcher-body").performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("switcher-body").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(0, dismissed)
+            available.value = true
+        }
+        compose.onNodeWithTag("switcher-body").performTouchInput { swipeDown() }
+        compose.waitUntil(5_000) { dismissed == 1 }
     }
 }

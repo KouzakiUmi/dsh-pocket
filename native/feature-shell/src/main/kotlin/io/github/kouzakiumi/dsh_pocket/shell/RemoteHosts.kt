@@ -180,8 +180,12 @@ internal fun RemoteHostPicker(
     ) {
         // Hold the outgoing content until it leaves the screen. The callbacks keep using
         // the live page so a departing editor cannot start work on the new destination.
-        val previousPage = remember { page }
-        when (page ?: previousPage) {
+        val overlay = page?.takeIf {
+            it == Destination.BACKUP || it == Destination.DEVICES || it == Destination.CONSOLE
+        }
+        var lastOverlay by remember { mutableStateOf(overlay) }
+        SideEffect { if (overlay != null) lastOverlay = overlay }
+        when (overlay ?: lastOverlay) {
             Destination.BACKUP -> WorkspaceBackupPage(source, strings, ::leavePage,
                 current = { page == Destination.BACKUP && model.carrier === source && (source == null || model.owns(source)) },
                 onChanged = { if (source != null && model.owns(source)) model.refresh() })
@@ -279,8 +283,10 @@ private fun RemoteDirectoryPage(
             backContentDescription = s.commonBack, modifier = Modifier.testTag("remote-hosts"),
             actions = {
                 AskGuideButton(GuideTopic.Remote, s.askAiTooltip, enabled = enabled && !writing)
-                if (account.signedIn) IconButton(
-                    onClick = { request++ }, enabled = enabled && !loading && !writing && !account.busy,
+                IconButton(
+                    onClick = { request++ },
+                    enabled = enabled && !loading && !writing && !account.busy,
+                    modifier = Modifier.testTag("remote-refresh"),
                 ) { ChatGlyph(0xe024, s.remoteRefreshHosts) }
             }) {
             item {
@@ -427,7 +433,7 @@ internal class HostSwitcher(
 private fun LiveAgentPicker(
     s: L10n, model: ChatHostModel, carrier: DshCarrier, agent: DshCarrier,
     select: (SelectedBackend) -> Unit, manage: () -> Unit, modifier: Modifier = Modifier,
-) = key(model.loginIdentity, model.agentDirectory, agent, s.locale.tag, model.connecting) {
+) = key(model.loginIdentity, model.agentDirectory, agent, s.locale.tag) {
     var attempt by remember { mutableIntStateOf(0) }
     key(attempt) {
         val scope = rememberCoroutineScope()
@@ -437,9 +443,17 @@ private fun LiveAgentPicker(
         var failed by remember { mutableStateOf(false) }
         fun owns() = scope.isActive && model.owns(carrier) && model.agentCarrier === agent &&
             directory != null && directory === model.agentDirectory && agent.allowsEndpoint("agentBackends/call")
-        fun current() = owns() && directory?.active() == true
-        LaunchedEffect(Unit) {
-            if (directory == null || !current()) return@LaunchedEffect
+        fun current() = owns() && !model.connecting && directory?.active() == true
+        LaunchedEffect(model.connecting) {
+            if (directory == null || !current()) {
+                detecting = false
+                return@LaunchedEffect
+            }
+            if (attempt == 0 && directory.snapshot(language) != null && model.disabledAgents != null) {
+                detecting = false
+                return@LaunchedEffect
+            }
+            detecting = true
             try {
                 model.refreshKnownAgents(carrier)
                 if (!current()) return@LaunchedEffect
@@ -485,6 +499,45 @@ internal fun ChatEngineSheet(
     }
 }
 
+internal data class HostChooserRelayItem(val id: String, val name: String, val online: Boolean)
+
+@Composable
+internal fun HostChooserRows(
+    s: L10n,
+    profile: RemoteProfile?,
+    available: Boolean,
+    computers: List<ComputerBookmark>?,
+    hosts: List<SshBookmark>?,
+    relaySignedIn: Boolean,
+    relayHosts: List<HostChooserRelayItem>,
+    relayBusy: Boolean,
+    loading: Boolean,
+    reload: () -> Unit,
+    choose: (String, String) -> Unit,
+) {
+    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("switcher-loading"))
+    if (!loading && (computers == null || hosts == null)) DshSettingsRow(s.commonRetry,
+        subtitle = s.commonFailedTryAgain, onClick = reload)
+    for (pc in computers.orEmpty()) DshSettingsRow(pc.name,
+        Modifier.testTag("switcher-computer-" + pc.id), subtitle = pc.address,
+        leading = { ChatGlyph(0xe079) }, enabled = available,
+        value = s.remoteConnected.takeIf { profile?.kind == "computer" && profile.id == pc.id },
+        onClick = { choose("computer", pc.id) })
+    for (ssh in hosts.orEmpty()) DshSettingsRow(ssh.name,
+        Modifier.testTag("switcher-ssh-" + ssh.id), subtitle = "SSH · " + ssh.address,
+        leading = { ChatGlyph(0xe04d) }, enabled = available,
+        value = s.remoteConnected.takeIf { profile?.kind == "ssh" && profile.id == ssh.id },
+        onClick = { choose("ssh", ssh.id) })
+    if (relaySignedIn) for (remote in relayHosts) DshSettingsRow(remote.name,
+        Modifier.testTag("switcher-relay-" + remote.id), subtitle = s.remoteRemoteLabel,
+        leading = { ChatGlyph(0xe07b) }, enabled = available && !relayBusy,
+        value = when {
+            profile?.kind == "relay" && profile.id == remote.id -> s.remoteConnected
+            remote.online -> s.remoteOnline
+            else -> s.remoteOffline
+        }, onClick = { choose("relay", remote.id) })
+}
+
 /** The drawer host pill is a chooser. Only the last row opens the remote directory. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -501,8 +554,19 @@ private fun HostChooser(
     val carrier = model.carrier
     var expanded by remember(carrier) { mutableStateOf(false) }
     val maxHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .8f
-    DshBottomSheet(back, Modifier.testTag("host-switcher"), title = s.remoteSwitchHost,
-        closeContentDescription = s.commonClose) {
+    val scope = rememberCoroutineScope()
+    val canDismiss by rememberUpdatedState(available)
+    val sheet = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden || canDismiss },
+    )
+    DshBottomSheet(
+        onDismissRequest = { if (canDismiss) back() else scope.launch { sheet.show() } },
+        modifier = Modifier.testTag("host-switcher"),
+        title = s.remoteSwitchHost,
+        closeContentDescription = s.commonClose,
+        sheetState = sheet,
+    ) {
         Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             DshSettingsSection {
@@ -518,29 +582,26 @@ private fun HostChooser(
                             if (profile == null) back() else choose(Destination.LOCAL, null, false)
                         })
                 }
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else {
-                    if (computers == null || hosts == null) DshSettingsRow(s.commonRetry,
-                        subtitle = s.commonFailedTryAgain, onClick = reload)
-                    for (pc in computers.orEmpty()) DshSettingsRow(pc.name,
-                        Modifier.testTag("switcher-computer-" + pc.id), subtitle = pc.address,
-                        leading = { ChatGlyph(0xe079) }, enabled = available,
-                        value = s.remoteConnected.takeIf { profile?.kind == "computer" && profile.id == pc.id },
-                        onClick = { choose(Destination.COMPUTER, pc.id, false) })
-                    for (ssh in hosts.orEmpty()) DshSettingsRow(ssh.name,
-                        Modifier.testTag("switcher-ssh-" + ssh.id), subtitle = "SSH · " + ssh.address,
-                        leading = { ChatGlyph(0xe04d) }, enabled = available,
-                        value = s.remoteConnected.takeIf { profile?.kind == "ssh" && profile.id == ssh.id },
-                        onClick = { choose(Destination.SSH, ssh.id, false) })
-                    if (account.signedIn) for (remote in account.hosts) DshSettingsRow(remote.name,
-                        Modifier.testTag("switcher-relay-" + remote.id), subtitle = s.remoteRemoteLabel,
-                        leading = { ChatGlyph(0xe07b) }, enabled = available && !account.busy,
-                        value = when {
-                            profile?.kind == "relay" && profile.id == remote.id -> s.remoteConnected
-                            remote.online -> s.remoteOnline
-                            else -> s.remoteOffline
-                        }, onClick = { choose(Destination.RELAY, remote.id, false) })
-                }
+                HostChooserRows(
+                    s = s,
+                    profile = profile,
+                    available = available,
+                    computers = computers,
+                    hosts = hosts,
+                    relaySignedIn = account.signedIn,
+                    relayHosts = account.hosts.map { HostChooserRelayItem(it.id, it.name, it.online) },
+                    relayBusy = account.busy,
+                    loading = loading,
+                    reload = reload,
+                    choose = { kind, id ->
+                        val target = when (kind) {
+                            "computer" -> Destination.COMPUTER
+                            "ssh" -> Destination.SSH
+                            else -> Destination.RELAY
+                        }
+                        choose(target, id, false)
+                    },
+                )
             }
             if (account.hosts.size > 1) Text(s.remoteRelaySwitchWarning, style = MaterialTheme.typography.bodySmall)
             if (carrier != null && agent != null && agent.allowsEndpoint("agentBackends/call")) {

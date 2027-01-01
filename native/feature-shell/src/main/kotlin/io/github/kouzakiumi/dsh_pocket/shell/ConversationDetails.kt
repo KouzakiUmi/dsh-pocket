@@ -110,15 +110,25 @@ internal fun ConversationDetails(
     }
     val title = frame.title?.takeIf { it.isNotBlank() }
         ?: model.sessions.firstOrNull { it.sessionId == chat.id }?.title ?: strings.commonUntitledChat
-    val pager = key(visit, tabs) { rememberPagerState(initialPage = visit.index(tabs)) { tabs.size } }
+    val currentTabs by rememberUpdatedState(tabs)
+    val pager = key(visit) { rememberPagerState(initialPage = visit.index(tabs)) { currentTabs.size } }
+    val visited = remember(visit) { mutableStateListOf<DetailTab>().apply { add(visit.selected) } }
+    LaunchedEffect(visit, tabs) {
+        val target = visit.index(tabs)
+        if (pager.currentPage != target) pager.scrollToPage(target)
+        tabs.getOrNull(target)?.let { if (it !in visited) visited.add(it) }
+    }
     val feedback = LocalHapticFeedback.current
     LaunchedEffect(pager) {
         // A temporary fallback while jobs/plugins load is not a selection.
         snapshotFlow { pager.settledPage }.drop(1).collect { index ->
-            val tab = tabs.getOrNull(index) ?: return@collect
-            visit.selected = tab
-            view?.lastDetailTab = tab
-            feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            val tab = currentTabs.getOrNull(index) ?: return@collect
+            if (tab !in visited) visited.add(tab)
+            if (tab != visit.selected) {
+                visit.selected = tab
+                view?.lastDetailTab = tab
+                feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
         }
     }
     val page = presentation == DetailPresentation.Page
@@ -144,7 +154,7 @@ internal fun ConversationDetails(
                         IconButton(terminal, Modifier.testTag("detail-terminal")) { ChatGlyph(0xe04d, strings.hubTerminal) }
                         IconButton(more, Modifier.testTag("chat-more")) { ChatGlyph(0xe004, strings.commonMore) }
                         if (presentation == DetailPresentation.Panel) IconButton(back, Modifier.testTag("detail-back")) {
-                            ChatGlyph(0xe002, strings.commonBack)
+                            ChatGlyph(0xe002, strings.commonClose)
                         }
                     }
                     Column(Modifier.weight(1f).align(Alignment.CenterHorizontally)
@@ -154,13 +164,9 @@ internal fun ConversationDetails(
                         DetailSegments(tabs, pager, strings, if (sheet) 20.dp else 16.dp) {
                             scope.launch { pager.animateScrollToPage(it) }
                         }
-                        val visited = remember(visit, tabs) { mutableStateListOf<DetailTab>() }
-                        LaunchedEffect(pager.settledPage, tabs) {
-                            tabs.getOrNull(pager.settledPage)?.let { if (it !in visited) visited.add(it) }
-                        }
                         HorizontalPager(pager, Modifier.weight(1f).padding(horizontal = if (sheet) 4.dp else 0.dp),
-                            key = { tabs[it].name }) { index ->
-                            val tab = tabs[index]
+                            key = { tabs.getOrNull(it)?.name ?: it }) { index ->
+                            val tab = tabs.getOrNull(index) ?: return@HorizontalPager
                             // A dragged preview must not start a writer, browser or plugin request.
                             // Already-visited tabs stay mounted to avoid blank swipe previews and lost scroll.
                             if (pager.settledPage == index || tab in visited) key(tab) {
@@ -212,9 +218,31 @@ internal fun ConversationDetails(
     when (presentation) {
         DetailPresentation.Page -> Dialog(onDismissRequest = up,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { content() }
-        DetailPresentation.Sheet -> DshBottomSheet(onDismissRequest = back, skipPartiallyExpanded = false) { content() }
+        DetailPresentation.Sheet -> {
+            val currentFiles by rememberUpdatedState(files)
+            val currentUp by rememberUpdatedState(up)
+            val sheetState = rememberModalBottomSheetState(
+                skipPartiallyExpanded = false,
+                confirmValueChange = { next ->
+                    if (next == SheetValue.Hidden && currentFiles.hasInnerBack) {
+                        currentUp()
+                        false
+                    } else true
+                },
+            )
+            DshBottomSheet(
+                onDismissRequest = {
+                    if (currentFiles.hasInnerBack) {
+                        currentUp()
+                        scope.launch { sheetState.show() }
+                    } else back()
+                },
+                skipPartiallyExpanded = false,
+                sheetState = sheetState,
+            ) { content() }
+        }
         DetailPresentation.Panel -> {
-            BackHandler(onBack = back)
+            BackHandler(onBack = up)
             Box(Modifier.width(width).fillMaxHeight()) { content() }
         }
     }

@@ -188,6 +188,7 @@ fun PluginSettings(
     val gateway = remember { CarrierPluginSettingsGateway(carrier, current) }
     val controller = remember { PluginSettingsController(gateway, scope, initialBundle, initialConfig) }
     var market by remember { mutableStateOf(false) }
+    val marketState = remember { PluginMarketUiState() }
     var change by remember { mutableStateOf<PluginChange?>(null) }
     var island by remember { mutableStateOf<String?>(null) }
     var seam by remember { mutableStateOf<PluginSeam?>(null) }
@@ -269,7 +270,7 @@ fun PluginSettings(
         }
     } else if (market || linked != null) {
         PluginMarket(strings, state, onBack = onBack, onInstalled = { market = false },
-            reload = controller::load, linked = linked, commandOnly = commandOnly) {
+            reload = controller::load, linked = linked, commandOnly = commandOnly, uiState = marketState) {
             if (change == null && current()) change = it
         }
     } else {

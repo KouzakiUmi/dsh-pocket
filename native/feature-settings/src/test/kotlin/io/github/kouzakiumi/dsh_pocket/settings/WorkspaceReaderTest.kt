@@ -378,4 +378,24 @@ class WorkspaceReaderTest {
             directory.delete()
         }
     }
+
+    @Test fun workspaceFileStateReportsInnerBackForSearchNestedEntriesAndInitialFileBoundary() {
+        val state = WorkspaceFileState()
+        assertFalse(state.canGoUp(state.request, null))
+
+        state.search(state.request, "report")
+        assertTrue(state.canGoUp(state.request, null))
+        state.up(state.request) { fail("clearing search must not exit") }
+        assertFalse(state.canGoUp(state.request, null))
+
+        state.open(state.request, WorkspaceFileEntry("docs", directory = true, bytes = null))
+        assertTrue(state.canGoUp(state.request, null))
+        state.open(state.request, WorkspaceFileEntry("docs/readme.md", directory = false, bytes = 12))
+        assertTrue(state.canGoUp(state.request, null))
+        assertFalse(state.canGoUp(state.request, "docs/readme.md"))
+        state.up(state.request) { fail("popping file must not exit") }
+        assertTrue(state.canGoUp(state.request, null))
+        state.up(state.request) { fail("popping folder must not exit") }
+        assertFalse(state.canGoUp(state.request, null))
+    }
 }
