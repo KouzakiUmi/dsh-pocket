@@ -10,12 +10,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdown
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownLabels
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -126,10 +129,56 @@ internal fun MarketDetails(
     onSelect: (PluginChange) -> Unit,
     onDismiss: () -> Unit,
     commandOnly: Boolean = false,
+    loadReadme: suspend (MarketEntry) -> String? = { loadMarketReadme(it) },
 ) {
+    val uriHandler = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    val entryKey = entry.name to entry.version
+    val currentEntryKey by rememberUpdatedState(entryKey)
+    val readmeUrl = remember(entry.name, entry.target.spec, entry.target.registry) { marketReadmeUrl(entry) }
+    val homepageUrl = entry.homepage?.takeIf(::isSafeMarketUrl)
     var failedShare by remember { mutableStateOf(false) }
     var shareCode by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<String?>(null) }
+    var browserError by remember(entryKey) { mutableStateOf<String?>(null) }
+    var readmeLoading by remember(entryKey) { mutableStateOf(false) }
+    var readmeLoaded by remember(entryKey) { mutableStateOf(false) }
+    var readmeFailed by remember(entryKey) { mutableStateOf(false) }
+    var readmeText by remember(entryKey) { mutableStateOf<String?>(null) }
+    fun openSafeUrl(url: String) {
+        if (!isSafeMarketUrl(url)) {
+            browserError = s.hubPluginBrowserFailed(url)
+            return
+        }
+        runCatching { uriHandler.openUri(url) }
+            .onSuccess { browserError = null }
+            .onFailure { browserError = s.hubPluginBrowserFailed(url) }
+    }
+    fun fetchReadme() {
+        if (readmeLoading || readmeUrl == null) return
+        val targetKey = entryKey
+        readmeLoading = true
+        readmeFailed = false
+        scope.launch {
+            try {
+                val text = loadReadme(entry)
+                if (currentEntryKey == targetKey) {
+                    readmeText = text
+                    readmeLoaded = true
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (currentEntryKey == targetKey) {
+                    readmeFailed = true
+                }
+            } finally {
+                if (currentEntryKey == targetKey) {
+                    readmeLoading = false
+                }
+            }
+        }
+    }
     DshBottomSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
@@ -166,7 +215,11 @@ internal fun MarketDetails(
                             Modifier.size(136.dp, 196.dp).clickable { preview = url })
                     }
                 }
-                if (entry.summary.isNotBlank()) SelectionContainer { Text(entry.summary) }
+                if (entry.summary.isNotBlank()) ChatMarkdown(
+                    sanitizeMarketMarkdown(entry.summary),
+                    onLink = ::openSafeUrl,
+                    labels = ChatMarkdownLabels.fromL10n(s),
+                )
                 if (entry.features.isNotEmpty()) Text(s.marketFeaturesTitle + " · " + entry.features.joinToString("  ") {
                     when (it) {
                         "native-slots" -> s.marketFeatureNativeSlots
@@ -184,6 +237,55 @@ internal fun MarketDetails(
                     for (flag in entry.flags) Text(s.flagDescription(flag), style = MaterialTheme.typography.bodySmall)
                     if (entry.flags.isNotEmpty()) Text(s.marketChecksNote, style = MaterialTheme.typography.bodySmall)
                 }
+            }
+            browserError?.let {
+                Text(it, Modifier.testTag("market-browser-error"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            if (readmeUrl != null) {
+                Text(s.featuresPresetDescription, style = MaterialTheme.typography.titleMedium)
+                when {
+                    readmeLoading -> {
+                        LinearProgressIndicator(Modifier.fillMaxWidth().testTag("market-readme-loading"))
+                        Text(s.stateLoading, style = MaterialTheme.typography.bodySmall)
+                    }
+                    readmeFailed -> Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            s.featuresLoadFailed,
+                            Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        TextButton(onClick = ::fetchReadme, modifier = Modifier.testTag("market-readme-retry")) {
+                            Text(s.commonRetry)
+                        }
+                    }
+                    readmeLoaded && readmeText != null -> ChatMarkdown(
+                        readmeText!!,
+                        modifier = Modifier.testTag("market-readme-content"),
+                        onLink = ::openSafeUrl,
+                        labels = ChatMarkdownLabels.fromL10n(s),
+                    )
+                    readmeLoaded -> Text(
+                        s.marketSectionEmpty,
+                        modifier = Modifier.testTag("market-readme-empty"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    else -> OutlinedButton(onClick = ::fetchReadme, modifier = Modifier.testTag("market-readme-load")) {
+                        Text(s.pluginsViewDetails)
+                    }
+                }
+            }
+            homepageUrl?.let { url ->
+                DshSettingsRow(
+                    title = s.hubPluginHomepage,
+                    modifier = Modifier.testTag("market-homepage"),
+                    subtitle = url,
+                    onClick = { openSafeUrl(url) },
+                )
             }
             installed?.version?.let { DshSettingsRow(s.hubPluginInstalledVersion, value = it) }
             if (entry.listed) DshSettingsRow(s.marketPinnedVersion, value = entry.version)

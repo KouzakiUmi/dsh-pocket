@@ -28,7 +28,7 @@ class AgentListPageTest {
     private var state by mutableStateOf(AgentUiState())
     @After fun closeHost() = host.close()
 
-    private fun show(initial: AgentUiState) {
+    private fun show(initial: AgentUiState, defaultBackendId: String? = null) {
         state = initial
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 680.dp))) {
@@ -42,6 +42,7 @@ class AgentListPageTest {
                         onAttach = { events += "attach:${it.key}" },
                         onResume = { row, backend -> events += "resume:$backend/${row.id}" },
                         onFilterHistory = { _, all -> events += "filter:$all" },
+                        defaultBackendId = defaultBackendId,
                     ))
                 }
             }
@@ -190,5 +191,13 @@ class AgentListPageTest {
         node(AgentTags.saved("s")).assertDoesNotExist()
         node(AgentActivityTags.Retry).performClick()
         assertEquals(listOf("history:codex"), events)
+    }
+
+    @Test fun rememberedDefaultBackendSurfacesAboveFoldAndShowsDefaultLabel() {
+        val engines = (1..9).map { AgentBackendInfo("engine$it", "Agent $it", false, true) }
+        show(AgentUiState(backends = engines), defaultBackendId = "engine9")
+        node(AgentTags.backend("engine9")).assertExists()
+        node("agent-backend-default-engine9").assertExists()
+        node(AgentTags.backend("engine8")).assertDoesNotExist()
     }
 }

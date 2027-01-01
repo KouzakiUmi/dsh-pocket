@@ -58,6 +58,19 @@ private fun sessionClock(strings: L10n) = remember(strings) {
         .withZone(ZoneId.systemDefault())
 }
 
+internal fun prioritizeDefaultBackend(
+    ready: List<AgentBackendInfo>,
+    defaultBackendId: String?,
+): List<AgentBackendInfo> {
+    val target = defaultBackendId?.takeIf { it.isNotBlank() } ?: return ready
+    val idx = ready.indexOfFirst { it.id == target }
+    if (idx <= 0) return ready
+    return buildList(ready.size) {
+        add(ready[idx])
+        ready.forEachIndexed { i, item -> if (i != idx) add(item) }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenActions) {
@@ -173,6 +186,7 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
         // Undetected backends can still start a session. Only a confirmed absence belongs in the folded group.
         val (available, missing) = backends.partition { it.installed || it.unchecked || it.probeTimedOut }
         val (attention, ready) = available.partition { it.signInMissing || it.unchecked || it.stale || it.probeTimedOut }
+        val orderedReady = prioritizeDefaultBackend(ready, actions.defaultBackendId)
         if (available.isNotEmpty()) {
             val limit = (BACKEND_PREVIEW - attention.size).coerceAtLeast(1)
             item("engines") {
@@ -181,10 +195,11 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
                     allReady = !allReady
                 }
             }
-            val rows = (if (allReady) ready else ready.take(limit)) + attention
+            val rows = (if (allReady) orderedReady else orderedReady.take(limit)) + attention
             itemsIndexed(rows, key = { _, it -> "backend:${it.id}" }) { i, backend ->
+                val preferred = backend.id == actions.defaultBackendId
                 ListCardRow(first = i == 0, last = i == rows.lastIndex) {
-                    key(state.detection, fresh) { BackendLine(backend, strings, actions, fresh) }
+                    key(state.detection, fresh, preferred) { BackendLine(backend, strings, actions, fresh, preferred) }
                 }
             }
         } else if (fresh && missing.isEmpty() && !showProviders) {
@@ -287,7 +302,9 @@ private fun GroupHeading(
 }
 
 @Composable
-private fun BackendLine(backend: AgentBackendInfo, strings: L10n, actions: AgentScreenActions, fresh: Boolean) {
+private fun BackendLine(
+    backend: AgentBackendInfo, strings: L10n, actions: AgentScreenActions, fresh: Boolean, preferred: Boolean = false,
+) {
     val visit = rememberCoroutineScope()
     val usable = backend.installed || backend.unchecked
     val login = actions.onSignIn?.takeIf { usable && backend.offerSignIn }
@@ -309,6 +326,12 @@ private fun BackendLine(backend: AgentBackendInfo, strings: L10n, actions: Agent
         Column(Modifier.weight(1f).padding(start = 12.dp, top = 6.dp, bottom = 6.dp)) {
             Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (note != null) Text(note, style = MaterialTheme.typography.labelMedium, color = color.warning)
+            else if (preferred) Text(
+                strings.commonDefault,
+                Modifier.testTag("agent-backend-default-$id"),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
     }
     val controls: @Composable RowScope.() -> Unit = {

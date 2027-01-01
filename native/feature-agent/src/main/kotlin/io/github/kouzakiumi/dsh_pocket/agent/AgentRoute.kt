@@ -64,6 +64,16 @@ internal fun AgentUiState.pluginSession(): AgentPluginSession? {
     return AgentPluginSession(shown.backendId, id, shown.instanceId, shown.activity.attachment)
 }
 
+internal fun connectedDefaultBackend(
+    chat: AgentChat?,
+    overHive: Boolean,
+    disabled: Set<String>,
+): String? {
+    if (overHive || chat == null || chat.connection != AgentConnection.Connected) return null
+    val id = chat.backendId.trim()
+    return id.takeIf { it.isNotBlank() && it !in disabled }
+}
+
 /** A local-only projection of the pending turn when a member overlay is popped. */
 class AgentReplyTail(
     val active: () -> Boolean,
@@ -470,6 +480,20 @@ fun AgentRoute(
             }
             val defaultsScope = rememberCoroutineScope()
             val defaultsRev by AgentChatDefaultsStore.revision.collectAsStateWithLifecycle()
+            val defaultBackendId by produceState<String?>(null, modeDefaults, defaultsRev, overHive) {
+                value = if (!overHive && modeDefaults != null) modeDefaults.loadDefaultBackend() else null
+            }
+            val connectedBackend = connectedDefaultBackend(state.chat, overHive, disabled)
+            LaunchedEffect(modeDefaults, state.chat?.id, connectedBackend) {
+                val target = connectedBackend ?: return@LaunchedEffect
+                val defaults = modeDefaults ?: return@LaunchedEffect
+                defaults.saveDefaultBackend(target) {
+                    active() && !overHive && target !in hidden &&
+                        controller.state.value.chat?.let {
+                            it.backendId == target && it.connection == AgentConnection.Connected
+                        } == true
+                }
+            }
             val activeBackend = state.chat?.backendId ?: initialBackend
             val perAgentBusySend by produceState<String?>(null, modeDefaults, activeBackend, defaultsRev) {
                 value = if (modeDefaults != null && !activeBackend.isNullOrBlank() && modeDefaults.supports(activeBackend)) {
@@ -540,7 +564,7 @@ fun AgentRoute(
                         }, back = { back(); controller.loadList(null, refresh = true) })
                     }, onSignIn = { backend ->
                         if (ownsRow(backend, welcome = true)) model.signIn = backend.id
-                    }))
+                    }, defaultBackendId = defaultBackendId))
         }
     }
 }

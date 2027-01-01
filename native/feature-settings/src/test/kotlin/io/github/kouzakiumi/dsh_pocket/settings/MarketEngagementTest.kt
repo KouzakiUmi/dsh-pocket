@@ -1,15 +1,21 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsPluginShareTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.settings.share.decodeShare
 import io.github.kouzakiumi.dsh_pocket.settings.share.marketShareCode
 import io.github.kouzakiumi.dsh_pocket.settings.share.parseLink
 import java.time.Instant
 import java.util.Base64
+import kotlin.time.Duration
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -175,5 +181,113 @@ class MarketEngagementTest {
         assertTrue(runCatching { votes.send("x", initial, true) }.isFailure)
         assertEquals(4, sent.size)
         assertEquals("""{"ed25519":"invalid"}""", secrets.stored)
+    }
+
+    @Test fun pluginChangeReportsSequentialStagesAcrossVerifyCheckRemoveInstallAndWait(): Unit = runBlocking {
+        val before = PluginBundle(
+            name = "@scope/demo", installed = true, version = "1.0.0",
+            removable = true, availability = "profile",
+        )
+        val entry = MarketEntry(
+            name = "@scope/demo", title = "Demo", summary = "", search = "",
+            target = MarketTarget("2.0.0", "@scope/demo@2.0.0"),
+            webOnly = false, risk = "low", flags = emptyList(),
+            integrity = "sha512-expected", needsApp = null,
+            withdrawn = emptyList(), sourceReady = true,
+        )
+        val inventoryJson = """[{"name":"@scope/demo","installed":true,"version":"1.0.0","removable":true,"availability":"profile"}]"""
+        val carrier = object : DshCarrier {
+            override val kind = "local"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult = when (endpoint) {
+                "pluginManager/listBundles" -> DshRpcResult.Ok(Json.parseToJsonElement(inventoryJson))
+                CarrierPluginSettingsGateway.EP_REMOVE -> DshRpcResult.Ok(Json.parseToJsonElement("""{"application":"applied"}"""))
+                CarrierPluginSettingsGateway.EP_INSTALL -> throw DshTransportException("lost reply")
+                "pluginManager/waitForInstall" -> DshRpcResult.Ok(Json.parseToJsonElement("""{"application":"applied"}"""))
+                else -> error("unexpected endpoint: $endpoint")
+            }
+        }
+        val gateway = CarrierPluginSettingsGateway(carrier)
+        val stages = mutableListOf<PluginChangeStage>()
+        val result = PluginChange(before, entry).apply(
+            gateway = gateway,
+            approved = emptyList(),
+            requestId = "req-1",
+            integrity = { _, _ -> "sha512-expected" },
+            onStage = { stages += it },
+        )
+        assertTrue(result.succeeded)
+        assertEquals(
+            listOf(
+                PluginChangeStage.Verifying,
+                PluginChangeStage.Checking,
+                PluginChangeStage.RemovingOld,
+                PluginChangeStage.Installing,
+                PluginChangeStage.Waiting,
+            ),
+            stages,
+        )
+
+        val removeStages = mutableListOf<PluginChangeStage>()
+        val removed = PluginChange(before, null).apply(
+            gateway = gateway,
+            approved = emptyList(),
+            requestId = "req-2",
+            onStage = { removeStages += it },
+        )
+        assertTrue(removed.succeeded)
+        assertEquals(listOf(PluginChangeStage.Checking, PluginChangeStage.RemovingOld), removeStages)
+
+        val strings = L10n.forTag("en")
+        assertEquals(strings.statePluginCancelling, strings.pluginChangeStageMessage(PluginChangeStage.Installing, false, true))
+        assertEquals(strings.stateLoading, strings.pluginChangeStageMessage(PluginChangeStage.Checking, true, false))
+        assertEquals(strings.statePluginRemoving, strings.pluginChangeStageMessage(PluginChangeStage.RemovingOld, true, false))
+        assertEquals(strings.marketVerifying, strings.pluginChangeStageMessage(PluginChangeStage.Verifying, false, false))
+        assertEquals(strings.stateLoading, strings.pluginChangeStageMessage(PluginChangeStage.Checking, false, false))
+        assertEquals(strings.statePluginRemoving, strings.pluginChangeStageMessage(PluginChangeStage.RemovingOld, false, false))
+        assertEquals(strings.statePluginInstalling, strings.pluginChangeStageMessage(PluginChangeStage.Installing, false, false))
+        assertEquals(strings.statePluginResultPending, strings.pluginChangeStageMessage(PluginChangeStage.Waiting, false, false))
+        assertEquals(strings.pluginsInstalling, strings.pluginChangeStageMessage(null, false, false))
+    }
+
+    @Test fun marketReadmeUrlAndSanitizationEnforceHttpsAndStripImagesAndEmptySentinel(): Unit = runBlocking {
+        val npm = MarketEntry(
+            name = "demo-plugin", title = "Demo", summary = "", search = "",
+            target = MarketTarget("1.0.0", "demo-plugin@1.0.0"),
+            webOnly = false, risk = "low", flags = emptyList(),
+            integrity = null, needsApp = null, withdrawn = emptyList(), sourceReady = true,
+        )
+        assertEquals("https://registry.npmjs.org/demo-plugin", marketReadmeUrl(npm))
+        assertEquals(
+            "https://registry.npmjs.org/%40scope%2Fdemo",
+            marketReadmeUrl(npm.copy(name = "@scope/demo", target = MarketTarget("1.0.0", "@scope/demo@1.0.0"))),
+        )
+        assertEquals(
+            "https://npm.example.org/demo-plugin",
+            marketReadmeUrl(npm.copy(target = npm.target.copy(registry = "https://npm.example.org/"))),
+        )
+        assertNull(marketReadmeUrl(npm.copy(target = MarketTarget("1.0.0", "git+https://example.org/repo.git#" + "a".repeat(40)))))
+        assertNull(marketReadmeUrl(npm.copy(name = "Invalid Name")))
+        assertNull(marketReadmeUrl(npm.copy(target = npm.target.copy(registry = "http://registry.npmjs.org"))))
+
+        assertNull(extractMarketReadme(Json.parseToJsonElement("""{"readme":"ERROR: No README data found!"}""").jsonObject))
+        assertNull(extractMarketReadme(Json.parseToJsonElement("""{"readme":"   "}""").jsonObject))
+        assertEquals(
+            "# Title\n\n[alt](https://example.org/a.png)",
+            extractMarketReadme(Json.parseToJsonElement("""{"readme":"  # Title\n\n![alt](https://example.org/a.png)  "}""").jsonObject),
+        )
+        val highSurrogate = "\uD83D"
+        val lowSurrogate = "\uDE00"
+        val longWithEmoji = "a".repeat(MAX_MARKET_README_CHARS - 1) + highSurrogate + lowSurrogate + "tail"
+        val truncated = sanitizeMarketMarkdown(longWithEmoji)
+        assertEquals("a".repeat(MAX_MARKET_README_CHARS - 1) + "\n\n…", truncated)
+
+        var fetchedUrl: String? = null
+        val loaded = loadMarketReadme(npm) { url ->
+            fetchedUrl = url
+            Json.parseToJsonElement("""{"readme":"Hello ![pic](https://example.org/p.png)"}""").jsonObject
+        }
+        assertEquals("https://registry.npmjs.org/demo-plugin", fetchedUrl)
+        assertEquals("Hello [pic](https://example.org/p.png)", loaded)
     }
 }

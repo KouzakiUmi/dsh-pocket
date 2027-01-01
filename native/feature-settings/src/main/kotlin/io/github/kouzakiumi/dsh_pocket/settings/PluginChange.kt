@@ -1,11 +1,14 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
@@ -14,6 +17,14 @@ import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
+
+internal enum class PluginChangeStage {
+    Verifying,
+    Checking,
+    RemovingOld,
+    Installing,
+    Waiting,
+}
 
 /** The source and the inventory row belong to the user's confirmation. */
 internal data class PluginChange(
@@ -32,10 +43,12 @@ internal data class PluginChange(
     suspend fun apply(
         gateway: CarrierPluginSettingsGateway, approved: List<String>, requestId: String,
         installing: (String) -> Unit = {}, integrity: suspend (String, String) -> String? = ::npmIntegrity,
+        onStage: (PluginChangeStage) -> Unit = {},
     ): PluginOperationResult {
         check(allowed && gateway.canInstall())
         // Public npm metadata, checked before an update removes anything. pnpm verifies its own download.
         entry?.integrity?.let { expected ->
+            onStage(PluginChangeStage.Verifying)
             val reported = try {
                 integrity(name, entry.version)
             } catch (cancel: CancellationException) {
@@ -43,6 +56,7 @@ internal data class PluginChange(
             } catch (_: Exception) { null }
             if (reported != expected) throw VerificationFailed(reported != null)
         }
+        onStage(PluginChangeStage.Checking)
         val active = gateway.listBundles().singleOrNull { it.name == name }
         if (imported != null) {
             if (active != null && (active.installed || active.availability != "missing" || active.official)) {
@@ -52,6 +66,7 @@ internal data class PluginChange(
         } else if (before != active) throw InventoryChanged()
         if (active?.installed == true) {
             check(gateway.canInstall())
+            onStage(PluginChangeStage.RemovingOld)
             val removed = PluginOperationResult.fromJson(gateway.call(
                 CarrierPluginSettingsGateway.EP_REMOVE,
                 buildJsonObject { put("name", name) }, 10.minutes,
@@ -70,6 +85,7 @@ internal data class PluginChange(
                 if (approved.isNotEmpty()) putJsonArray("approvedBuilds") { approved.forEach { add(it) } }
             }
         }
+        onStage(PluginChangeStage.Installing)
         installing(requestId)
         // A lost response or a cancelled UI cannot prove pnpm no longer needs the archive.
         imported?.retain = true
@@ -78,6 +94,7 @@ internal data class PluginChange(
         } catch (e: DshException) {
             if (e is DshRemoteException) throw e
             // A lost reply must never replay an install.
+            onStage(PluginChangeStage.Waiting)
             gateway.call("pluginManager/waitForInstall", buildJsonObject { put("requestId", requestId) }, 30.minutes)
         }
         val result = PluginOperationResult.fromJson(value)
@@ -86,6 +103,26 @@ internal data class PluginChange(
                 value["bundle"]?.let { it != JsonNull } == true || result.pendingBuilds.isNotEmpty()
         }
         return result
+    }
+}
+
+internal fun L10n.pluginChangeStageMessage(
+    stage: PluginChangeStage?,
+    removing: Boolean,
+    stopping: Boolean,
+): String = when {
+    stopping -> statePluginCancelling
+    removing -> when (stage) {
+        PluginChangeStage.Checking -> stateLoading
+        else -> statePluginRemoving
+    }
+    else -> when (stage) {
+        PluginChangeStage.Verifying -> marketVerifying
+        PluginChangeStage.Checking -> stateLoading
+        PluginChangeStage.RemovingOld -> statePluginRemoving
+        PluginChangeStage.Installing -> statePluginInstalling
+        PluginChangeStage.Waiting -> statePluginResultPending
+        null -> pluginsInstalling
     }
 }
 
@@ -114,7 +151,7 @@ internal fun PluginPrompt(
         title = { Text(title, maxLines = 3) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (busy) LinearProgressIndicator()
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 8.dp))
                 Text(message)
             }
         },
@@ -138,6 +175,7 @@ internal fun PluginChangeDialog(
     val host = if (local) pluginsThisDevice else commonRemoteHost
     val plugin = change.entry
     var busy by remember { mutableStateOf(false) }
+    var stage by remember { mutableStateOf<PluginChangeStage?>(null) }
     var running by remember { mutableStateOf<String?>(null) }
     var stopping by remember { mutableStateOf(false) }
     var outcome by remember { mutableStateOf<String?>(null) }
@@ -181,6 +219,7 @@ internal fun PluginChangeDialog(
     fun submit() {
         if (!busy && writable && outcome == null) {
             busy = true
+            stage = null
             scope.launch {
                 val approved = builds
                 builds = emptyList()
@@ -188,7 +227,11 @@ internal fun PluginChangeDialog(
                     // A blocked update has already removed its old copy. Never remove again on approval.
                     val action = if (approving && change.updating) change.copy(before = null) else change
                     if (!approving) beforeChange?.invoke()
-                    val result = action.apply(gateway, approved, UUID.randomUUID().toString(), installing = { running = it })
+                    val result = action.apply(
+                        gateway, approved, UUID.randomUUID().toString(),
+                        installing = { running = it },
+                        onStage = { stage = it },
+                    )
                     outcome = when {
                         result.succeeded -> {
                             val done = if (change.removing) pluginsUninstalledNamed(change.name) else pluginsInstalledNamed(change.name)
@@ -216,6 +259,7 @@ internal fun PluginChangeDialog(
                     outcome = if (change.removing) pluginsUninstallFailed else pluginsInstallFailed
                 } finally {
                     running = null
+                    stage = null
                     busy = false
                     reload()
                 }
@@ -240,12 +284,7 @@ internal fun PluginChangeDialog(
             change.updating && change.allowed -> pluginsUpdateNamed(change.name)
             else -> change.name
         },
-        message = outcome ?: when {
-            !busy -> confirmation
-            stopping -> statePluginCancelling
-            change.removing -> statePluginRemoving
-            else -> pluginsInstalling
-        },
+        message = outcome ?: if (!busy) confirmation else pluginChangeStageMessage(stage, change.removing, stopping),
         confirm = when {
             outcome != null || !writable -> null
             approving -> pluginsAllowRetry

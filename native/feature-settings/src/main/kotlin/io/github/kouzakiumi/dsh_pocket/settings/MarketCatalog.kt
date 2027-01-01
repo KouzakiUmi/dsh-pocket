@@ -281,6 +281,51 @@ internal suspend fun loadMarket(source: MarketSource, locale: String, app: Strin
         mergeMarket(community, official)
     }
 
+internal const val MAX_MARKET_README_CHARS = 32_000
+private const val MAX_MARKET_README_BYTES = 8L * 1024 * 1024
+
+internal fun isSafeMarketUrl(url: String): Boolean = url.length <= 1024 && runCatching {
+    URI(url).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null }
+}.getOrDefault(false)
+
+internal fun sanitizeMarketMarkdown(text: String, maxChars: Int = MAX_MARKET_README_CHARS): String {
+    val cleaned = text.trim().replace("![", "[")
+    if (cleaned.length <= maxChars) return cleaned
+    val end = if (maxChars > 0 && Character.isHighSurrogate(cleaned[maxChars - 1])) maxChars - 1 else maxChars
+    return cleaned.substring(0, end) + "\n\n…"
+}
+
+internal fun marketReadmeUrl(entry: MarketEntry): String? {
+    if (entry.target.spec.startsWith("git+") || !validPluginName(entry.name)) return null
+    val base = (entry.target.registry ?: "https://registry.npmjs.org").trimEnd('/')
+    if (!validSource(base, false)) return null
+    return runCatching {
+        base.toHttpUrl().newBuilder().addPathSegment(entry.name).build().toString()
+    }.getOrNull()
+}
+
+internal fun extractMarketReadme(doc: JsonObject): String? {
+    val raw = doc.text("readme")?.trim() ?: return null
+    if (raw.isEmpty() || raw.equals("ERROR: No README data found!", ignoreCase = true)) return null
+    return sanitizeMarketMarkdown(raw).takeIf { it.isNotBlank() }
+}
+
+private fun marketReadmeFile(url: String): JsonObject =
+    marketHttp.newCall(Request.Builder().url(url).header("Accept", "application/json").build()).execute().use { response ->
+        check(response.code == 200)
+        val source = checkNotNull(response.body).source()
+        check(!source.request(MAX_MARKET_README_BYTES + 1))
+        Json.parseToJsonElement(source.readUtf8()).jsonObject
+    }
+
+internal suspend fun loadMarketReadme(
+    entry: MarketEntry,
+    fetch: (String) -> JsonObject = ::marketReadmeFile,
+): String? = withContext(Dispatchers.IO) {
+    val url = marketReadmeUrl(entry) ?: return@withContext null
+    extractMarketReadme(fetch(url))
+}
+
 internal suspend fun npmIntegrity(name: String, version: String): String? = withContext(Dispatchers.IO) {
     val uri = "https://registry.npmjs.org/".toHttpUrl().newBuilder().addPathSegment(name).addPathSegment(version).build()
     (marketFile(uri.toString())["dist"] as? JsonObject)?.text("integrity")

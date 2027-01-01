@@ -79,4 +79,43 @@ class MarketEngagementComposeTest {
         compose.runOnIdle { assertEquals(listOf("fun", "cute"), current.value.choice.tags) }
         assertEquals(2, requested.get())
     }
+
+    @Test fun marketDetailsLoadsReadmeOnlyOnDemandAndRecoversFromFailure() {
+        val requests = AtomicInteger()
+        val entry = MarketEntry(
+            "demo-plugin", "Demo", "Summary text", "", MarketTarget("1.0.0", "demo-plugin@1.0.0"),
+            false, "low", emptyList(), null, null, emptyList(), true,
+            listed = true, homepage = "https://example.org/demo",
+        )
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                MarketDetails(
+                    s = s,
+                    entry = entry,
+                    installed = null,
+                    label = "Ready",
+                    loading = false,
+                    vote = MarketVote(MarketChoice(), MarketCounts()),
+                    ready = true,
+                    send = { next, _ -> next },
+                    onConfirmed = {},
+                    onSelect = {},
+                    onDismiss = {},
+                    loadReadme = {
+                        if (requests.incrementAndGet() == 1) error("offline")
+                        "# Readme Heading\n\nDetailed docs"
+                    },
+                )
+            }
+        }
+        compose.onNodeWithTag("market-homepage").assertExists()
+        compose.onNodeWithTag("market-readme-load").assertExists()
+        compose.runOnIdle { assertEquals(0, requests.get()) }
+        compose.onNodeWithTag("market-readme-load").performClick()
+        compose.waitUntil(3_000) { compose.onAllNodesWithTag("market-readme-retry").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, requests.get())
+        compose.onNodeWithTag("market-readme-retry").performClick()
+        compose.waitUntil(3_000) { compose.onAllNodesWithTag("market-readme-content").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(2, requests.get())
+    }
 }

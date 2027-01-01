@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
@@ -12,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -325,5 +327,37 @@ class AgentInitialSessionTest {
         pending.complete("""{"live":[$session]}""")
         assertNull(first.state.value.chat)
         assertEquals(listOf("list", "sessions"), calls.map { it.first })
+    }
+
+    @Test fun defaultBackendOnlyPersistsAfterConnectedAndPrioritizesRememberedReadyEngine(): Unit = runBlocking {
+        val base = AgentChat("codex", connection = AgentConnection.Connected)
+        for (state in AgentConnection.entries.filterNot { it == AgentConnection.Connected }) {
+            assertNull(connectedDefaultBackend(base.copy(connection = state), overHive = false, disabled = emptySet()))
+        }
+        assertNull(connectedDefaultBackend(base, overHive = true, disabled = emptySet()))
+        assertNull(connectedDefaultBackend(base, overHive = false, disabled = setOf("codex")))
+        assertNull(connectedDefaultBackend(base.copy(backendId = "  "), overHive = false, disabled = emptySet()))
+        assertEquals("codex", connectedDefaultBackend(base, overHive = false, disabled = emptySet()))
+
+        val prefs = mutableMapOf<String, String>()
+        val office = AgentModeDefaults("ssh.office", prefs::get, { k, v -> prefs[k] = v; true }, Dispatchers.Unconfined)
+        val home = AgentModeDefaults("local.local", prefs::get, { k, v -> prefs[k] = v; true }, Dispatchers.Unconfined)
+        assertEquals(false, office.saveDefaultBackend("codex") { false })
+        assertEquals(false, office.saveDefaultBackend("bad@id") { true })
+        assertTrue(prefs.isEmpty())
+        assertTrue(office.saveDefaultBackend("codex") { true })
+        assertEquals("codex", prefs["agent_default_backend.ssh.office"])
+        assertEquals("codex", office.loadDefaultBackend())
+        assertNull(home.loadDefaultBackend())
+        val broken = AgentModeDefaults("ssh.office", { error("disk error") }, { _, _ -> false }, Dispatchers.Unconfined)
+        assertNull(broken.loadDefaultBackend())
+
+        val engines = (1..9).map { AgentBackendInfo("engine$it", "Agent $it", false, true) }
+        val promoted = prioritizeDefaultBackend(engines, "engine9")
+        assertEquals("engine9", promoted.first().id)
+        assertEquals((1..8).map { "engine$it" }, promoted.drop(1).map { it.id })
+        assertEquals(engines, prioritizeDefaultBackend(engines, null))
+        assertEquals(engines, prioritizeDefaultBackend(engines, "missing"))
+        assertEquals(engines, prioritizeDefaultBackend(engines, "engine1"))
     }
 }

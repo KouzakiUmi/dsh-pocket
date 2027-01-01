@@ -52,6 +52,8 @@ class AgentModeDefaults internal constructor(
 
     internal fun commands(backend: String) = if (supports(backend)) commandInventory?.slot(hostKey, backend) else null
 
+    private fun defaultBackendKey() = "agent_default_backend.$hostKey"
+
     private fun record(backend: String): JsonObject {
         val raw = read("agent_defaults.$hostKey.$backend") ?: return JsonObject(emptyMap())
         return Json.parseToJsonElement(raw).jsonObject
@@ -67,6 +69,38 @@ class AgentModeDefaults internal constructor(
             throw cancelled
         } catch (_: Exception) {
             AgentModeDefault(unreadable = true)
+        }
+    }
+
+    internal suspend fun loadDefaultBackend(): String? = serial.withLock {
+        if (hostKey.isBlank()) return@withLock null
+        try {
+            withContext(io) {
+                read(defaultBackendKey())?.trim()?.takeIf { it.isNotBlank() && it.length <= 128 && '@' !in it }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal suspend fun saveDefaultBackend(backend: String, current: () -> Boolean): Boolean = serial.withLock {
+        val clean = backend.trim()
+        if (!supports(clean) || clean.length > 128 || !current()) return@withLock false
+        try {
+            val latest = withContext(io) {
+                read(defaultBackendKey())?.trim()?.takeIf { it.isNotBlank() && it.length <= 128 && '@' !in it }
+            }
+            if (latest == clean) return@withLock true
+            if (!current()) return@withLock false
+            val saved = withContext(io) { write(defaultBackendKey(), clean) }
+            if (saved) AgentChatDefaultsStore.revision.value++
+            saved
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
         }
     }
 

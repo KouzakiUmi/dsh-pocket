@@ -235,6 +235,7 @@ data class AgentScreenActions(
     val onCloseChat: ((AgentChat) -> Unit)? = null,
     val onCloseLive: ((AgentLiveSession) -> Unit)? = null,
     val onCloseAllLive: ((List<AgentLiveSession>) -> Unit)? = null,
+    val defaultBackendId: String? = null,
 )
 
 object AgentTags {
