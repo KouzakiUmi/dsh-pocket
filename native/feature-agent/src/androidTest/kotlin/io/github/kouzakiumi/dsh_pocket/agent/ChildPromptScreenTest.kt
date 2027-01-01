@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.testTag
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatModelSheetTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelLayer
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelSlide
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTimelineState
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatTimelineState
@@ -136,6 +137,7 @@ class ChildPromptScreenTest {
             choose("fast")
             rule.waitUntil(5_000) { modelChanges.size == 1 }
             rule.onNodeWithTag(ChatModelSheetTags.Sheet).assertDoesNotExist()
+            rule.onNodeWithTag("child-model-failed").assertDoesNotExist()
             picker.assertIsNotEnabled()
             rule.onNodeWithTag(ChatComposerTags.Field).performTextInput("still writing")
             rule.onNodeWithTag(ChatComposerTags.Primary).assertIsNotEnabled()
@@ -144,12 +146,21 @@ class ChildPromptScreenTest {
         } finally {
             firstModelReply.complete(Unit)
         }
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("child-model-failed").fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNodeWithTag("child-model-failed").assertExists()
         rule.onNodeWithTag(ChatComposerTags.Field).assertTextContains("still writing")
         grant.assertIsSelected()
         rule.onNodeWithTag(ChatComposerTags.Primary).assertIsEnabled()
         choose("other")
         rule.waitUntil(5_000) { modelChanges.size == 2 }
+        val selected = hasTestTag("child-model-open") and isEnabled() and hasText("other")
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(selected).fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodesWithTag("child-model-failed").fetchSemanticsNodes().isEmpty() &&
+                rule.onAllNodesWithTag(ChatModelSheetTags.Sheet).fetchSemanticsNodes().isEmpty()
+        }
         picker.assertIsEnabled().assertTextContains("other")
         rule.onNodeWithTag("child-model-failed").assertDoesNotExist()
         rule.onNodeWithTag(ChatModelSheetTags.Sheet).assertDoesNotExist()
@@ -200,6 +211,9 @@ class ChildPromptScreenTest {
             }
         }
         rule.onNodeWithTag("chat_timeline").performScrollToIndex(0)
+        rule.waitUntil(5_000) {
+            rule.runOnIdle { !timeline.pinned && timeline.listState.firstVisibleItemIndex == 0 }
+        }
         fun anchor() = rule.runOnIdle {
             assertFalse(timeline.pinned)
             assertEquals(boundary, timeline.listState.layoutInfo.viewportSize.height)
@@ -207,13 +221,22 @@ class ChildPromptScreenTest {
         }
         val top = anchor()
         rule.onNodeWithTag("child-history").assertIsDisplayed().assertHasClickAction().performClick()
+        rule.waitUntil(5_000) { rule.runOnIdle { loads.size == 1 } }
         assertEquals(top, anchor())
         rule.runOnIdle {
             assertEquals(listOf(window), loads)
             page.complete(Unit)
         }
+        // The loading indicator replaces the button before the new page is laid out.
+        rule.waitUntil(5_000) {
+            rule.runOnIdle { first == 1 && timeline.listState.layoutInfo.totalItemsCount == window.through }
+        }
         assertEquals(top, anchor())
         rule.onNodeWithTag("chat_timeline").performScrollToIndex(0)
+        rule.waitUntil(5_000) {
+            rule.onNodeWithText("row 1").isDisplayed() &&
+                rule.onAllNodesWithTag("child-history").fetchSemanticsNodes().isEmpty()
+        }
         rule.onNodeWithText("row 1").assertIsDisplayed()
         rule.onNodeWithTag("child-history").assertDoesNotExist()
     }
@@ -376,6 +399,7 @@ class ChildPromptScreenTest {
     }
 
     private fun verifyQuickPanel(childMode: String) {
+        var panel: ChatPanelSlide? = null
         rule.setContent {
             DshTheme(darkTheme = false) {
                 val member = TeamMember("child", "Review", false, "active", null, false, null, null, childMode)
@@ -383,6 +407,7 @@ class ChildPromptScreenTest {
                     carrier, "root", member, s, load = { null }, onBack = {}, current = { true }, drafts = drafts,
                     quickPanelEnabled = true,
                     quickPanel = { slide ->
+                        SideEffect { panel = slide }
                         ChatPanelLayer(slide, s.commonClose, "subagent-panel-layer", "subagent-quick-panel") {
                             TextButton(slide::close, Modifier.testTag("subagent-panel-close")) {
                                 Text(s.commonClose)
@@ -392,9 +417,16 @@ class ChildPromptScreenTest {
                 )
             }
         }
+        fun waitForOpenPanel() {
+            rule.waitUntil(5_000) {
+                rule.runOnIdle { panel?.fraction == 1f } &&
+                    rule.onNodeWithTag("subagent-quick-panel").isDisplayed()
+            }
+        }
         if (childMode == "continuable") waitForGrant()
         rule.onNodeWithTag("subagent-quick-panel").assertDoesNotExist()
         rule.onNodeWithText("Review").performClick()
+        waitForOpenPanel()
         rule.onNodeWithTag("subagent-quick-panel").assertIsDisplayed()
         rule.onNodeWithTag("subagent-panel-close").performClick()
         rule.waitUntil(5_000) {
@@ -403,6 +435,7 @@ class ChildPromptScreenTest {
         rule.onNodeWithTag("agent-team-conversation").performTouchInput {
             swipe(start = Offset(width * 0.9f, height * 0.5f), end = Offset(width * 0.2f, height * 0.5f))
         }
+        waitForOpenPanel()
         rule.onNodeWithTag("subagent-quick-panel").assertIsDisplayed()
         rule.onNodeWithTag("subagent-panel-close").performClick()
         rule.waitUntil(5_000) {
