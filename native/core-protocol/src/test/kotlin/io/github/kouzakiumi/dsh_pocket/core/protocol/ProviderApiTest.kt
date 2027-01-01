@@ -8,6 +8,57 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProviderApiTest {
+    @Test fun startupRetriesOnlyTheFailingReadBeforeMappingIssues(): Unit = runBlocking(HostReadDelay {}) {
+        val host = Host()
+        var settings = 0
+        var credentials = 0
+        var accounts = 0
+        var writes = 0
+        val cold = object : DshCarrier by host {
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                when (endpoint) {
+                    "settings/describe" -> if (++settings <= 3)
+                        return DshRpcResult.Error(DshRemoteException("gateway/not-ready", "cold"))
+                    "credentials/describe" -> if (++credentials == 1) throw DshHttpException(503, "cold")
+                    "appAuth/list" -> if (++accounts == 1) throw DshHttpException(503, "starting")
+                    "settings/mutate" -> { writes++; throw DshHttpException(503, "lost") }
+                }
+                return host.call(endpoint, args, timeout)
+            }
+        }
+        val api = ProviderApi(cold)
+        api.load()
+        assertEquals(4, settings)
+        assertEquals(2, credentials)
+        assertEquals(2, accounts)
+        val failure = runCatching {
+            cold.settingsRpc("settings/mutate", JsonObject(emptyMap()), readyWhile = { true }) {}
+        }.exceptionOrNull()
+        assertTrue(failure is DshHttpException)
+        assertEquals(1, writes)
+    }
+
+    @Test fun closedOptionalLookupRetiresTheWholeSnapshot(): Unit = runBlocking(HostReadDelay { fail("unexpected wait") }) {
+        val host = Host()
+        val retired = object : DshCarrier by host {
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                if (endpoint == "appAuth/list") throw DshClosedException()
+                return host.call(endpoint, args, timeout)
+            }
+        }
+        val error = runCatching { ProviderApi(retired).load() }.exceptionOrNull()
+        assertEquals(ProviderIssue.Offline, (error as? ProviderFailure)?.issue)
+    }
+
+    @Test fun missingSettingsAreReportedImmediately(): Unit = runBlocking(HostReadDelay { fail("unexpected wait") }) {
+        val host = object : DshCarrier by Host() {
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?) =
+                DshRpcResult.Error(DshRemoteException("gateway/method-not-found", "missing"))
+        }
+        val error = runCatching { ProviderApi(host).load() }.exceptionOrNull()
+        assertEquals(ProviderIssue.Unsupported, (error as? ProviderFailure)?.issue)
+    }
+
     @Test fun emptyPickerChecksOnlyPresenceAndPreservesUnknownOrReadOnlyKeys(): Unit = runBlocking {
         val host = Host()
         val api = ProviderApi(host)

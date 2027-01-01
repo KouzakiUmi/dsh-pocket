@@ -457,7 +457,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
     private fun waitForPreviousRootSession() = checkPreviousRootSession(
         probe = { PersonalRootSession.markerState(installer.baseDir) },
     ) { delay ->
-        log("[dsh-app] previous root session still reserved; retrying once in ${delay}ms", "system")
+        log("[dsh-app] previous root session still reserved; next check in ${delay}ms (up to 4 retries)", "system")
         cleanupRetry = true
         try {
             emitStatus()

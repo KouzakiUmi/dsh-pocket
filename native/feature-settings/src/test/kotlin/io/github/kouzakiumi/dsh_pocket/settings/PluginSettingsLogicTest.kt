@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HostReadDelay
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
@@ -572,7 +573,7 @@ class PluginSettingsLogicTest {
     }
 
     @Test(timeout = 30_000)
-    fun loaderFailureDoesNotDiscardVerifiedBundlesOrTheirConfigAndRetryRecovers(): Unit = runBlocking {
+    fun loaderFailureDoesNotDiscardVerifiedBundlesOrTheirConfigAndRetryRecovers(): Unit = runBlocking(HostReadDelay {}) {
         val bundle = PluginBundle(name = "tools", enabled = true, installed = true)
         val entry = PluginEntry("search-plugin", "search")
         val config = PluginConfigEntrySummary(entry.entryId, configurable = true)

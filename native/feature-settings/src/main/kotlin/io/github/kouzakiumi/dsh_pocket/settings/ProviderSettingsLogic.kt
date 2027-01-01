@@ -157,7 +157,7 @@ internal class ProviderController(
 
     private suspend fun reload(route: String? = null): ProviderState {
         val snapshot = try {
-            api.load()
+            api.load { !closed }
         } catch (failure: ProviderFailure) {
             return ProviderState(issue = failure.issue)
         }

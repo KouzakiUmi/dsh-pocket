@@ -29,6 +29,53 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class SessionDirectoryTest {
+    @Test fun startupBackoffIsBoundedAndChecksOwnershipAfterEveryPause() {
+        val waits = mutableListOf<Long>()
+        runBlocking(HostReadDelay { waits.add(it) }) {
+            var calls = 0
+            val failure = runCatching {
+                readWhenReady({ true }) {
+                    readWhenReady<Unit>({ true }) {
+                        if (++calls == 1) throw DshTransportException("connect", java.net.ConnectException())
+                        throw DshHttpException(503, "starting")
+                    }
+                }
+            }.exceptionOrNull()
+            assertTrue(failure is DshHttpException)
+            assertEquals(5, calls)
+            assertEquals(listOf(250L, 750L, 1_500L, 2_500L), waits)
+        }
+        var current = true
+        runBlocking(HostReadDelay { current = false }) {
+            var calls = 0
+            val failure = runCatching {
+                readWhenReady<Unit>({ current }) {
+                    calls++
+                    throw DshRemoteException("gateway/not-ready", "starting")
+                }
+            }.exceptionOrNull()
+            assertTrue(failure is DshClosedException)
+            assertEquals(1, calls)
+        }
+    }
+
+    @Test fun startupNeverWaitsForPermanentFailures(): Unit = runBlocking(HostReadDelay { fail("unexpected wait") }) {
+        for (error in listOf(
+            DshClosedException(), DshCarrierRefusedException("unsupported", "denied"),
+            DshHttpException(401, "login"), DshHttpException(403, "denied"), DshHttpException(404, "absent"),
+            DshRemoteException("gateway/lookup-not-found", "absent"),
+            DshRemoteException("gateway/method-not-found", "absent"),
+            DshRemoteException("METHOD_NOT_ALLOWED", "denied"),
+            DshTransportException("wrapped", DshClosedException()),
+            DshTransportException("wrapped", DshHttpException(403, "denied")),
+        )) {
+            var calls = 0
+            val failure = runCatching { readWhenReady<Unit>({ true }) { calls++; throw error } }.exceptionOrNull()
+            assertEquals(error.javaClass, failure?.javaClass)
+            assertEquals(1, calls)
+        }
+    }
+
     @Test(timeout = 5_000) fun streamedSearchContinuesWithAllSeenIdsAndRejectsRepeatedPages(): Unit = runBlocking {
         val carrier = WorkspaceFeedTest.FakeCarrier()
         val first = async { carrier.searchSessionWindow("needle") }

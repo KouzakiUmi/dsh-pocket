@@ -2,12 +2,15 @@ package io.github.kouzakiumi.dsh_pocket.core.protocol
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import java.net.URI
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
 private const val namespace = "llm-pi-ai"
@@ -167,26 +170,31 @@ class ProviderApi(
         if (snapshot.owner !== owner) failProvider(ProviderIssue.Conflict)
     }
 
+    // The concurrent lookups (including subscriptions) inherit this guard only during load.
+    // Preflight checks and confirmations outside a page load keep their original policy.
+    private class PageRead(val current: () -> Boolean) : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<PageRead>
+    }
+
     internal suspend fun rpc(endpoint: String, args: JsonObject = JsonObject(emptyMap())): JsonElement? {
         currentCoroutineContext().ensureActive()
+        val readyWhile = currentCoroutineContext()[PageRead]?.current
         val headers = endpoint == "llm/discoverModelsWithHeaders"
         try {
-            val result = carrier.callWithReadRecovery(endpoint, args, 30.seconds) {
+            val result = carrier.settingsRpc(endpoint, args, 30.seconds, readyWhile) {
                 if (!carrier.allowsEndpoint(endpoint)) {
                     failProvider(if (headers) ProviderIssue.HeaderUnsupported else ProviderIssue.Unsupported)
                 }
             }
             // Some bridges finish even after their coroutine has been retired.
             currentCoroutineContext().ensureActive()
-            return when (result) {
-                is DshRpcResult.Error -> throw result.error
-                is DshRpcResult.Ok -> result.value
-            }
+            return result
         } catch (_: CancellationException) {
             currentCoroutineContext().ensureActive()
             failProvider(ProviderIssue.Offline)
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
+            if (readyWhile != null && e is DshClosedException) throw e
             failProvider(providerIssue(e, headers))
         }
     }
@@ -303,7 +311,14 @@ class ProviderApi(
             .takeIf { it.enterKey || it.add }
     }
 
-    suspend fun load(): ProviderSnapshot = coroutineScope {
+    suspend fun load(current: () -> Boolean = { true }): ProviderSnapshot = try {
+        withContext(PageRead(current)) { loadSnapshot() }
+    } catch (_: DshClosedException) {
+        // A retired login invalidates the entire snapshot, even for an optional lookup.
+        failProvider(ProviderIssue.Offline)
+    }
+
+    private suspend fun CoroutineScope.loadSnapshot(): ProviderSnapshot {
         val settings = settings()
         val credentials = async { optional { credentials(settings.refs() + deepSeekRef) }.orEmpty() }
         val registered = async {
@@ -331,7 +346,7 @@ class ProviderApi(
         val keys = credentials.await()
         val routes = registered.await()
         val bad = invalid.await()
-        ProviderSnapshot(
+        return ProviderSnapshot(
             owner, settings.references,
             settings.revision, settings.writable && settings.section != null,
             settings.providers.keys.mapNotNull { id ->

@@ -32,11 +32,11 @@ class PluginSettingsStartupTest {
     private val installed = DshRpcResult.Ok(Json.parseToJsonElement("""[{"name":"tools","installed":true}]"""))
 
     @Test(timeout = 10_000)
-    fun aColdHostRetriesEachLookupButNeverTheToggle(): Unit = runBlocking {
+    fun aColdHostRetriesEachLookupButNeverTheToggle(): Unit = runBlocking(HostReadDelay {}) {
         val toggle = "pluginManager/setBundleEnabled"
         val host = Host { endpoint, attempt ->
             when (endpoint) {
-                bundles -> if (attempt == 1) DshRpcResult.Error(DshRemoteException("gateway/not-ready", "cold")) else installed
+                bundles -> if (attempt <= 4) DshRpcResult.Error(DshRemoteException("gateway/not-ready", "cold")) else installed
                 plugins -> if (attempt == 1) throw DshHttpException(503, "busy")
                     else DshRpcResult.Ok(Json.parseToJsonElement("""[{"entryId":"search","moduleName":"search"}]"""))
                 toggle -> throw DshTransportException("lost response")
@@ -53,7 +53,7 @@ class PluginSettingsStartupTest {
         }
         controller.toggleBundle("tools", true)
         assertEquals(PluginNoticeKind.ToggleFailed, controller.state.first { it.busyKeys.isEmpty() }.noticeKind)
-        assertEquals(listOf(bundles, bundles, plugins, plugins, toggle), host.calls)
+        assertEquals(List(5) { bundles } + listOf(plugins, plugins, toggle), host.calls)
     }
 
     @Test(timeout = 10_000)

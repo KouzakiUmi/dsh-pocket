@@ -50,7 +50,29 @@ class DevicesLogicTest {
         assertEquals(600_000L, host.signedDevices()!!.intervalMs)
     }
 
-    @Test fun onlyAnExactOptionalRouteAbsenceOrRelayDenialHidesTheDirectory() = runBlocking {
+    @Test fun coldDirectoryRetriesButLogoutIsNeverReplayed(): Unit = runBlocking(HostReadDelay {}) {
+        val host = Host()
+        var reads = 0
+        var writes = 0
+        val carrier = object : DshCarrier by host {
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                if (endpoint == "deviceHub/requestLogout") {
+                    writes++
+                    throw DshHttpException(503, "lost")
+                }
+                if (++reads <= 3) return DshRpcResult.Error(DshRemoteException("gateway/not-ready", "cold"))
+                return host.call(endpoint, args, timeout)
+            }
+        }
+        val snapshot = carrier.signedDevices()!!
+        assertEquals(4, reads)
+        assertTrue(runCatching { snapshot.signOut(snapshot.devices[1]) }.exceptionOrNull() is DshHttpException)
+        assertEquals(1, writes)
+    }
+
+    @Test fun onlyAnExactOptionalRouteAbsenceOrRelayDenialHidesTheDirectory() = runBlocking(
+        HostReadDelay { fail("unexpected wait") },
+    ) {
         val host = Host()
         val denied = DshRpcResult.Error(DshRemoteException("METHOD_NOT_ALLOWED", "private"))
         host.reply = denied

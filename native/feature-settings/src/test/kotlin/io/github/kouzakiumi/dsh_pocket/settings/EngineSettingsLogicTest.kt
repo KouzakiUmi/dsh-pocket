@@ -172,6 +172,25 @@ class EngineSettingsLogicTest {
 
     private fun interrupted(endpoint: String) = DshTransportException(endpoint, java.io.EOFException())
 
+    @Test fun settingsAndCatalogRecoverIndependentlyOnColdStart(): Unit = runBlocking(HostReadDelay {}) {
+        var reads = 0
+        var catalogs = 0
+        peer.afterRead = { if (++reads <= 3) throw DshHttpException(502, "cold") }
+        peer.afterModels = { if (++catalogs == 1) throw DshRemoteException("gateway/service-unavailable", "cold") }
+        assertTrue("subagent" in api.load().sections)
+        assertEquals("m", api.models().models.single().id)
+        assertEquals(4, reads)
+        assertEquals(2, catalogs)
+        assertTrue(peer.mutations.isEmpty())
+    }
+
+    @Test fun retirementDuringBackoffStopsTheSettingsRead(): Unit = runBlocking(HostReadDelay { api.retire() }) {
+        var reads = 0
+        peer.afterRead = { reads++; throw DshHttpException(503, "cold") }
+        fails(EngineIssue.Host) { api.load() }
+        assertEquals(1, reads)
+    }
+
     @Test fun modelRetryRechecksBothTheLoginAndItsAdvertisedCapabilities(): Unit = runBlocking {
         for (retire in listOf(true, false)) {
             var requests = 0

@@ -67,18 +67,18 @@ class RootRestartHandoffTest {
         } finally { if(p.isAlive)p.destroyForcibly() }
     }
 
-    @Test fun coldLaunchRechecksOnlyAPresentMarkerAndOnlyOnce() {
+    @Test fun coldLaunchRechecksOnlyPresentMarkersEveryFiveSecondsForAtMostTwentySeconds() {
         val absent = PersonalRootSession.Companion.MarkerState.ABSENT
         val present = PersonalRootSession.Companion.MarkerState.PRESENT
         val unknown = PersonalRootSession.Companion.MarkerState.UNKNOWN
         for (initial in listOf(absent, unknown)) {
             assertEquals(initial, checkPreviousRootSession({ initial }) { fail("unexpected retry") })
         }
-        for (result in listOf(absent, present, unknown)) {
-            val states = listOf(present, result).iterator()
+        for ((retries, result) in listOf(1 to absent, 2 to unknown, 3 to absent, 4 to absent, 4 to present)) {
+            val states = (List(retries) { present } + result).iterator()
             val delays = mutableListOf<Long>()
             assertEquals(result, checkPreviousRootSession(states::next) { delays.add(it) })
-            assertEquals(listOf(20_000L), delays)
+            assertEquals(List(retries) { 5_000L }, delays)
             assertFalse(states.hasNext())
         }
     }

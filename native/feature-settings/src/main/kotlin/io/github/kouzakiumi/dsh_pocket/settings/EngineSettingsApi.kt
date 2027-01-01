@@ -1,11 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
-import io.github.kouzakiumi.dsh_pocket.core.protocol.callWithReadRecovery
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
-import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
+import io.github.kouzakiumi.dsh_pocket.core.protocol.settingsRpc
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -44,25 +45,28 @@ internal class EngineSettingsApi(
 
     fun retire() { retired.set(true) }
 
+    private fun live() = !retired.get() && current()
+
     private suspend fun checkLive() {
         currentCoroutineContext().ensureActive()
-        if (retired.get() || !current()) engineFailure(EngineIssue.Host)
+        if (!live()) engineFailure(EngineIssue.Host)
     }
 
-    private suspend fun call(endpoint: String, arguments: JsonObject = JsonObject(emptyMap())): JsonElement? {
-        val result = carrier.callWithReadRecovery(endpoint, arguments) {
+    private suspend fun call(
+        endpoint: String, arguments: JsonObject = JsonObject(emptyMap()), startup: Boolean = false,
+    ): JsonElement? {
+        return try {
+            carrier.settingsRpc(endpoint, arguments, readyWhile = if (startup) ::live else null) {
+                checkLive()
+                if (!carrier.allowsEndpoint(endpoint)) engineFailure(EngineIssue.Unsupported)
+            }
+        } finally {
             checkLive()
-            if (!carrier.allowsEndpoint(endpoint)) engineFailure(EngineIssue.Unsupported)
-        }
-        checkLive()
-        return when (result) {
-            is DshRpcResult.Error -> throw result.error
-            is DshRpcResult.Ok -> result.value
         }
     }
 
-    private suspend fun describe(readCredentials: Boolean = true): EngineSnapshot {
-        val response = call("settings/describe") as? JsonObject ?: engineFailure(EngineIssue.Malformed)
+    private suspend fun describe(readCredentials: Boolean = true, startup: Boolean = false): EngineSnapshot {
+        val response = call("settings/describe", startup = startup) as? JsonObject ?: engineFailure(EngineIssue.Malformed)
         val sections = withContext(Dispatchers.Default) {
             readEngineSections(response, locale, mediaOnly, scoped, remoteLogOptOut)
         }
@@ -73,7 +77,7 @@ internal class EngineSettingsApi(
             try {
                 val rows = call("credentials/describe", buildJsonObject {
                     put("refs", JsonArray(refs.map(::JsonPrimitive)))
-                }) as? JsonObject ?: engineFailure(EngineIssue.Malformed)
+                }, startup) as? JsonObject ?: engineFailure(EngineIssue.Malformed)
                 refs.mapNotNull { ref ->
                     val row = rows[ref] as? JsonObject ?: return@mapNotNull null
                     val environment = row.engineText("source") == "env"
@@ -82,6 +86,8 @@ internal class EngineSettingsApi(
                 }.toMap()
             } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (closed: DshClosedException) {
+                throw closed
             } catch (_: Exception) {
                 // Unrelated settings remain available. Unknown credential state denies both edits and clearing.
                 emptyMap()
@@ -92,7 +98,13 @@ internal class EngineSettingsApi(
         return EngineSnapshot(owner, sections, writable, statuses)
     }
 
-    suspend fun load(): EngineSnapshot = serial.withLock { describe() }
+    suspend fun load(): EngineSnapshot = serial.withLock {
+        try {
+            describe(startup = true)
+        } catch (_: DshClosedException) {
+            engineFailure(EngineIssue.Host)
+        }
+    }
 
     /** The Host's busy-send preference (`steer`, `queue`, or null when unset). */
     suspend fun busyEnter(): String? = serial.withLock {
@@ -106,7 +118,8 @@ internal class EngineSettingsApi(
     suspend fun models(): ModelCatalog {
         checkLive()
         if (!carrier.allowsEndpoint("models/catalog")) engineFailure(EngineIssue.Models)
-        return SessionDirectory.from(carrier, ::checkLive).listModels().also { checkLive() }
+        val directory = SessionDirectory.from(carrier, ::checkLive)
+        return try { readWhenReady(::live) { directory.listModels() } } finally { checkLive() }
     }
 
     fun shared(field: EngineField) = field.secret && local && field.credential == SHARED_MODEL_KEY

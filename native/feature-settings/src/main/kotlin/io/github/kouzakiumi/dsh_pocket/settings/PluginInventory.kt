@@ -192,7 +192,7 @@ internal suspend fun readInventory(
         buildJsonObject { put("entries", entries) }
     }
     val raw = if (!carrier.allowsEndpoint(INVENTORY)) listEntries() else try {
-        readWhenReady(current) {
+        readWhenReady(current, optionalRoute = true) {
             gateway.call(INVENTORY, JsonObject(emptyMap())) as? JsonObject
                 ?: throw DshProtocolException("Invalid plugin inventory")
         }

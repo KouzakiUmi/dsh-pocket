@@ -38,7 +38,7 @@ fun rememberDevicesAvailable(carrier: DshCarrier?, current: () -> Boolean): Bool
     LaunchedEffect(carrier) {
         if (carrier != null) {
             snapshotFlow { resumed && owns() }.first { it }
-            val list = try { carrier.signedDevices() }
+            val list = try { carrier.signedDevices { owns() } }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
             ensureActive()
@@ -93,7 +93,7 @@ private fun DevicesContent(
                 snapshotFlow { active() && confirmation == null && signingOut == null }.first { it }
                 loading = true
                 failed = false
-                val result = try { carrier.signedDevices() }
+                val result = try { carrier.signedDevices { owns() } }
                 catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { failed = true; null }
                 ensureActive()
