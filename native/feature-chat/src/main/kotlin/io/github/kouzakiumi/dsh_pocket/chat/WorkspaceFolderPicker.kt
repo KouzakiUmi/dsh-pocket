@@ -53,7 +53,7 @@ fun WorkspaceFolderPicker(
         val first = start
         if (first == null) {
             WorkspaceFolderLocations(
-                strings, picker, managedLocal, phoneStorage, workingDir, recent, onDismiss,
+                strings, picker, carrier, managedLocal, phoneStorage, workingDir, recent, onDismiss,
                 { if (start == null) start = FolderRequest(it) }, onPick, onAuthRequired,
             )
         } else key(first) {

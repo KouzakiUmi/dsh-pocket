@@ -57,7 +57,7 @@ internal fun DirectoryLevel.folderTitle(s: L10n, local: Boolean) = when {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WorkspaceFolderLocations(
-    s: L10n, picker: DirectoryPicker, local: Boolean, storage: Boolean, workingDir: String?, recent: List<String>,
+    s: L10n, picker: DirectoryPicker, carrier: DshCarrier, local: Boolean, storage: Boolean, workingDir: String?, recent: List<String>,
     dismiss: () -> Unit, browse: (String?) -> Unit, onPick: suspend (String) -> String?, onAuthRequired: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -94,6 +94,9 @@ internal fun WorkspaceFolderLocations(
                         }
                     }
                 }
+            }
+            if (!local && listOf("execHostOption/watchHosts", "execHostOption/connect", "execHostOption/listDirectories", "execHostOption/createWorkspace").all(carrier::allowsEndpoint)) {
+                WorkspaceExecHosts(carrier, s, { path -> onPick(path).also { if (it == null) dismiss() } })
             }
             LocationRow(s.remoteDirectoryEnterPath, null, "folder-type", !saving) { if (ready()) typing = true }
         }
