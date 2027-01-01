@@ -68,6 +68,43 @@ class AgentSettingsTest {
         rule.waitUntil(5_000) { rule.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    private fun showPi() {
+        host.backend = "acp:pi"
+        rule.setContent {
+            DshTheme(darkTheme = false) { AgentSettings(host, strings, onBack = {}, initialBackend = host.backend) }
+        }
+        awaitRow(AgentSettingsTags.PiTransport, strings.agentBackendPiTransportAcp)
+    }
+
+    @Test
+    fun oldPiHostShowsReadOnlyAcp() {
+        showPi()
+        rule.onNodeWithTag(AgentSettingsTags.PiTransport).assertIsNotEnabled()
+        assertTrue(host.ops("settings").none { "piTransport" in it })
+    }
+
+    @Test
+    fun piTransportDisablesWhileSavingAndShowsConfirmedRpc() {
+        host.piTransport = "acp"
+        val gate = CompletableDeferred<Unit>()
+        host.transportGate = gate
+        showPi()
+        val row = rule.onNodeWithTag(AgentSettingsTags.PiTransport)
+        rule.waitUntil(5_000) { runCatching { row.assertIsEnabled() }.isSuccess }
+        row.performClick()
+        rule.onNodeWithTag(AgentSettingsTags.piTransportChoice("acp")).assertIsSelected()
+        rule.onNodeWithTag(AgentSettingsTags.piTransportChoice("rpc")).performClick()
+        try {
+            rule.waitUntil(5_000) { host.ops("settings").any { "piTransport" in it } }
+            row.assertIsNotEnabled()
+        } finally {
+            gate.complete(Unit)
+        }
+        awaitRow(AgentSettingsTags.PiTransport, strings.agentBackendPiTransportRpc)
+        row.assertIsEnabled()
+        assertEquals(1, host.ops("settings").count { "piTransport" in it })
+    }
+
     @Test
     fun agyRolePickerMapsTheCliLabelAndConfirmsOnlyTheSelectedRole() {
         host.backend = "acp:agy"
@@ -754,6 +791,8 @@ class AgentSettingsTest {
 private class FakeAgentCarrier : DshCarrier {
     override val kind = "fake"
     @Volatile var backend = "claude"
+    @Volatile var piTransport: String? = null
+    @Volatile var transportGate: CompletableDeferred<Unit>? = null
     @Volatile var planner = "Gemini Neon (High)"
     var allowed = true
     @Volatile var managed = false
@@ -777,6 +816,10 @@ private class FakeAgentCarrier : DshCarrier {
         val request = args.getValue("request").jsonObject
         requests += request
         val op = request.getValue("op").jsonPrimitive.content
+        request["piTransport"]?.let {
+            transportGate?.await()
+            piTransport = it.jsonPrimitive.content
+        }
         request["maxLive"]?.let { maxLive = it.jsonPrimitive.content.toInt() }
         if (op == "channels") channelGate?.await()
         if (op == "channels") channelsError?.let { code ->
@@ -831,6 +874,7 @@ private class FakeAgentCarrier : DshCarrier {
                         }
                         put("useG1Credits", false)
                     } else if (op == "settings") {
+                        piTransport?.let { put("piTransport", it) }
                         put("idleMinutes", 10)
                         put("maxLive", maxLive)
                         if (launchSettings) {
@@ -849,6 +893,7 @@ private class FakeAgentCarrier : DshCarrier {
                         putJsonArray("backends") {
                             addJsonObject {
                                 put("id", backend)
+                                piTransport?.let { put("piTransport", it) }
                                 if (backend.startsWith("acp:")) put("kind", "acp")
                                 if (backend == "acp:agy") {
                                     put("label", "Antigravity")

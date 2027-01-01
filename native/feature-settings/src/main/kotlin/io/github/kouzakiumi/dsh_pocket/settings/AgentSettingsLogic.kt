@@ -68,7 +68,7 @@ internal enum class AgentAuthPage { Login, Keys, Choose }
 /** Owned by one settings binding, even while the channel manager replaces the composition. */
 internal class AgentAuthVisit(val page: AgentAuthPage, val direct: Boolean = false, val awaitingChannel: Boolean = false)
 
-internal enum class AgentLimit { Idle, MaxLive, CodexLaunch }
+internal enum class AgentLimit { Idle, MaxLive, CodexLaunch, PiTransport }
 
 internal sealed interface AgentNotice {
     /** The Host did not take the value; [detail] is its reason when it gave one. */
@@ -388,6 +388,18 @@ internal class AgentSettingsController(
         save(AgentLimit.MaxLive, { it.maxLive == count }) { operations.settings(maxLive = count) }
     }
 
+    fun setPiTransport(value: String) {
+        require(value == "acp" || value == "rpc")
+        val page = mutableState.value
+        val pi = page.backends.singleOrNull { it.id == "acp:pi" } ?: return
+        if (!page.owns(pi, page.detection) || !pi.installed || pi.unchecked || pi.piTransport == null ||
+            page.maintenance != null || page.toggling != null || page.disabled?.contains(pi.id) == true ||
+            page.limits?.piTransportReported != true) return
+        save(AgentLimit.PiTransport, { it.piTransportReported && it.piTransport == value }) {
+            operations.settings(piTransport = value)
+        }
+    }
+
     fun setCodexLaunch(shown: CodexLaunchSettings, patch: CodexLaunchPatch) {
         val page = mutableState.value
         if (page.limits?.codexLaunch !== shown || page.refreshing || page.loadError != null || page.maintenance != null) return
@@ -409,11 +421,18 @@ internal class AgentSettingsController(
             } catch (error: DshException) {
                 failure = error.message.orEmpty()
             }
-            val read = readLimits()
+            val read = readLimits()?.takeIf { limit != AgentLimit.PiTransport || it.piTransportReported }
             mutableState.update {
                 it.copy(
                     saving = null,
                     limits = read ?: it.limits,
+                    backends = if (limit == AgentLimit.PiTransport && read != null) {
+                        it.backends.map { backend ->
+                            if (backend.id == "acp:pi" && backend.piTransport != null) {
+                                backend.copy(piTransport = read.piTransport)
+                            } else backend
+                        }
+                    } else it.backends,
                     notice = when {
                         read == null -> AgentNotice.Unconfirmed
                         holds(read) -> null

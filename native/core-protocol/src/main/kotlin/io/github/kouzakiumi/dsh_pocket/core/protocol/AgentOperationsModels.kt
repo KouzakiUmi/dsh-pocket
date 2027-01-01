@@ -57,6 +57,7 @@ data class AgentBackendInfo(
     val canGuardSessionMutations: Boolean = false,
     /** Opaque Host-issued history identity. Never derive it from a key or an account label. */
     val catalogScope: String? = null,
+    val piTransport: String? = null,
 ) {
     val localCliReady: Boolean get() = id in LOCAL_CLI && cliConfigured
 
@@ -88,6 +89,7 @@ data class AgentBackendInfo(
             return AgentBackendInfo(
                 id = id,
                 label = map.agentString("label") ?: id,
+                piTransport = if (id == "acp:pi") map.piTransport() else null,
                 catalogScope = map.agentString("catalogScope")?.takeIf { it.isNotBlank() && it.length <= 128 },
                 acp = map.agentString("kind") == "acp",
                 installed = map.agentBoolean("installed") ?: false,
@@ -416,11 +418,17 @@ data class AgentHostSettings(
     val phone: Boolean = false,
     /** Null if this host doesn't advertise per-thread Codex launch settings. */
     val codexLaunch: CodexLaunchSettings? = null,
+    val piTransport: String = "acp",
+    // A compatibility default cannot confirm a write to ACP.
+    val piTransportReported: Boolean = false,
 ) {
     companion object {
         fun fromJson(json: JsonElement?): AgentHostSettings {
             val map = json.agentObjectOrEmpty()
+            val transport = map.piTransport()
             return AgentHostSettings(
+                piTransport = transport ?: "acp",
+                piTransportReported = transport != null,
                 idleMinutes = map.agentInt("idleMinutes") ?: 10,
                 maxLive = map.agentInt("maxLive") ?: 2,
                 phone = map.agentBoolean("phone") ?: false,
@@ -563,6 +571,8 @@ data class AgySettings(
 internal fun JsonElement?.agentObject(): JsonObject? = this as? JsonObject
 
 internal fun JsonElement?.agentObjectOrEmpty(): JsonObject = this as? JsonObject ?: JsonObject(emptyMap())
+
+private fun JsonObject.piTransport() = agentString("piTransport")?.takeIf { it == "acp" || it == "rpc" }
 
 internal fun JsonObject.agentString(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content

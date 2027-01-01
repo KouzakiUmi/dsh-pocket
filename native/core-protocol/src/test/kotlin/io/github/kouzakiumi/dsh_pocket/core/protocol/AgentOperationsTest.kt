@@ -35,6 +35,35 @@ class AgentOperationsTest {
     private fun assertSent(vararg expected: Pair<String, String>) =
         assertEquals(expected.map { it.first to json(it.second) }, sent.map { it.op to it.args })
 
+    @Test fun piTransportIsExplicitAndStrict() {
+        for (bad in listOf("", "RPC", " rpc", "auto")) {
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { operations.settings(piTransport = bad) } }
+        }
+        assertTrue(sent.isEmpty())
+        for (value in listOf("acp", "rpc")) {
+            reply = { """{"piTransport":"$value"}""" }
+            val result = runBlocking { operations.settings(piTransport = value) }
+            assertTrue(result.piTransportReported)
+            assertEquals(value, result.piTransport)
+            assertEquals(value, AgentBackendInfo.fromJson(json("""{"id":"acp:pi","piTransport":"$value"}""")).piTransport)
+        }
+        assertSent("settings" to """{"piTransport":"acp"}""", "settings" to """{"piTransport":"rpc"}""")
+        assertNull(AgentBackendInfo.fromJson(json("""{"id":"acp:pi"}""")).piTransport)
+        assertNull(AgentBackendInfo.fromJson(json("""{"id":"acp:pi","piTransport":"RPC"}""")).piTransport)
+        assertNull(AgentBackendInfo.fromJson(json("""{"id":"codex","piTransport":"rpc"}""")).piTransport)
+        assertEquals("acp", AgentHostSettings.fromJson(json("{}")).piTransport)
+        assertFalse(AgentHostSettings.fromJson(json("""{"piTransport":"invalid"}""")).piTransportReported)
+    }
+
+    @Test fun piModelKeysKeepTheProvider() {
+        val caps = AgentSessionCapabilities.fromJson(json("""{"models":{"current":"lab/m",
+            "options":[{"id":"lab/m","label":"lab/Model"}]}}"""))
+        assertTrue(caps.modelsDeclared)
+        assertEquals("lab/m", caps.model)
+        assertEquals(caps.model, caps.models.single().id)
+        assertEquals("lab/Model", caps.models.single().label)
+    }
+
     private val attachment = """
         {"key":"codex/s1","backendId":"codex","sessionId":"s1","cwd":"/w","status":"running",
          "instanceId":"i","activeTurn":{"turnToken":7},"syntheticBypass":true,

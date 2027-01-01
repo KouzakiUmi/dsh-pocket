@@ -93,6 +93,10 @@ internal fun AgentBackendSettings(
         return
     }
     val verified = backend.installed && !backend.unchecked
+    val piTransport = backend.piTransport?.let { listed ->
+        state.limits?.takeIf { it.piTransportReported }?.piTransport ?: listed
+    } ?: "acp"
+    fun transportLabel(value: String) = if (value == "rpc") s.agentBackendPiTransportRpc else s.agentBackendPiTransportAcp
     val disabled = state.disabled?.contains(id) == true
     val grant = agentChannelGrant(controller.channel)
     fun ownsGrant() = grant != null && grant === agentChannelGrant(controller.channel)
@@ -360,7 +364,11 @@ internal fun AgentBackendSettings(
         onNavigateBack = back, backContentDescription = s.commonBack) {
         if (state.refreshing) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item { DshSettingsSection {
-            DshSettingsRow(status, Modifier.testTag("agent-settings-status"), subtitle = if (backend.acp) s.agentBackendAcp else null)
+            DshSettingsRow(status, Modifier.testTag("agent-settings-status"), subtitle = when {
+                verified && id == "acp:pi" -> transportLabel(piTransport)
+                backend.acp -> s.agentBackendAcp
+                else -> null
+            })
             if (result != null) {
                 DshSettingsDivider()
                 DshSettingsRow(result, Modifier.testTag("agent-maintenance-result"))
@@ -523,6 +531,25 @@ internal fun AgentBackendSettings(
                 onCredits = { if (owns()) controller.saveAgySettings(useG1Credits = it) },
                 onReload = { if (owns()) controller.loadAgyConfig(reloadCatalog = true) },
             )
+        }
+        if (verified && id == "acp:pi") item {
+            val enabled = idle && !disabled && backend.piTransport != null && state.limits?.piTransportReported == true
+            var picking by remember(controller, state.detection, enabled, piTransport) { mutableStateOf(false) }
+            DshSettingsSection {
+                DshSettingsRow(s.agentBackendPiTransport, Modifier.testTag(AgentSettingsTags.PiTransport),
+                    subtitle = s.agentBackendPiTransportNote, subtitleMaxLines = Int.MAX_VALUE,
+                    value = transportLabel(piTransport), enabled = enabled,
+                    onClick = { if (enabled && owns()) picking = true })
+            }
+            if (picking && enabled) {
+                ChoiceDialog(s.agentBackendPiTransport, listOf("acp", "rpc"), piTransport, ::transportLabel,
+                    AgentSettingsTags::piTransportChoice, s.commonCancel,
+                    onPick = { value ->
+                        picking = false
+                        if (owns() && controller.state.value.limits === state.limits) controller.setPiTransport(value)
+                    },
+                    onDismiss = { picking = false })
+            }
         }
         if (verified && id == "codex") state.limits?.codexLaunch?.let { launch ->
             item(key = "codex-launch") {

@@ -1,4 +1,20 @@
 {
+  "agentBackendPiTransport": "Pi 传输协议",
+  "@agentBackendPiTransport": {
+    "description": "Pi 详情页的传输协议选择项"
+  },
+  "agentBackendPiTransportAcp": "ACP",
+  "@agentBackendPiTransportAcp": {
+    "description": "默认 ACP 传输选项"
+  },
+  "agentBackendPiTransportRpc": "原生 RPC",
+  "@agentBackendPiTransportRpc": {
+    "description": "Pi 原生 RPC 传输选项"
+  },
+  "agentBackendPiTransportNote": "仅影响新会话。进行中的会话保持原协议，不会自动切换协议重发消息。",
+  "@agentBackendPiTransportNote": {
+    "description": "说明协议选择的生效范围与重发行为"
+  },
   "agentSettingsTitle": "Agent 设置",
   "agentSettingsEntryHint": "登录、API Key 和新对话默认值",
   "agentSettingsSignInGroup": "账号与登录",

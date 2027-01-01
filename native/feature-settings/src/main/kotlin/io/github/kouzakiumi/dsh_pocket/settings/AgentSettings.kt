@@ -117,6 +117,8 @@ object AgentSettingsTags {
     const val Retry = "agent-settings-retry"
     const val Refresh = "agent-settings-refresh"
     const val Notice = "agent-settings-notice"
+    const val PiTransport = "agent-settings-pi-transport"
+    fun piTransportChoice(value: String) = "$PiTransport:$value"
     const val Idle = "agent-settings-idle"
     const val MaxLive = "agent-settings-max-live"
     const val EndAll = "agent-settings-end-all"
@@ -500,6 +502,7 @@ internal fun AgentSettingsScreen(
                 AGENT_IDLE_CHOICES,
                 limits.idleMinutes,
                 { idleLabel(strings, it) },
+                AgentSettingsTags::choice,
                 strings.commonCancel,
                 onPick = { picker = null; actions.onIdleMinutes(it) },
                 onDismiss = { picker = null },
@@ -509,6 +512,7 @@ internal fun AgentSettingsScreen(
                 AGENT_MAX_LIVE_CHOICES,
                 limits.maxLive,
                 Int::toString,
+                AgentSettingsTags::choice,
                 strings.commonCancel,
                 onPick = { picker = null; actions.onMaxLive(it) },
                 onDismiss = { picker = null },
@@ -601,13 +605,14 @@ private fun LiveRow(
 }
 
 @Composable
-private fun ChoiceDialog(
+internal fun <T> ChoiceDialog(
     title: String,
-    choices: List<Int>,
-    selected: Int,
-    label: (Int) -> String,
+    choices: List<T>,
+    selected: T,
+    label: (T) -> String,
+    tag: (T) -> String,
     cancel: String,
-    onPick: (Int) -> Unit,
+    onPick: (T) -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -618,7 +623,7 @@ private fun ChoiceDialog(
                 for (choice in choices) {
                     Row(
                         Modifier.fillMaxWidth()
-                            .testTag(AgentSettingsTags.choice(choice))
+                            .testTag(tag(choice))
                             .selectable(selected = choice == selected, role = Role.RadioButton) { onPick(choice) }
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,

@@ -127,6 +127,9 @@ internal fun AgentChat.modeLabel(strings: L10n, id: String): String {
     }
 }
 
+internal fun controlOptionLabel(options: List<AgentOption>, id: String?): String? =
+    id?.takeIf { it.isNotBlank() }?.let { key -> options.firstOrNull { it.id == key }?.label ?: key }
+
 /** Model and mode have separate entry points. Both use the same verified readback and risk prompt. */
 @Composable
 internal fun AgentControlChip(
@@ -136,12 +139,11 @@ internal fun AgentControlChip(
     val capabilities = chat.capabilities
     if (mode && !chat.showsMode || !mode && !chat.hasModelPicker && !channelAvailable) return
 
-    fun label(options: List<AgentOption>, id: String?) = id?.let { options.firstOrNull { it.id == id }?.label ?: id }
     val summary = if (mode) {
         chat.modeLabel(strings, capabilities.mode ?: chat.safeDefaultMode)
     } else listOfNotNull(
-        label(capabilities.models, capabilities.model),
-        label(capabilities.efforts, capabilities.effort),
+        controlOptionLabel(capabilities.models, capabilities.model),
+        controlOptionLabel(capabilities.efforts, capabilities.effort),
     ).joinToString(" · ").ifEmpty { strings.agentControlModel }
     val tag = if (mode && (chat.hasModelPicker || channelAvailable)) AgentControlTags.Mode else AgentControlTags.Open
     val connected = chat.connection == AgentConnection.Connected

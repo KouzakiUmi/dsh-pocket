@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import kotlin.time.Duration
@@ -24,6 +25,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentControlsTest {
+    @Test fun piModelReadbackUsesTheFullKeyAndNeverSelectsAnImplicitModel() {
+        val caps = AgentSessionCapabilities.fromJson(Json.parseToJsonElement(
+            """{"models":{"current":"lab/m","options":[
+                {"id":"other/m","label":"other/Model"},
+                {"id":"lab/m","label":"lab/Model"}
+            ]}}"""))
+        val chat = AgentChat("acp:pi", capabilities = caps)
+        assertEquals("lab", chat.modelChannel(emptyList()))
+        assertEquals("lab · Model", chat.modelRoute(caps.model, null))
+        assertEquals("lab/Model", controlOptionLabel(caps.models, caps.model))
+        assertEquals("lab/m", caps.models.single { it.id == caps.model }.id)
+
+        val unknown = chat.copy(capabilities = caps.copy(model = "third/org/m"))
+        assertEquals("third · org/m", unknown.modelRoute(unknown.capabilities.model, null))
+        assertEquals("third/org/m", controlOptionLabel(caps.models, unknown.capabilities.model))
+        val missing = chat.copy(capabilities = caps.copy(model = null))
+        assertNull(missing.modelChannel(emptyList()))
+        assertNull(missing.modelRoute(missing.capabilities.model, "lab"))
+        assertNull(controlOptionLabel(caps.models, missing.capabilities.model))
+    }
+
     @Test fun slashPicksKeepSuffixesAndExplicitAppCommandsNeverFallThroughToThePrompt() {
         assertEquals(SlashDisposition.Ignore, slashDisposition("", AgentCommandKind.Unknown, false))
         assertEquals(SlashDisposition.Execute, slashDisposition("model ", AgentCommandKind.App, false))
@@ -83,6 +105,27 @@ class AgentControlsTest {
 
     private fun push(event: String, backend: String = "claude") {
         pushes.tryEmit(AgentPush.Events("$backend/s1", listOf(Json.parseToJsonElement(event).jsonObject)))
+    }
+
+    @Test fun piSwitchReadsTheSelectedProviderBackWithoutSendingTheDraft() {
+        fun piCaps(model: String) = """{"models":{"current":"$model","options":[
+            {"id":"one/m","label":"one/Model"},{"id":"two/m","label":"two/Model"}
+        ]}}"""
+        replies["open"] = {
+            """{"key":"acp:pi/s1","backendId":"acp:pi","capabilities":${piCaps("one/m")},"events":[]}"""
+        }
+        replies["model"] = { """{"kind":"switched"}""" }
+        replies["capabilities"] = { piCaps("two/m") }
+        controller.startNew("acp:pi")
+        val draftKey = chat.draftKey
+        val before = sent.size
+        controller.setModel("two/m")
+        controller.setModel("two/m")
+        assertEquals(listOf("model", "capabilities"), sent.drop(before))
+        assertEquals("two/m", chat.capabilities.model)
+        assertEquals("two/Model", controlOptionLabel(chat.capabilities.models, chat.capabilities.model))
+        assertEquals(draftKey, chat.draftKey)
+        assertNull(notice)
     }
 
     @Test fun claudeTrustsAnAcceptedSwitchAndCodexReadsItBack() {

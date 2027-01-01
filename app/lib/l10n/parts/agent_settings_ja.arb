@@ -1,4 +1,8 @@
 {
+  "agentBackendPiTransport": "Pi の通信方式",
+  "agentBackendPiTransportAcp": "ACP",
+  "agentBackendPiTransportRpc": "ネイティブ RPC",
+  "agentBackendPiTransportNote": "新しいセッションにのみ適用されます。進行中のセッションは元の通信方式を維持します。別の通信方式に自動で切り替えて再送することはありません。",
   "agentSettingsTitle": "エージェント設定",
   "agentSettingsEntryHint": "ログイン、APIキー、新しいチャットのデフォルト",
   "agentSettingsSignInGroup": "アカウントとログイン",

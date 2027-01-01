@@ -195,8 +195,13 @@ class AgentOperations(private val channel: AgentChannel) {
         idleMinutes: Int? = null,
         maxLive: Int? = null,
         codexLaunch: CodexLaunchPatch? = null,
+        piTransport: String? = null,
     ): AgentHostSettings = AgentHostSettings.fromJson(
         send("settings") {
+            if (piTransport != null) {
+                require(piTransport == "acp" || piTransport == "rpc") { "Invalid Pi transport" }
+                put("piTransport", piTransport)
+            }
             if (idleMinutes != null) put("idleMinutes", idleMinutes)
             if (maxLive != null) put("maxLive", maxLive)
             if (codexLaunch != null) putJsonObject("codexLaunch") {

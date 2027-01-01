@@ -92,7 +92,12 @@ private fun modelName(backend: String, id: String, route: String?, label: String
     val raw = if (route != null && route == qualifiedProvider(backend, id)) id.substringAfter('/').ifBlank { id } else id
     // A Pi label may already be "model (provider)". Do not strip a normal qualifier such as
     // "(Preview)" or a second provider-like prefix from a nested vendor/model ID.
-    val name = if (backend == "acp:pi" && route != null) label.removeSuffix(" ($route)") else label
+    val name = when {
+        backend != "acp:pi" || route == null -> label
+        label.endsWith(" ($route)") -> label.removeSuffix(" ($route)")
+        label != id && label != raw && route == qualifiedProvider(backend, id) -> label.removePrefix("$route/")
+        else -> label
+    }
     return if (name.isBlank() || name == id) raw else name
 }
 

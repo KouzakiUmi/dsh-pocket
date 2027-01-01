@@ -1,4 +1,8 @@
 {
+  "agentBackendPiTransport": "Pi transport",
+  "agentBackendPiTransportAcp": "ACP",
+  "agentBackendPiTransportRpc": "Native RPC",
+  "agentBackendPiTransportNote": "Only new sessions use this setting. Active sessions keep their protocol. Messages are never automatically resent over another protocol.",
   "agentSettingsTitle": "Agent settings",
   "agentSettingsEntryHint": "Sign-in, API keys and new chat defaults",
   "agentSettingsSignInGroup": "Account and sign-in",

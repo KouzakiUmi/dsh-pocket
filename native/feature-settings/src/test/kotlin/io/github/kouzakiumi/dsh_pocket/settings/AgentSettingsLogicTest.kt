@@ -392,6 +392,62 @@ class AgentSettingsLogicTest {
     }
 
     @Test
+    fun piTransportWaitsForReadbackAndBlocksDuplicateWrites() {
+        host.backend = "acp:pi"
+        host.piTransport = "acp"
+        val controller = controller()
+        val gate = CompletableDeferred<Unit>()
+        host.writeGate = gate
+        controller.setPiTransport("rpc")
+        controller.setPiTransport("rpc")
+        assertEquals(AgentLimit.PiTransport, controller.state.value.saving)
+        assertEquals("acp", controller.state.value.limits?.piTransport)
+        assertEquals("acp", controller.state.value.backends.first().piTransport)
+        gate.complete(Unit)
+        assertEquals("rpc", host.writes().single().second.getValue("piTransport").jsonPrimitive.content)
+        assertTrue(host.calls.last().let { it.first == "settings" && it.second.isEmpty() })
+        assertEquals("rpc", controller.state.value.limits?.piTransport)
+        assertEquals("rpc", controller.state.value.backends.first().piTransport)
+        assertNull(controller.state.value.notice)
+        assertNull(controller.state.value.saving)
+    }
+
+    @Test
+    fun piTransportMismatchFailureAndMissingConfirmationNeverResend() {
+        host.backend = "acp:pi"
+        host.piTransport = "rpc"
+        val controller = controller()
+        host.ignoreWrites = true
+        controller.setPiTransport("acp")
+        assertEquals(AgentNotice.LimitFailed(""), controller.state.value.notice)
+        host.loseWriteReply = true
+        controller.setPiTransport("acp")
+        assertTrue(controller.state.value.notice is AgentNotice.LimitFailed)
+        host.omitTransport = true
+        controller.setPiTransport("acp")
+        assertEquals(AgentNotice.Unconfirmed, controller.state.value.notice)
+        assertEquals("rpc", controller.state.value.limits?.piTransport)
+        assertEquals("rpc", controller.state.value.backends.first().piTransport)
+        assertEquals(3, host.writes().size)
+    }
+
+    @Test
+    fun unsupportedUncheckedAndInvalidPiTransportCannotWrite() {
+        host.backend = "acp:pi"
+        controller().setPiTransport("rpc")
+        host.piTransport = "acp"
+        host.unknown = true
+        controller().setPiTransport("rpc")
+        host.unknown = false
+        host.settingsUnreadable = true
+        controller().setPiTransport("rpc")
+        host.settingsUnreadable = false
+        val controller = controller()
+        assertTrue(runCatching { controller.setPiTransport("auto") }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(host.writes().isEmpty())
+    }
+
+    @Test
     fun limitIsWrittenOnceAndShownAsTheHostReadsItBack() {
         val controller = controller()
         controller.setIdleMinutes(30)
@@ -698,6 +754,9 @@ private class FakeAgentHost : AgentChannel {
     var listGate: CompletableDeferred<Unit>? = null
     var closeError: Exception? = null
     var closeRemoves = false
+    var piTransport: String? = null
+    var omitTransport = false
+    var writeGate: CompletableDeferred<Unit>? = null
     var ignoreWrites = false
     var loseWriteReply = false
     var settingsUnreadable = false
@@ -769,11 +828,13 @@ private class FakeAgentHost : AgentChannel {
         }
     }
 
-    private fun settings(args: JsonObject): JsonElement {
+    private suspend fun settings(args: JsonObject): JsonElement {
         if (args.isEmpty()) {
             if (settingsUnreadable) throw DshTransportException("offline")
         } else {
+            writeGate?.await()
             if (!ignoreWrites) {
+                args["piTransport"]?.let { piTransport = it.jsonPrimitive.content }
                 args["idleMinutes"]?.let { idleMinutes = it.jsonPrimitive.content.toInt() }
                 args["maxLive"]?.let { maxLive = it.jsonPrimitive.content.toInt() }
                 (args["codexLaunch"] as? JsonObject)?.get("project_doc_max_bytes")?.let {
@@ -783,6 +844,7 @@ private class FakeAgentHost : AgentChannel {
             if (loseWriteReply) throw DshTransportException("reply lost")
         }
         return buildJsonObject {
+            if (!omitTransport) piTransport?.let { put("piTransport", it) }
             put("idleMinutes", idleMinutes)
             put("maxLive", maxLive)
             codexContext?.let { put("codexExtendedContext", it) }
@@ -794,6 +856,7 @@ private class FakeAgentHost : AgentChannel {
         putJsonArray("backends") {
             addJsonObject {
                 put("id", backend)
+                piTransport?.let { put("piTransport", it) }
                 put("label", if (backend == "acp:agy") "Antigravity" else "Claude")
                 if (backend.startsWith("acp:")) put("kind", "acp")
                 put("installed", true)
