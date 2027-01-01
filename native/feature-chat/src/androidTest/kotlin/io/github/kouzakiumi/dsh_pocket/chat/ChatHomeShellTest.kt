@@ -482,6 +482,36 @@ class ChatHomeShellTest {
         }
     }
 
+    @Test fun aVisitChangeDuringHistoryReadUsesTheNewCallbacksWithoutReloading() {
+        val gate = CompletableDeferred<Unit>()
+        val rows = listOf(AgentSessionSummary("one", "First", "/p"), AgentSessionSummary("two", "Second", "/p"))
+        var reads = 0
+        var visit = 1
+        var agent by mutableStateOf(agentSource {
+            reads++
+            gate.await()
+            rows
+        }.copy(current = rows.first(), sameVisit = { visit == 1 }))
+        compose.setContent { Shell(host = true, agent = agent) }
+        openDrawer()
+        compose.runOnIdle {
+            assertEquals(1, reads)
+            visit = 2
+            agent = agent.copy(current = rows.last(), sameVisit = { visit == 2 },
+                onResume = { events += "latest:" + it.id }, onNew = { events += "new:two" },
+                saveSnapshot = { events += "saved:two" })
+        }
+        compose.runOnIdle { gate.complete(Unit) }
+        tag("home-agent-session-two").assertIsSelected()
+        tag("home-agent-session-one").performClick()
+        openDrawer()
+        tag(ChatHomeTags.NewChat).performClick()
+        compose.runOnIdle {
+            assertEquals(1, reads)
+            assertEquals(listOf("saved:two", "latest:one", "new:two"), events)
+        }
+    }
+
     @Test fun agentDrawerRetiresDelayedRepliesAndOldButtonsEvenWhenBackendAndIdMatch() {
         val gate = CompletableDeferred<Unit>()
         var started = false

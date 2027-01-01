@@ -96,6 +96,44 @@ class ChatHomeShellModelTest {
         assertEquals(listOf("i"), selected)
     }
 
+    @Test fun drawerReadSurvivesVisitChangesButNeverPublishesAcrossRevisions() = kotlinx.coroutines.runBlocking {
+        val saved = listOf(AgentSessionSummary("one", "Saved", "/project"))
+        var reads = 0
+        var saves = 0
+        val source = ChatAgentDrawerSource(Any(), "claude", "/project", L10n.of(L10nLocale.En),
+            active = { true }, sameVisit = { false }, load = { reads++; saved },
+            onResume = {}, onNew = {}, saveSnapshot = { error("retired callback") })
+        val current = source.copy(sameVisit = { true }, saveSnapshot = { saves++ })
+        val cache = AgentDrawerCache()
+        cache.read(source) { current }
+        val page = checkNotNull(cache.page)
+        cache.read(current)
+        assertEquals(1, reads)
+        assertEquals(1, saves)
+        val next = current.copy(catalogRevision = 1)
+        cache.refresh()
+        cache.read(current.copy(load = { emptyList() })) { next }
+        assertTrue(cache.page === page)
+        assertEquals(1, saves)
+        cache.read(next.copy(saveSnapshot = { throw java.io.IOException() }))
+        assertTrue(cache.page === page && cache.failure == null && !cache.loading)
+        assertEquals(2, reads)
+    }
+
+    @Test fun switchingUndatedSavedRowsDoesNotReorderOrInvalidateEquivalentRows() {
+        val saved = listOf(AgentSessionSummary("one", "First", "/p"), AgentSessionSummary("two", "Second", "/p"))
+        var opened = ""
+        val source = ChatAgentDrawerSource(Any(), "claude", "/p", L10n.of(L10nLocale.En),
+            active = { true }, load = { saved }, onResume = { opened = it.id }, onNew = {}, current = saved.last())
+        val cache = AgentDrawerCache().apply { page = AgentDrawerPage(saved) }
+        val rows = agentDrawerRows(source, saved)
+        assertEquals(saved, rows.map { it.session })
+        val list = AgentDrawerList(source, cache, rows)
+        assertTrue(list.open(rows.first().copy(session = saved.first().copy())))
+        assertEquals("one", opened)
+        assertTrue(!list.open(rows.first().copy(session = saved.first().copy(cwd = "/other"))))
+    }
+
     @Test fun openingADrawerRowUsesTheLatestDisplayedLiveRosterAndRejectsAnOldPage() {
         val saved = listOf(AgentSessionSummary("one", "Saved", "/project"))
         val live = AgentLiveSession("claude/one", "claude", "one", "/project", "running", instanceId = "new")

@@ -361,6 +361,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             refresh()
         }
     }
+    // The workspace feed can outlive its action binding during a refresh.
+    // Keep the all-folders filter separate from the host's creation default.
+    val agentWorkspacePath get() = agentWorkspacePath(drawer?.workspaceId, workspace?.workspaces.orEmpty())
     val defaultCwd get() = host?.connection?.defaultCwd
     val localDirect get() = host?.run?.takeIf { it.current() }?.direct
     val localOrigin get() = host?.run?.takeIf { it.current() }?.let { "http://127.0.0.1:${it.port}" }
@@ -2332,6 +2335,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
 // Android guest path shared with LocalPaths.workspace in the production app.
 internal const val LOCAL_WORKSPACE = "/root/workspace"
+
+internal fun agentWorkspacePath(selected: String?, rows: List<Workspace>): String? =
+    selected?.let { id -> rows.singleOrNull { it.workspaceId == id }?.path?.takeIf { it.isNotBlank() } }
 
 /** workspaces_state.dart recentWorkspace: last activity wins, including empty workspace creation time.
  * A host with its own working directory never inherits the drawer's most recent folder. */

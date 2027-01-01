@@ -104,17 +104,21 @@ class AgentDrawerBinding(
             canRename, canArchive, canDelete, canChangeLive, inactiveOnly, revision, changing, issue, roster) {
             fun owns(): Boolean = published?.owner === owner && active() && catalog?.get(backendId) === snapshots &&
                 controller.state.value.let { latest ->
-                (latest.chat == null || latest.chat.backendId == backendId) &&
-                    (workspace == null || controller.newChatCwd() == workspace)
-            }
+                    (latest.chat == null || latest.chat.backendId == backendId) &&
+                        latest.catalogRevision == revision && !latest.changingSessions
+                }
             fun sameVisit() = controller.state.value.chat.let { it?.id == visit && it?.sessionId == session }
             fun select(row: AgentSessionSummary, live: List<AgentLiveSession>, liveOnly: Boolean = false) {
                 val current = controller.state.value.chat
                 if (owns() && !detecting && !unavailable && sameVisit() &&
-                    (snapshots == null || snapshots.live == live) &&
+                    (!liveOnly || snapshots == null || live.any { shown ->
+                        shown.sessionId == row.id && snapshots.live.any {
+                            it.key == shown.key && it.instanceId == shown.instanceId && it.cwd == shown.cwd
+                        }
+                    }) &&
                     (controller.conversationCatalog !== snapshots || current?.backendId != backendId || current.sessionId != row.id ||
                         current.liveOnly && current.connection == AgentConnection.Disconnected)) {
-                    controller.selectSession(row, backendId, live, liveOnly)
+                    controller.selectSession(row, backendId, snapshots?.live ?: live, liveOnly)
                 }
             }
             suspend fun sessions(folder: String?): List<AgentSessionSummary> {
@@ -122,7 +126,7 @@ class AgentDrawerBinding(
                 return try {
                     AgentOperations(channel).sessions(backendId, cwd = folder, lang = strings.locale.tag,
                         catalogScope = if (catalog == null) backend?.catalogScope else snapshots?.catalogScope).also {
-                        if (owns() && sameVisit()) {
+                        if (owns()) {
                             retriedCatalog = false
                             controller.confirmSaved(backendId, it)
                         }
@@ -132,7 +136,7 @@ class AgentDrawerBinding(
                         catalog.reject(backendId, snapshots)
                         // An account switch retires the old history while this drawer
                         // is visible. Ask once now, without waiting for the next poll.
-                        if (!retriedCatalog && sameVisit() &&
+                        if (!retriedCatalog &&
                             (error as? DshRemoteException)?.code == "agent-backends/catalog-stale") {
                             retriedCatalog = true
                             controller.loadList(null, target = AgentEntryTarget(backendId, browseOnly = true) { active() })
@@ -158,7 +162,7 @@ class AgentDrawerBinding(
                 onAttachOnly = { item -> select(item.historyRow(), roster, liveOnly = true) },
                 onNew = {
                     if (owns() && canCreate && (!detecting || installed) && !unavailable && sameVisit()) {
-                        controller.startNew(backendId)
+                        controller.startNew(backendId, workspace ?: controller.newChatCwd())
                     }
                 },
                 canCreate = canCreate,

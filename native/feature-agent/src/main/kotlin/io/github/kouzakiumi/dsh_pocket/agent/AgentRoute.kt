@@ -176,15 +176,27 @@ internal class AgentEntryTarget(
     val room: AgentSessionSummary? = null,
     val fromLogin: Boolean = false,
     val browseOnly: Boolean = false,
+    val embedded: Boolean = false,
     val current: () -> Boolean,
 )
 
 internal class AgentRouteEntry {
     private var entered: AgentController? = null
+    private var backend: String? = null
+    private var live: AgentLiveSession? = null
 
-    fun enter(controller: AgentController, initialSessionKey: String?, target: AgentEntryTarget? = null, handled: () -> Unit) {
-        if (entered === controller) return
-        val requested = target.takeIf { entered == null }
+    fun enter(
+        controller: AgentController, initialSessionKey: String?, target: AgentEntryTarget? = null,
+        startIfEmpty: Boolean = false, handled: () -> Unit,
+    ) {
+        val changed = entered === controller && initialSessionKey == null && target != null &&
+            (backend != target.backend || live?.key != target.live?.key || live?.instanceId != target.live?.instanceId)
+        val start = startIfEmpty && controller.state.value.chat == null
+        if (entered === controller && !changed && !start) return
+        if (changed) controller.leaveForTarget()
+        val requested = target.takeIf { entered == null || changed || start }
+        backend = target?.backend
+        live = target?.live
         val initial = initialSessionKey.takeIf { entered == null }
         entered = controller
         controller.loadList(initial, target = requested)
@@ -251,6 +263,7 @@ fun AgentRoute(
     onTerminal: ((AgentChat, () -> Boolean) -> Unit)? = null,
     directReturn: Boolean = false,
     interceptEmptyBack: Boolean = true,
+    engineVisit: Int = 0,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel(initialSessionKey) }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -265,13 +278,16 @@ fun AgentRoute(
         val active by rememberUpdatedState(current)
         val providers by rememberUpdatedState(onProviders)
         val directory by rememberUpdatedState(newChatCwd)
-        DisposableEffect(controller, modeDefaults) {
+        // The embedded store owns the grant until the host or directory changes.
+        // Hiding its surface must not invalidate a pending create or catalog read.
+        val embedded = agentDrawer != null
+        DisposableEffect(controller, modeDefaults, embedded) {
             controller.modeDefaults = modeDefaults
-            onDispose { if (controller.modeDefaults === modeDefaults) controller.modeDefaults = null }
+            onDispose { if (!embedded && controller.modeDefaults === modeDefaults) controller.modeDefaults = null }
         }
-        DisposableEffect(controller, sessionSnapshots) {
+        DisposableEffect(controller, sessionSnapshots, embedded) {
             controller.sessionSnapshots = sessionSnapshots
-            onDispose { if (controller.sessionSnapshots === sessionSnapshots) controller.sessionSnapshots = null }
+            onDispose { if (!embedded && controller.sessionSnapshots === sessionSnapshots) controller.sessionSnapshots = null }
         }
         val previewCatalog = state.chat?.let { sessionSnapshots?.get(it.backendId) }
         LaunchedEffect(controller, sessionSnapshots, previewCatalog) {
@@ -351,14 +367,14 @@ fun AgentRoute(
             }
             onPauseOrDispose {}
         }
-        LaunchedEffect(controller) {
+        LaunchedEffect(controller, initialBackend, initialLive?.key, initialLive?.instanceId, engineVisit) {
             if (!initialBackends.isNullOrEmpty()) controller.seedBackends(initialBackends)
             val target = if (initialSessionKey != null && initialRoomSession != null && overHive) {
                 AgentEntryTarget(initialSessionKey.substringBefore('/'), room = initialRoomSession) { active() }
             } else initialBackend?.let { id ->
                 val browseOnly = initialLive == null && !overHive && takeNewChat != null &&
                     (!active() || id in hidden || !takeNewChat(id))
-                AgentEntryTarget(id, initialLive, browseOnly = browseOnly, fromLogin = !browseOnly && initialLive == null && !overHive &&
+                AgentEntryTarget(id, initialLive, embedded = embedded, browseOnly = browseOnly, fromLogin = !browseOnly && initialLive == null && !overHive &&
                     active() && id !in hidden && takeLoginChoice(id), created = { key ->
                     if (created?.invoke(key) == true) {
                         model.cancelCreation = null
@@ -367,7 +383,11 @@ fun AgentRoute(
                     }
                 }) { active() && (initialLive != null || id !in hidden) }
             }
-            model.entry.enter(controller, initialSessionKey, target, onInitialSessionHandled)
+            // The picker authorizes a first create. Returning to an existing
+            // editor (including an Opening attachment) must not replace it.
+            model.entry.enter(controller, initialSessionKey, target,
+                startIfEmpty = embedded && takeNewChat != null && target?.browseOnly == false && initialLive == null,
+                handled = onInitialSessionHandled)
         }
         LaunchedEffect(controller, state.detection) {
             val latest = controller.state.value
@@ -593,9 +613,10 @@ internal fun AgentController.actions(
     onCloseHistory = this::closeHistory,
     onResume = { session, backend ->
         val history = state.value.history
-        if (current() && history?.backendId == backend && history.catalog === sessionSnapshots?.get(backend) &&
-            history.sessions.any { it === session }) {
-            selectSession(session, backend, history.catalog?.live ?: state.value.live)
+        if (current() && history?.backendId == backend && history.catalog === sessionSnapshots?.get(backend)) {
+            history.sessions.singleOrNull { it.id == session.id && it.cwd == session.cwd }?.let { saved ->
+                selectSession(saved, backend, history.catalog?.live ?: state.value.live)
+            }
         }
     },
     onWorkspace = { shown, path -> if (current() && enabled(shown.backendId)) selectWorkspace(shown, path) },
@@ -610,7 +631,7 @@ internal fun AgentController.actions(
             selectedBackend != null -> sessionSnapshots?.get(selectedBackend)?.live.orEmpty()
             else -> state.value.live // Explicit running-process management includes retained instances.
         }
-        if (current() && roster.any { it === item }) {
+        if (current() && item in roster) {
             selectSession(AgentSessionSummary(item.sessionId, item.title.orEmpty(), item.cwd), item.backendId, roster,
                 liveOnly = history != null || !hasSavedRow(item))
         }

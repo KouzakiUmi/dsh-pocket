@@ -148,8 +148,12 @@ internal class ChatEngineChoice(
     }
 
     /** A restored preference or a drawer filter never authorizes a new CLI. */
+    fun requiresNewEditor(id: String, host: Any) = hasNewChat(id, host) && loginChoiceOwner === host
+
+    private fun hasNewChat(id: String, host: Any) = newChatOwner === host && selected == id && eligible(id)
+
     fun takeNewChat(id: String, host: Any): Boolean {
-        if (newChatOwner !== host || selected != id || !eligible(id)) return false
+        if (!hasNewChat(id, host)) return false
         newChatOwner = null
         return true
     }

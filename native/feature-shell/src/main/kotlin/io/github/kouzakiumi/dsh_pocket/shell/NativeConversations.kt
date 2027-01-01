@@ -1951,11 +1951,17 @@ private fun ChatListContent(
         val engineChoice = view.engine.selected.takeIf { agentSocket != null }
         val agentVisit = view.engine.visit
         val embeddedStore: EmbeddedAgentStore = viewModel { EmbeddedAgentStore() }
-        val agentOwner = embeddedStore.owner(view.engine, agentSocket)
-        val selectedCwd = workspace?.workspaces?.firstOrNull { it.workspaceId == shell.workspaceId }?.path
-        val agentDrawer = engineChoice?.takeIf { shell.workspaceId == null || selectedCwd != null }?.let { id ->
+        val agentOwner = embeddedStore.owner(view.engine, agentSocket, directory)
+        val appContext = LocalContext.current.applicationContext
+        val embeddedDefaults = remember(agentSocket, view.hostId, model.loginIdentity, model.agentCommandInventory) {
+            view.hostId?.let {
+                AgentModeDefaults(FlutterSharedPrefsStore(appContext), it.replaceFirst(':', '.'), model.agentCommandInventory)
+            }
+        }
+        val selectedCwd = model.agentWorkspacePath
+        val agentDrawer = engineChoice?.let { id ->
             val snapshotStore = directory?.sessionSnapshots
-            remember(model.loginIdentity, view, agentVisit, agentSocket, id, selectedCwd, snapshotStore) {
+            remember(agentOwner, shell.workspaceId, selectedCwd, snapshotStore) {
                 AgentDrawerBinding(id, selectedCwd, snapshotStore)
             }
         }
@@ -2255,13 +2261,13 @@ private fun ChatListContent(
                             val chosenEngine = engineChoice
                             val agentHostNow = model.agentCarrier
                             if (chosenEngine != null && agentHostNow != null && agentOwner != null) {
-                                key(chosenEngine, agentHostNow, agentVisit) {
+                                key(agentOwner) {
                                     fun ownsAgent() = model.owns(selectedHost) && model.chatView === view &&
                                         model.agentCarrier === agentHostNow && view.engine.selected == chosenEngine &&
                                         view.engine.visit == agentVisit
                                     EmbeddedAgentSurface(
                                         model = model, dshCarrier = selectedHost, agentHost = agentHostNow,
-                                        backendId = chosenEngine, strings = strings, storeOwner = agentOwner,
+                                        backendId = chosenEngine, strings = strings, storeOwner = agentOwner, modeDefaults = embeddedDefaults,
                                         takeLoginChoice = { ownsAgent() && view.engine.takeLoginChoice(it, agentHostNow) },
                                         takeNewChat = { ownsAgent() && view.engine.takeNewChat(it, agentHostNow) },
                                         agentDrawer = agentDrawer, hostLabel = hostLabel,
@@ -2727,7 +2733,7 @@ private class ShellAgentCallbacks(
 
 private fun shellAgentCallbacks(model: ChatHostModel, carrier: DshCarrier, strings: L10n): ShellAgentCallbacks {
     val newChatCwd: () -> String? = {
-        model.workspace?.workspaces?.firstOrNull { it.workspaceId == model.drawer?.workspaceId }?.path ?: model.defaultCwd
+        model.agentWorkspacePath ?: model.defaultCwd
     }
     val workspacePicker: io.github.kouzakiumi.dsh_pocket.agent.AgentWorkspacePicker = { cwd, select, dismiss ->
         val registry = model.workspace
@@ -2760,35 +2766,45 @@ private fun shellAgentCallbacks(model: ChatHostModel, carrier: DshCarrier, strin
     return ShellAgentCallbacks(newChatCwd, workspacePicker, shareReply, replyReader)
 }
 
-/** In-place Agent chat for the drawer's chosen engine; keeps its own ViewModelStore per backend so
- * switching capsules cannot reuse a controller bound to the previous backend. Inner NavHost stack is untouched. */
-/** The Home back stack entry outlives its composition while a settings destination is on top.
- * Keep the same AgentRouteModel for this visit only. Replacing the Host or engine closes its socket. */
+/** Browsing another engine hides this editor. A renewed login or workspace grant
+ * retires every controller, while a backend login replaces just that editor. */
 internal class EmbeddedAgentStore : androidx.lifecycle.ViewModel() {
     private var engine: ChatEngineChoice? = null
     private var host: Any? = null
-    private var backend: String? = null
+    private var grant: Any? = null
+    private val owners = mutableMapOf<String, androidx.lifecycle.ViewModelStoreOwner>()
     private var visit = 0
-    private var owner: androidx.lifecycle.ViewModelStoreOwner? = null
 
-    fun owner(choice: ChatEngineChoice, carrier: Any?): androidx.lifecycle.ViewModelStoreOwner? {
-        if (engine !== choice || host !== carrier || backend != choice.selected || visit != choice.visit) {
-            owner?.viewModelStore?.clear()
+    fun owner(choice: ChatEngineChoice, carrier: Any?, directory: Any? = null): androidx.lifecycle.ViewModelStoreOwner? {
+        if (engine !== choice || host !== carrier || grant !== directory) {
+            clearOwners()
             engine = choice
             host = carrier
-            backend = choice.selected
+            grant = directory
             visit = choice.visit
-            owner = if (carrier == null || backend == null) null else object : androidx.lifecycle.ViewModelStoreOwner {
+        }
+        val backend = choice.selected ?: return null
+        if (carrier == null) return null
+        if (visit != choice.visit) {
+            visit = choice.visit
+            if (choice.requiresNewEditor(backend, carrier)) owners.remove(backend)?.viewModelStore?.clear()
+        }
+        return owners.getOrPut(backend) {
+            object : androidx.lifecycle.ViewModelStoreOwner {
                 override val viewModelStore = androidx.lifecycle.ViewModelStore()
             }
         }
-        return owner
+    }
+
+    private fun clearOwners() {
+        owners.values.forEach { it.viewModelStore.clear() }
+        owners.clear()
     }
 
     override fun onCleared() {
-        owner?.viewModelStore?.clear()
-        owner = null
+        clearOwners()
         host = null
+        grant = null
         engine = null
     }
 }
@@ -2809,7 +2825,7 @@ private fun hostChannelPicker(host: DshCarrier, strings: L10n, current: () -> Bo
 @Composable
 private fun EmbeddedAgentSurface(
     model: ChatHostModel, dshCarrier: DshCarrier, agentHost: DshCarrier, backendId: String,
-    storeOwner: androidx.lifecycle.ViewModelStoreOwner,
+    storeOwner: androidx.lifecycle.ViewModelStoreOwner, modeDefaults: AgentModeDefaults?,
     strings: L10n, current: () -> Boolean, onOpenDrawer: (() -> Unit)? = null, openRoute: (Any) -> Unit,
     takeLoginChoice: (String) -> Boolean, takeNewChat: (String) -> Boolean,
     onPickEngine: () -> Unit, onLeaveAgents: () -> Unit,
@@ -2850,11 +2866,8 @@ private fun EmbeddedAgentSurface(
             interceptEmptyBack = false,
             onOpenDrawer = onOpenDrawer,
             disabled = hidden, initialBackend = backendId, drafts = model.agentDrafts,
-            modeDefaults = remember(agentHost, model.chatView?.hostId, model.loginIdentity, model.agentCommandInventory) {
-                model.chatView?.hostId?.let {
-                    AgentModeDefaults(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'), model.agentCommandInventory)
-                }
-            },
+            engineVisit = model.chatView?.engine?.visit ?: 0,
+            modeDefaults = modeDefaults,
             sessionSnapshots = model.agentDirectory?.sessionSnapshots,
             quotaSnapshots = remember(model.loginIdentity, model.chatView?.hostId) {
                 model.chatView?.hostId?.let {

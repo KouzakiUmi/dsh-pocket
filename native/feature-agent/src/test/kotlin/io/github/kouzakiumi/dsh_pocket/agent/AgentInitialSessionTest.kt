@@ -55,6 +55,33 @@ class AgentInitialSessionTest {
 
     @After fun close() = scope.cancel()
 
+    @Test fun pickerStartsAnEmptyBackendButDoesNotReplaceAnOpeningOrConnectedChat() {
+        val model = controller()
+        list = { """{"backends":[{"id":"codex","installed":true}]}""" }
+        entry.enter(model, null, AgentEntryTarget("codex", browseOnly = true) { true }) {}
+        val gate = CompletableDeferred<String>()
+        opening = { gate.await() }
+        fun pick() = entry.enter(model, null, AgentEntryTarget("codex") { true }, startIfEmpty = true) {}
+        pick()
+        val draft = checkNotNull(model.state.value.chat).draftKey
+        pick()
+        gate.complete(attached)
+        pick()
+        assertEquals(AgentConnection.Connected, model.state.value.chat?.connection)
+        assertEquals(draft, model.state.value.chat?.draftKey)
+        assertEquals(1, calls.count { it.first == "open" })
+    }
+
+    @Test fun reusedControllerEntersADifferentBackendOnlyOnce() {
+        val model = controller()
+        list = { """{"backends":[{"id":"codex","installed":true},{"id":"claude","installed":true}]}""" }
+        entry.enter(model, null, AgentEntryTarget("codex", browseOnly = true) { true }) {}
+        attached = """{"key":"claude/new","backendId":"claude","sessionId":"new","instanceId":"new"}"""
+        repeat(2) { entry.enter(model, null, AgentEntryTarget("claude") { true }) {} }
+        assertEquals("claude/new", model.state.value.chat?.key)
+        assertEquals(listOf("list", "list", "open"), calls.map { it.first })
+    }
+
     @Test fun repeatedlyBrowsingAnInstalledBackendNeverStartsAnAgentOrAttachesToItsLiveChat() {
         list = { """{"backends":[{"id":"codex","installed":true}],"live":[$session]}""" }
         repeat(4) {
