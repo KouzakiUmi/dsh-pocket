@@ -2272,6 +2272,11 @@ class NativeChatDeviceTest {
         node("detail-Files").performScrollTo().performClick()
         node("workspace-embedded").assertExists()
         node("workspace-refresh").assertIsEnabled()
+        // The toolbar precedes the IO result. This fixture returns 404 for workspaceFiles/list.
+        // Wait for that result to be applied before the pager cancels the Files effect.
+        val filesRetry = hasTestTag("workspace-retry") and hasAnyAncestor(hasTestTag("workspace-embedded"))
+        compose.waitUntil(10_000) { compose.onAllNodes(filesRetry).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(filesRetry).assertIsEnabled()
         compose.onAllNodesWithTag("detail-back").assertCountEquals(1)
         compose.onNodeWithTag("dsh-settings-large-title").assertDoesNotExist()
         node("detail-Changes").performScrollTo().performClick()
