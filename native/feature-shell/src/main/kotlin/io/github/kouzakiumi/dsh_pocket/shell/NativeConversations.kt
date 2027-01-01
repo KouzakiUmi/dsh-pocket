@@ -541,8 +541,13 @@ private fun HostDestinations(
                     val id = route.row?.id
                     if (!route.needsPage) {
                         val view = model.chatView ?: return
-                        // A picker changes the visible engine. Creating a session is a separate tap.
-                        if (!view.engine.select(id) { model.owns(carrier) && model.chatView === view &&
+                        // Only the empty editor's Change action carries a new-chat request.
+                        if (route.newChat && id == null && !model.agentOnly && !webHome) {
+                            if (nav.currentBackStackEntry === pageEntry) model.showNewChat(model.selection)
+                            return
+                        }
+                        if (!view.engine.select(id, startFor = agentHost.takeIf { route.newChat && !webHome && !model.agentOnly }) {
+                                model.owns(carrier) && model.chatView === view &&
                                 model.agentCarrier === agentHost && nav.currentBackStackEntry === pageEntry }) return
                         if (id != null) inbox.choseAgent()
                         if (id == null || (!webHome && !model.agentOnly)) return
@@ -567,7 +572,7 @@ private fun HostDestinations(
                     if (route.needsPage) nav.navigate(AgentSettingsPage) else nav.navigate(AgentRoutePage)
                     nav.currentBackStackEntry?.takeIf { it !== pageEntry }?.let {
                         AgentVisit.of(it).select(agentHost, backend.id, choose = route.chooseAfterLogin,
-                            browseOnly = !route.needsPage)
+                            browseOnly = !route.needsPage && !route.newChat)
                     }
                 } else {
                     nav.navigate(if (file == null) route else WorkspaceBrowserPage) { launchSingleTop = true }
@@ -690,6 +695,7 @@ private fun HostDestinations(
                     ),
                 ) {
                     ChatListContent(
+                        pageCurrent = { nav.currentBackStackEntry === pageEntry && !routeLeaving },
                         visits = shell.visits, updates = shell.updates, botAlerts = botAlerts, memberBack = memberBack,
                         model = model, strings = strings, inbox = inbox, quick = quick, simple = options.simple,
                         webHome = useWeb,
@@ -1695,8 +1701,14 @@ private fun BackgroundNoticeRow(
     }
 }
 
+// live() reads inline, so the directory and drawer share one HostRead budget.
+// list() has its own shared async probe and must never get a second budget here.
+internal suspend fun AgentBackendDirectory.initialDrawerLive(language: String, current: () -> Boolean) =
+    readWhenReady(current) { live(language) }
+
 @Composable
 private fun ChatListContent(
+    pageCurrent: () -> Boolean,
     visits: VisitJournal, updates: PocketUpdates, botAlerts: BotAlerts?, memberBack: (() -> Unit)?,
     model: ChatHostModel, strings: L10n, inbox: ShellInbox, onSettings: () -> Unit, navigate: (Any) -> Unit,
     onEngine: () -> Unit, onSettingsSearch: () -> Unit, quick: QuickPanelState,
@@ -1911,7 +1923,10 @@ private fun ChatListContent(
         val voiceKey = chat?.inputKey ?: draft.key
         var call by remember(voiceKey) { mutableStateOf(false) }
         if (call) SessionVoiceCall(model, strings, voiceKey, images, reducedMotion) { call = false }
-        var pickingEngine by remember(view, model.agentCarrier) { mutableStateOf(false) }
+        var picker by remember(view, model.agentCarrier, model.agentDirectory, view.engine.selected, view.engine.visit) {
+            mutableStateOf<EnginePickerRequest?>(null)
+        }
+        val pickingEngine = picker != null
         var switchingHost by remember(model.carrier) { mutableStateOf(false) }
         var networkDetails by remember(model.carrier) { mutableStateOf(false) }
         val hostLabel = agentHostLabel(model.hostKind, strings)
@@ -1975,7 +1990,7 @@ private fun ChatListContent(
                 val available = if (verified == null || verified.unchecked) model.knownAgents.any { it.id == id }
                     else verified.installed && !verified.stale
                 if (!available || disabled == null || id in disabled) {
-                    pickingEngine = true
+                    picker = EnginePickerRequest()
                     return
                 }
             }
@@ -1986,35 +2001,48 @@ private fun ChatListContent(
                 closePanels()
             }
         }
-        val engineDrawerShown = shell.overlayVisible || shell.sidebarPersistent
+        val engineDrawerShown = (shell.overlayVisible || shell.sidebarPersistent) && pageCurrent()
+        val revision = agentDrawer?.catalogRevision
         var liveAgentSessions by remember(directory, strings.locale.tag, agentDrawer, agentDrawer?.catalogRevision) {
             mutableStateOf<List<io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession>?>(null)
         }
-        LaunchedEffect(directory, engineDrawerShown, strings.locale.tag, model.connecting, agentDrawer, agentDrawer?.catalogRevision) {
+        LaunchedEffect(directory, engineDrawerShown, strings.locale.tag, model.connecting, agentDrawer, revision, carrier, agentSocket, agentVisit) {
             if (agentSocket == null || directory == null || !engineDrawerShown || carrier == null || model.connecting) {
                 return@LaunchedEffect
             }
+            fun current() = isActive && pageCurrent() && model.drawer === shell && model.chatView === view &&
+                (shell.overlayVisible || shell.sidebarPersistent) && !model.connecting && model.owns(carrier) &&
+                model.agentDirectory === directory && directory.active() && model.agentCarrier === agentSocket &&
+                agentSocket.allowsEndpoint("agentBackends/call") && view.engine.selected == engineChoice &&
+                view.engine.visit == agentVisit && agentDrawer?.catalogRevision == revision
+            if (!current()) return@LaunchedEffect
             model.refreshKnownAgents(carrier)
             // A known roster is enough for browsing. The selected Agent performs
             // its own probe before creating or resuming a conversation.
             var initialLoaded = directory.snapshot(strings.locale.tag) != null || model.knownAgents.isNotEmpty()
-            while (model.agentDirectory === directory && model.owns(carrier) && model.agentCarrier === agentSocket &&
-                agentSocket.allowsEndpoint("agentBackends/call")) {
+            var first = true
+            while (current()) {
                 try {
                     if (!initialLoaded) {
                         val snapshot = directory.list(strings.locale.tag)
+                        if (!current()) return@LaunchedEffect
                         model.rememberAgents(carrier, agentSocket, snapshot.backends)
                         liveAgentSessions = snapshot.live
                         initialLoaded = true
                     } else {
-                        liveAgentSessions = directory.live(strings.locale.tag)
+                        val live = if (first) directory.initialDrawerLive(strings.locale.tag, ::current)
+                            else directory.live(strings.locale.tag)
+                        if (!current()) return@LaunchedEffect
+                        liveAgentSessions = live
                     }
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
                     // Keep the last good indicators. Retry only while the drawer remains visible.
+                    if (!current()) return@LaunchedEffect
                     kotlinx.coroutines.delay(4_000L)
                 }
+                first = false
                 kotlinx.coroutines.delay(4_000L)
             }
         }
@@ -2277,10 +2305,14 @@ private fun ChatListContent(
                                                 if (ownsAgent()) quickAction(item)
                                             }
                                         },
-                                        onPickEngine = { if (ownsAgent()) pickingEngine = true },
+                                        onPickEngine = { stillEmpty ->
+                                            if (ownsAgent()) {
+                                                picker = EnginePickerRequest { ownsAgent() && stillEmpty() }
+                                            }
+                                        },
                                         onLeaveAgents = {
                                             if (ownsAgent()) {
-                                                if (shell.sidebarPersistent || model.agentOnly) pickingEngine = true
+                                                if (shell.sidebarPersistent || model.agentOnly) picker = EnginePickerRequest()
                                                 else drawer()
                                             }
                                         },
@@ -2311,7 +2343,11 @@ private fun ChatListContent(
                                     drawer = if (shell.sidebarPersistent) null else drawer, memberBack = memberBack,
                                     onFeatures = ::showFeatures,
                                     hive = { HiveHeaderButton(model, null, strings) { memberBack?.invoke() ?: visit(RoomsRoute(it)) } },
-                                    onAgents = { if (model.chatView === view) pickingEngine = true },
+                                    onAgents = {
+                                        if (model.chatView === view && !draft.busy) {
+                                            picker = EnginePickerRequest { model.newChat === draft && model.selection == null && !draft.busy }
+                                        }
+                                    },
                                     workspaceTitle = newChatWorkspace(shell.workspaceId, model.defaultCwd,
                                         workspace?.workspaces.orEmpty(), model.sessions)?.drawerTitle(strings.stateDefaultWorkspace)
                                         ?: strings.viewEmptyHostDefaultDirectory.takeIf {
@@ -2431,13 +2467,15 @@ private fun ChatListContent(
                 }
             }
         }
-        if (pickingEngine && carrier != null && agentSocket != null) {
+        val request = picker
+        if (request != null && carrier != null && agentSocket != null) {
             ChatEngineSheet(strings, model, carrier, agentSocket, open = { destination ->
-                if (pickingEngine && model.owns(carrier) && model.agentCarrier === agentSocket && model.chatView === view) {
-                    pickingEngine = false
-                    navigate(destination)
+                if (picker === request && pageCurrent() && model.owns(carrier) && model.agentCarrier === agentSocket &&
+                    model.agentDirectory === directory && model.chatView === view) {
+                    picker = null
+                    request.resolve(destination)?.let(navigate)
                 }
-            }, dismiss = { pickingEngine = false })
+            }, dismiss = { if (picker === request) picker = null })
         }
         if (switchingHost) {
             val source = model.carrier ?: return@Surface
@@ -2828,7 +2866,7 @@ private fun EmbeddedAgentSurface(
     storeOwner: androidx.lifecycle.ViewModelStoreOwner, modeDefaults: AgentModeDefaults?,
     strings: L10n, current: () -> Boolean, onOpenDrawer: (() -> Unit)? = null, openRoute: (Any) -> Unit,
     takeLoginChoice: (String) -> Boolean, takeNewChat: (String) -> Boolean,
-    onPickEngine: () -> Unit, onLeaveAgents: () -> Unit,
+    onPickEngine: (stillEmpty: () -> Boolean) -> Unit, onLeaveAgents: () -> Unit,
     agentDrawer: AgentDrawerBinding?, quickPanelEnabled: Boolean, quickLinks: List<AgentQuickLink>, hostLabel: String,
 ) {
     val context = LocalContext.current
@@ -3156,10 +3194,11 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     var slash by remember(chat) { mutableStateOf<String?>(null) }
     val candidates = remember(chat) { ComposerPicker() }
     var catalog by remember(chat, actions, strings) { mutableStateOf(model.lastCommands(strings)) }
-    LaunchedEffect(actions, slash != null, strings) {
-        if (actions != null && slash != null) {
+    LaunchedEffect(chat, host, actions, slash != null, strings, front) {
+        if (actions != null && slash != null && front && stillCurrent()) {
+            // commandCatalog merges optional replies with local defaults and handles errors internally.
             val next = host.commandCatalog(chat.id, strings)
-            if (model.selection === chat && model.owns(host) && chat.owns(actions)) {
+            if (isActive && slash != null && stillCurrent() && chat.owns(actions)) {
                 model.cacheCommands(chat, strings, next)
                 catalog = next
             }

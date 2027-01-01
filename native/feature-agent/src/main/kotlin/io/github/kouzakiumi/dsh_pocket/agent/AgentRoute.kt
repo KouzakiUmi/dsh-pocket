@@ -187,11 +187,14 @@ internal class AgentRouteEntry {
 
     fun enter(
         controller: AgentController, initialSessionKey: String?, target: AgentEntryTarget? = null,
-        startIfEmpty: Boolean = false, handled: () -> Unit,
+        newChat: Boolean = false, handled: () -> Unit,
     ) {
         val changed = entered === controller && initialSessionKey == null && target != null &&
             (backend != target.backend || live?.key != target.live?.key || live?.instanceId != target.live?.instanceId)
-        val start = startIfEmpty && controller.state.value.chat == null
+        // Only an explicit, consumed grant can reopen the same backend. Keep the old
+        // editor until loadList has verified the backend and the current visit.
+        val start = newChat && initialSessionKey == null && target != null && !target.browseOnly &&
+            target.live == null && target.room == null
         if (entered === controller && !changed && !start) return
         if (changed) controller.leaveForTarget()
         val requested = target.takeIf { entered == null || changed || start }
@@ -252,7 +255,7 @@ fun AgentRoute(
     quickPanelEnabled: Boolean = true,
     quickLinks: List<AgentQuickLink> = emptyList(),
     hostLabel: String? = null,
-    onPickEngine: (() -> Unit)? = null,
+    onPickEngine: ((stillEmpty: () -> Boolean) -> Unit)? = null,
     takeLoginChoice: (String) -> Boolean = { false },
     agentDrawer: AgentDrawerBinding? = null,
     modeDefaults: AgentModeDefaults? = null,
@@ -383,10 +386,9 @@ fun AgentRoute(
                     }
                 }) { active() && (initialLive != null || id !in hidden) }
             }
-            // The picker authorizes a first create. Returning to an existing
-            // editor (including an Opening attachment) must not replace it.
+            // Ordinary picker visits are browse-only, even during an Opening attachment.
             model.entry.enter(controller, initialSessionKey, target,
-                startIfEmpty = embedded && takeNewChat != null && target?.browseOnly == false && initialLive == null,
+                newChat = embedded && takeNewChat != null && !overHive && target?.browseOnly == false,
                 handled = onInitialSessionHandled)
         }
         LaunchedEffect(controller, state.detection) {
@@ -551,7 +553,7 @@ fun AgentRoute(
                             if (live()) pluginPane(session.backend, session.sessionId, ::live) else null
                         }
                     }),
-                    onPickEngine = onPickEngine?.let { pick -> { if (emptyCurrent()) pick() } },
+                    onPickEngine = onPickEngine?.let { pick -> { if (emptyCurrent()) pick(::emptyCurrent) } },
                     workspacePicker = workspacePicker.takeUnless { overHive }, shareReply = shareReply, replyReader = replyReader,
                     onTerminal = onTerminal?.let { open -> { shown, valid ->
                         if (rosterCurrent() && valid()) open(shown, { rosterCurrent() && valid() })

@@ -71,6 +71,20 @@ class ChatHomeShellModelTest {
         assertTrue(agentDrawerRows(new.copy(workspace = null), history).any { it.session.id == "outside" })
     }
 
+    @Test fun newChatInAConnectedDrawerCreatesOnceAndRejectsTheOldVisit() {
+        var current = true
+        var creates = 0
+        val source = ChatAgentDrawerSource(Any(), "claude", "/project", L10n.of(L10nLocale.En),
+            active = { true }, sameVisit = { current }, load = { emptyList() },
+            current = AgentSessionSummary("one", "Current", "/project"),
+            live = listOf(AgentLiveSession("claude/one", "claude", "one", "/project", "idle")),
+            onResume = { error("unexpected resume") }, onNew = { creates++; current = false })
+        val drawer = AgentDrawerList(source, AgentDrawerCache(), agentDrawerRows(source, emptyList()))
+        assertTrue(drawer.startNew())
+        assertTrue(!drawer.startNew())
+        assertEquals(1, creates)
+    }
+
     @Test fun aLiveRowBeforeTheFirstHistoryReplyCanOnlyOpenItsDisplayedProcess() {
         val running = AgentLiveSession("claude/one", "claude", "one", "/project", "running", title = "Work", instanceId = "i")
         val ambiguous = running.copy(key = "claude/many", sessionId = "many")

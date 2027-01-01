@@ -55,21 +55,46 @@ class AgentInitialSessionTest {
 
     @After fun close() = scope.cancel()
 
-    @Test fun pickerStartsAnEmptyBackendButDoesNotReplaceAnOpeningOrConnectedChat() {
+    @Test fun onlyExplicitNewChatCanReplaceAnOpeningOrConnectedChatOnTheSameBackend() {
         val model = controller()
         list = { """{"backends":[{"id":"codex","installed":true}]}""" }
-        entry.enter(model, null, AgentEntryTarget("codex", browseOnly = true) { true }) {}
+        fun pick() = entry.enter(model, null, AgentEntryTarget("codex", browseOnly = true, embedded = true) { true }) {}
+        fun create() = entry.enter(model, null, AgentEntryTarget("codex", embedded = true) { true }, newChat = true) {}
+        pick()
+        assertNull(model.state.value.chat)
         val gate = CompletableDeferred<String>()
         opening = { gate.await() }
-        fun pick() = entry.enter(model, null, AgentEntryTarget("codex") { true }, startIfEmpty = true) {}
-        pick()
+        create()
         val draft = checkNotNull(model.state.value.chat).draftKey
         pick()
+        assertEquals(AgentConnection.Opening, model.state.value.chat?.connection)
         gate.complete(attached)
         pick()
         assertEquals(AgentConnection.Connected, model.state.value.chat?.connection)
         assertEquals(draft, model.state.value.chat?.draftKey)
         assertEquals(1, calls.count { it.first == "open" })
+        assertEquals(0, calls.count { it.first == "detach" || it.first == "attach" })
+
+        opening = null
+        attached = """{"key":"codex/new","backendId":"codex","sessionId":"new","instanceId":"next"}"""
+        create()
+        pick()
+        assertEquals("codex/new", model.state.value.chat?.key)
+        assertTrue(draft != model.state.value.chat?.draftKey)
+        assertEquals(2, calls.count { it.first == "open" })
+    }
+
+    @Test fun failedRevalidationDoesNotDiscardTheCurrentEditor() {
+        val model = controller()
+        list = { """{"backends":[{"id":"codex","installed":true}]}""" }
+        val target = AgentEntryTarget("codex", embedded = true) { true }
+        entry.enter(model, null, target, newChat = true) {}
+        val draft = checkNotNull(model.state.value.chat).draftKey
+        list = { """{"backends":[]}""" }
+        entry.enter(model, null, target, newChat = true) {}
+        assertEquals(draft, model.state.value.chat?.draftKey)
+        assertEquals(1, calls.count { it.first == "open" })
+        assertEquals(0, calls.count { it.first == "detach" })
     }
 
     @Test fun reusedControllerEntersADifferentBackendOnlyOnce() {

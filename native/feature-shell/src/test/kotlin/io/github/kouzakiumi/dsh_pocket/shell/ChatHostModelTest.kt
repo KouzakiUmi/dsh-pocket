@@ -24,6 +24,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HostReadDelay
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelInfo
@@ -126,6 +127,42 @@ class ChatHostModelTest {
         assertNull(agentWorkspacePath(null, rows))
         assertNull(agentWorkspacePath("gone", rows))
         assertNull(agentWorkspacePath("b", rows + rows.last()))
+    }
+
+    @Test fun onlyTheCurrentEmptyEditorCanRequestCreationFromThePicker() {
+        val row = AgentBackendInfo("codex", "Codex", false, true, auth = "ok")
+        val ready = SelectedBackend(row)
+        val details = SelectedBackend(row, details = true)
+        assertSame(ready, EnginePickerRequest().resolve(ready))
+        var empty = true
+        val request = EnginePickerRequest { empty }
+        assertEquals(ready.copy(newChat = true), request.resolve(ready))
+        assertSame(details, request.resolve(details))
+        assertEquals(SelectedBackend(null, newChat = true), request.resolve(SelectedBackend(null)))
+        empty = false
+        assertNull(request.resolve(ready))
+    }
+
+    @Test fun initialDrawerReadSharesBackoffAndRejectsLateResults(): Unit = runBlocking(HostReadDelay {}) {
+        var current = true
+        var calls = 0
+        var failure: Exception? = DshRemoteException("not-ready", "starting")
+        val directory = AgentBackendDirectory(this, { true }, readLive = {
+            calls++
+            failure?.let { throw it }
+            current = false
+            AgentBackendsSnapshot(emptyList(), emptyList())
+        }) { _, _ -> error("unexpected full probe") }
+        suspend fun read() = runCatching { directory.initialDrawerLive("zh") { current } }.exceptionOrNull()
+        assertSame(failure, read())
+        assertEquals(5, calls)
+        failure = DshRemoteException("unauthorized", "expired")
+        assertSame(failure, read())
+        assertEquals(6, calls)
+        failure = null
+        assertTrue(read() is DshClosedException)
+        assertTrue(read() is DshClosedException)
+        assertEquals(7, calls)
     }
 
     @Test fun switchingAgentsKeepsEachEditorUntilLoginOrGrantChange() {
@@ -380,6 +417,9 @@ class ChatHostModelTest {
         assertTrue(choice.select("claude"))
         assertFalse(choice.takeNewChat("claude", host))
         assertTrue(choice.select("claude", startFor = host))
+        val visit = choice.visit
+        assertTrue(choice.select("claude"))
+        assertEquals(visit, choice.visit)
         assertFalse(choice.takeNewChat("claude", Any()))
         assertTrue(choice.takeNewChat("claude", host))
         assertFalse(choice.takeNewChat("claude", host))

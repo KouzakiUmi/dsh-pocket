@@ -162,6 +162,8 @@ internal class ChatEngineChoice(
                current: () -> Boolean = { true }): Boolean {
         if (id != null && !eligible(id)) return false
         if (!current()) return false
+        // A repeated filter tap must neither issue nor revoke a pending one-shot creation.
+        if (id != null && id == selected && fromLogin == null && startFor == null) return true
         loginChoiceOwner = fromLogin.takeIf { id != null }
         newChatOwner = startFor.takeIf { id != null }
         if (newChatOwner != null) visit++
