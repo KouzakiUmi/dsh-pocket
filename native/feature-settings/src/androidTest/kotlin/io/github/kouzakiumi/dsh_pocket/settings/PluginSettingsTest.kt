@@ -46,6 +46,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsListReadFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsHostForbidden
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.catalogSeatGone
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsMarketTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsNoMatchingPlugins
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonLater

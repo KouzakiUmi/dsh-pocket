@@ -9,8 +9,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 internal fun shownExecDirectories(level: ExecHostDirectoryLevel, hidden: Boolean) = if (hidden) level.directories else level.directories.filterNot { it.hidden }
@@ -35,31 +37,58 @@ internal fun WorkspaceExecHosts(carrier: DshCarrier, s: L10n, onPick: suspend (S
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { watchError = e.message ?: s.execHostListFailed; hosts = emptyList() }
     }
+    fun cancelBrowse() {
+        val previous = browseJob
+        browseJob = null
+        previous?.cancel()
+    }
+    fun cancelHostJobs() {
+        val previous = connectJob
+        connectJob = null
+        previous?.cancel()
+        cancelBrowse()
+        busy = false
+    }
     fun browse(target: String?) {
         val host = selected ?: return
+        cancelBrowse()
         requestedPath = target; error = null; directoryError = false; busy = true
-        browseJob?.cancel(); browseJob = scope.launch {
-            try { val loaded = carrier.listExecHostDirectories(host.handle, target); level = loaded; path = target }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { directoryError = true; error = e.message ?: s.execHostListFailed }
-            finally { if (browseJob === coroutineContext[Job]) busy = false }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext.job
+            try {
+                val loaded = carrier.listExecHostDirectories(host.handle, target)
+                if (browseJob === self) { level = loaded; path = target }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                if (browseJob === self) { directoryError = true; error = e.message ?: s.execHostListFailed }
+            } finally { if (browseJob === self) busy = false }
         }
+        browseJob = job
+        job.start()
     }
     fun connect(host: ExecHost) {
+        cancelHostJobs()
         selected = host; level = null; path = null; error = null; directoryError = false; log = emptyList(); connecting = true
-        connectJob?.cancel(); connectJob = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext.job
             try {
                 carrier.connectExecHost(host.handle).collect { item ->
+                    if (connectJob !== self) return@collect
                     item.stage?.let { log = (log + it).takeLast(30) }
                     item.line?.let { log = (log + it).takeLast(30) }
                 }
-                if (selected === host) browse(null)
+                if (connectJob === self && selected === host) browse(null)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { if (selected === host) error = e.message ?: s.execHostFailed }
-            finally { if (selected === host && connectJob === coroutineContext[Job]) connecting = false }
+            catch (e: Exception) { if (connectJob === self && selected === host) error = e.message ?: s.execHostFailed }
+            finally { if (connectJob === self && selected === host) connecting = false }
         }
+        connectJob = job
+        job.start()
     }
-    fun leaveHost() { connectJob?.cancel(); browseJob?.cancel(); connectJob = null; browseJob = null; selected = null; level = null; connecting = false; busy = false; error = null }
+    fun leaveHost() {
+        cancelHostJobs()
+        selected = null; level = null; connecting = false; error = null
+    }
     Column(Modifier.fillMaxWidth().testTag("exec-hosts").padding(horizontal = 16.dp)) {
         Text(s.workspaceExecHosts, style = MaterialTheme.typography.titleMedium)
         if (selected == null) {
