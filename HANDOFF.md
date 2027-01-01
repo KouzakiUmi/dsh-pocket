@@ -1,5 +1,15 @@
 # DSH Pocket · 当前交接
 
+## 2027-01-02 · Pi RPC 运行时移植与 5 项前置加固合入本地 main（待 CI 验证）
+
+在 `65ddc3c276` 之上完成并合并 Pi RPC 运行时（`task_25b016bba8ce`，2 user / 38 assistant，合并 `48e836a8b6`，23 文件 +3095/-35），未推送、未发布、未安装，版本号未改：
+
+- **移植范围**：从本地 WIP `ux246/pirpc48` 的 `ef9eb6bb86` 精确移植 Pi 原生 RPC 运行时到 `runtime/agent-host/lib/agents/` 与 `runtime/bridge/dsh-go-bridge/lib/agents/`（两份 9 文件逐字节一致），保留主线已移除 `codexExtendedContext` 的现状；新增 `pi-process.js`、`pi-history.js`、`pi-transcript.js`、`pi-dialogs.js`、`pi-rpc.js` 并接入 `hub.js`/`commands.js`/`login.js`/`session-settings.js`；CI 清单加入 `runtime/tests/pocket-pi-rpc.test.mjs`，构建与发布清单加入 5 个 `pi-*.js`。
+- **契约**：默认保持 ACP，`piTransport` 仅接受 `acp`/`rpc`（默认 `acp`），`agent.list` 对 `acp:pi` 返回 `piTransport`，`capabilities.models.current` 回读模型 key；live 会话保持打开时的 transport；不静默切换协议或自动换协议重发。保留图片图文/纯图历史回放、命令行/工具输出/退出码、问题 select/confirm/editor、400 参数白名单、停止/撤回、会话文件空/替换/歧义与 ACP session-map 身份校验、`PI_TEST_MISMATCH`，以及封闭错误词表和不泄露 `PRIVATE_MARKER`/原始请求体/凭据/base64。
+- **5 项前置加固**：① 取消跟踪挂起 `prompt` 结算，迟到 `started/queued` 立即致命终止并返回 `outcome:'unknown'`/`cancel-result-unknown`，输入钩子取消继续拒绝后续问题；② 所有 `get_state`/读写前后校验 `sessionId`/`sessionFile`，变化即 `session-changed`、停止事件与历史归属、清空对话框/活动状态并安全 dispose；③ 运行中、空闲、启动阶段异常退出均明确错误/disposed、释放资源、拒绝后续提交且不影响其他会话；④ 超过 `MAX_FRAME`（32MB）安全失败为 `pi-rpc-too-large` 并释放进程，错误文本不含帧内容；⑤ 缺少 `get_available_thinking_levels`/`get_commands` 或 `prompt` 缺少/未知 `disposition` 时报 `pi-rpc-version` 并释放会话。
+- **验证边界**：手机宿主仅运行 `node --test runtime/tests/pocket-pi-rpc.test.mjs`（36 项通过，standalone/bridge 各 18 项）、`node --test runtime/tests/agent-host-settings.test.mjs`（36 项通过）、改动 JS 的 `node --check`、`git diff --check` 与 `git status --short`；未运行全量测试、Gradle/Android/Flutter 构建或设备测试，相关验证**待 CI 验证**。合并后仅保留未跟踪 `.codex-attachments/`，历史 worktree/分支未清理；`ux246/pirpc48` 实验分支未改动。
+- **下一步**：Android 显式 ACP/RPC 选择与 `capabilities.models.current` 回读 UI（`native/**` + l10n + 测试）；保留 Pi 新会话 400、真机复核、旧会话恢复与 ACP 图片回放实测等未完项。
+
 ## 2027-01-02 · P2-28 工作树常驻状态/清理跟踪与执行主机占位工作区选择器合入本地 main（待 CI 验证）
 
 在 `55c189bf15` 之上完成并合并 P2-28 A/B 与插件页 P1，未推送、未发布、未安装，版本号未改：

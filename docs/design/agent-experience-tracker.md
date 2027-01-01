@@ -1,5 +1,12 @@
 # Agent 与 Go 插件体验跟踪
 
+## 2027-01-02 · Pi RPC 运行时移植与 5 项前置加固合入本地 main（待 CI 验证）
+
+- **任务与落点**：`task_25b016bba8ce`（2 user / 38 assistant，合并 `48e836a8b6`，23 文件 +3095/-35）从 `ux246/pirpc48` 的 `ef9eb6bb86` 精确移植 Pi 原生 RPC 运行时到 `agent-host` 与 `bridge/dsh-go-bridge` 两份 agents 目录（9 文件逐字节一致），保留主线移除 `codexExtendedContext` 的现状。默认 ACP，`piTransport` 仅接受 `acp`/`rpc` 且默认 `acp`，`agent.list` 对 `acp:pi` 返回 `piTransport`，`capabilities.models.current` 回读模型 key；live 会话保持 transport，不静默切换或重发。保留图片回放、工具/退出码、问题 select/confirm/editor、400 参数白名单、停止/撤回、会话文件与 ACP session-map 身份校验、`PI_TEST_MISMATCH` 及隐私边界。
+- **5 项加固**：① 取消跟踪挂起 `prompt` 结算，迟到 `started/queued` 致命终止并返回 `cancel-result-unknown`/`outcome:'unknown'`；② 所有 `get_state`/读写前后校验 `sessionId`/`sessionFile`，变化即 `session-changed`、隔离事件与历史并 dispose；③ 运行中/空闲/启动阶段异常退出明确错误、释放资源、拒绝后续提交且不影响其他会话；④ 超过 32MB `MAX_FRAME` 返回 `pi-rpc-too-large` 且不泄露帧内容；⑤ 缺少 `get_available_thinking_levels`/`get_commands` 或 `prompt` 缺少/未知 `disposition` 返回 `pi-rpc-version` 并释放会话，不自动改走 ACP。
+- **验证**：`node --test runtime/tests/pocket-pi-rpc.test.mjs` 36 项通过（standalone/bridge 各 18 项，覆盖迟到 started/queued、扩展换会话、身份变更、启动缺契约、异常退出、超大帧与 400）；`node --test runtime/tests/agent-host-settings.test.mjs` 36 项通过；改动 JS `node --check` 与 `git diff --check` 通过。手机未运行全量测试或 Kotlin/Android/Flutter 构建/设备测试，全部**待 CI 验证**；未推送、发布或安装。
+- **后续**：下一轮做 Android 显式 ACP/RPC 选择与模型回读 UI（`native/**` + l10n + 测试）；Pi 新会话 400、真机复核、旧会话恢复与 ACP 图片回放实测继续跟踪。
+
 ## 2027-01-02 · P2-28 A/B 与插件页 P1 合入本地 main（待 CI 验证）
 
 - **P2-28 A（`task_02ff1452cfe1`，2 user / 38 assistant，合并 `1e28e54248`，17 文件 +560/-97）**：`WorktreeLogic` 增加 `worktreeCleanup` 与 `restoring/creating`、`active/editable` 判定；新增 `WorktreeSession` 统一 follow 订阅，底栏 `SessionProgressDock` 增加常驻工作树卡片，侧栏/`WorktreeSheet` 共享状态；归档成功后独立跟踪清理结果（`scheduled` 带 revision 复查，仅 `failed` 提示 `worktreeCleanupFailed`），不改变归档语义、不隐式删除工作树。回归：`WorktreeLogicTest`、`SessionProgressDockLogicTest`、`SessionLibraryLogicTest`、`SessionProgressDockTest`、`WorkspaceActionsTest`。
@@ -102,7 +109,7 @@
 | --- | --- | --- |
 | P0 | Pi 旧会话能发，新会话反复 400。超出输出上限和拒绝 xhigh 在两组隔离模型上都能复现类似错误。手机实际拒绝字段仍未知，已经丢失的配置无法凭空还原。 | 同一账号下对照旧会话、新会话与切换后首发的提供商、完整模型 ID、思考强度、输出上限及输入类型。只记录无敏感内容的参数名。默认模型未确认时先允许改选，保留草稿，避免自动重发。复测重试、停止和删除隔离历史。 |
 | P0 | 接口、账号、渠道或项目切换后，部分旧历史可能可见却打不开。后台会话目录回读的 401 和 403 已修复（`f080975f30` 合并 `task_9340161e9d9d`，待 CI 验证）：仅撤销被拒绝目录权限并保留编辑，不跳登录或误触发新建。 | 按 CLI 复验首次启动、旧会话恢复、工作中打开列表、撤权及重连。保留编辑，移除已失效权限的内容，禁止跳回 DSH、错号发送或无意新建。 |
-| P1 | ACP 图片回放缺失。隔离测试先发图文再发纯图，模型收到两张图，重开后 ACP 只给出第一条文字。Pi 原生 RPC 可读回两张图片和原文。 | 本地实验分支 `ux246/pirpc48` 的 `ef9eb6bb86` 尚未发布。先解决输入钩子期间停止后仍可能启动、扩展换会话、异常退出、超大事件和旧 CLI 兼容，再做显式选择与模型回读。不得静默换协议重发。 |
+| P1 | ACP 图片回放缺失。隔离测试先发图文再发纯图，模型收到两张图，重开后 ACP 只给出第一条文字。Pi 原生 RPC 可读回两张图片和原文。 | 运行时已从 `ux246/pirpc48` 的 `ef9eb6bb86` 移植并合入本地 `main`（`48e836a8b6`，待 CI 验证）：默认 ACP，`piTransport` opt-in `rpc`，补齐取消/换会话/异常退出/超大帧/旧 CLI 5 项加固，Pi RPC 与设置 Node 回归各 36 项通过。下一步做 Android 显式 ACP/RPC 选择与 `capabilities.models.current` 回读 UI，并实测图片回放；不得静默换协议重发。 |
 | P1 | 插件页把引擎加载的内部组件和插件包混列，能力页数量可能包含未安装项。RC2 样例为 241 个加载项、29 个包，不能直接当成已安装数量。 | 本地 `main` 已修（待 CI 验证）：`PluginHostTiles.kt` 改用 `List<PluginBundle>.installedPluginCount()` 统计可见已安装/可修复包；`PluginSettingsLogic.kt` 按 `bundle.rows`（含 `include:`）去重内部组件并补充 `configSummaryFor(row)` 匹配配置摘要，保持上传组件屏蔽。回归见 `PluginSettingsLogicTest`。冷启动、能力页进入耗时与真实 RC2 样例仍待实机/CI 复测。 |
 | P1 | 低余额提醒关闭后的自动余额请求已修复（`f080975f30` 合并 `task_9340161e9d9d`，待 CI 验证），手动查看不受影响。内置 DSH 上报限制与其他网络功能范围不同。 | 待 CI 验证关闭提醒时跳过自动余额请求且保留手动查看。另核查 OCR、扫码所用 ML Kit 的 SDK 使用统计及第三方 CLI 行为，区分本地处理、向模型发送和额外上报。 |
 | P1 | 体验与迁移尚有余项。 | 复验消息上方重复提示在 Agent、断连、蜂群和连发时的表现，核对左滑与子代理排版、模型提供商、壁纸、头像、菜单图标、返回层级、首次插件打开及会话暂存和撤回。见 [30 项审查](ux-review-2026-12-30.md) 和下方既有多账号、额度、AGY、Devin、Freebuff、会话管理与原生迁移清单。 |
