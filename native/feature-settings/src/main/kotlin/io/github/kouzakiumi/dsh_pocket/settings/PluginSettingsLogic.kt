@@ -688,6 +688,33 @@ enum class PluginNoticeKind {
     ConfigFailed,
 }
 
+/** Prefer the host's exact entry id. Presets and config editors may omit the loader prefix. */
+internal fun pluginConfigIds(vararg ids: String?): Set<String> = buildSet {
+    for (id in ids) {
+        val bare = id?.removePrefix("include:") ?: continue
+        if (bare.isBlank()) continue
+        add(id)
+        add(bare)
+        add("include:$bare")
+    }
+}
+
+internal fun resolvePluginSummary(
+    summaries: Map<String, PluginConfigEntrySummary>, ids: Set<String>, module: String, owner: String?,
+    upload: (String) -> Boolean,
+): PluginConfigEntrySummary? {
+    if (dshUploadModule(module) || dshUploadModule(owner) || ids.any(upload)) return null
+    for (id in ids) {
+        val summary = summaries[id] ?: continue
+        if (summary.entryId != id) continue
+        if (dshUploadModule(summary.packageName)) return null
+        if (owner != null && !summary.packageName.isNullOrBlank() &&
+            summary.packageName != owner && summary.packageName != module) continue
+        return summary
+    }
+    return null
+}
+
 data class PluginSettingsState(
     val capabilities: PluginHostCapabilities = PluginHostCapabilities(),
     val page: PluginScreenPage = PluginScreenPage.List,
@@ -706,6 +733,8 @@ data class PluginSettingsState(
     val noticeKind: PluginNoticeKind = PluginNoticeKind.None,
     val noticeMessage: String? = null,
     val entriesFailed: Boolean = false,
+    val bundlesFailed: Boolean = false,
+    val summariesFailed: Boolean = false,
 ) {
     /** Never expose raw draft values in `toString()`. */
     override fun toString(): String =
@@ -723,33 +752,22 @@ data class PluginSettingsState(
     private val ownedEntryIds by lazy {
         buildSet {
             for (bundle in bundles) for (row in bundle.rows) {
-                for (raw in listOfNotNull(row.entryId, row.rowId)) {
-                    if (raw.isNotBlank()) {
-                        val bare = raw.removePrefix("include:")
-                        add(raw)
-                        add(bare)
-                        add("include:$bare")
-                    }
-                }
+                addAll(pluginConfigIds(row.entryId, row.rowId))
             }
         }
     }
-    internal fun uploadEntry(id: String) = dshUploadModule(id) || id in uploadIds
+    internal fun uploadEntry(id: String): Boolean {
+        val bare = id.removePrefix("include:")
+        return dshUploadModule(id) || dshUploadModule(bare) || bare in uploadIds || "include:$bare" in uploadIds
+    }
 
-    internal fun configSummaryFor(row: PluginBundleRow): PluginConfigEntrySummary? {
-        val candidates = listOfNotNull(
-            row.entryId?.takeIf { it.isNotBlank() },
-            row.entryId?.takeIf { it.isNotBlank() }?.removePrefix("include:"),
-            row.rowId.takeIf { it.isNotBlank() },
-            row.rowId.takeIf { it.isNotBlank() }?.removePrefix("include:"),
-        ).distinct()
-        for (id in candidates) {
-            if (uploadEntry(id)) return null
-            val summary = configSummaries[id] ?: continue
-            if (uploadEntry(summary.entryId) || summary.packageName?.let(::dshUploadModule) == true) return null
-            return summary
-        }
-        return null
+    internal val showStandaloneEntries: Boolean
+        get() = capabilities.canListPlugins && !(capabilities.canListBundles && bundles.isNotEmpty())
+
+    internal fun configSummaryFor(row: PluginBundleRow, owner: String? = null): PluginConfigEntrySummary? {
+        if (summariesFailed) return null
+        return resolvePluginSummary(configSummaries, pluginConfigIds(row.entryId, row.rowId),
+            row.moduleName, owner, ::uploadEntry)
     }
 
     fun filteredBundles(locale: String): List<PluginBundle> = bundles.filter { bundle ->
@@ -777,7 +795,8 @@ data class PluginSettingsState(
 
     /** Optional/official rows do not fill the installed section. Selected broken third-party rows still do. */
     internal fun showEmptyInstalled(): Boolean =
-        capabilities.canListBundles && !loading && error == null && query.isBlank() &&
+        capabilities.canListBundles && !bundlesFailed && !loading && error == null && query.isBlank() &&
+            !(showStandaloneEntries && plugins.isNotEmpty()) &&
             bundles.none { it.group == BundleGroup.Installed }
 
     internal val canChangeBundle get() = !loading && error == null && busyKeys.isEmpty() && capabilities.canToggleBundles
@@ -887,12 +906,19 @@ internal class PluginSettingsController(
             try {
                 // Login can finish before the loader and config editor register. Retry each
                 // lookup independently, never the surrounding operation or a write.
-                val bundles = if (caps.canListBundles) readWhenReady(::active, gateway::listBundles) else emptyList()
+                var bundlesFailed = false
+                val bundles = try {
+                    if (caps.canListBundles) readWhenReady(::active, gateway::listBundles) else emptyList()
+                } catch (failure: Exception) {
+                    if (!caps.canListPlugins || failure is CancellationException || failure.revokesPluginAccess()) throw failure
+                    bundlesFailed = true
+                    emptyList()
+                }
                 if (!active()) return@launch
                 // Show the verified packages now. The optional loader and editor can be
                 // slow on first login. Never carry their rows to a different installation.
                 _state.update {
-                    if (it.bundles == bundles) it else it.copy(
+                    if (!bundlesFailed && it.bundles == bundles) it else it.copy(
                         bundles = bundles, plugins = emptyList(), configSummaries = emptyMap())
                 }
                 declarationsRevision = revision
@@ -916,8 +942,10 @@ internal class PluginSettingsController(
                         plugins = plugins,
                         configSummaries = configs,
                         entriesFailed = entries.isFailure || summaries.isFailure,
+                        summariesFailed = summaries.isFailure,
+                        bundlesFailed = bundlesFailed,
                         loading = false,
-                        error = null,
+                        error = if (bundlesFailed && plugins.isEmpty()) PluginLoadFailure.Other else null,
                     )
                 }
             } catch (c: CancellationException) {

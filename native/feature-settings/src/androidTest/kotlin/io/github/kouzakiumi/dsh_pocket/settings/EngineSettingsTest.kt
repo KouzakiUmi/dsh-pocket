@@ -255,12 +255,14 @@ class EngineSettingsTest {
 
     @Test fun inventorySearchOpensFoldedSystemRowsAndPreservesTheVoiceReturnPath() {
         first.roster = """{"entries":[{"entryId":"include:voice","moduleName":"dsh-voice-scribe",
-            "enabled":true,"fiberPhase":"active"}]}"""
+            "enabled":true,"fiberPhase":"active"},{"entryId":"include:off","moduleName":"extra","enabled":false}]}"""
         show("plugin-inventory")
         visible("inventory-refresh")
         visible("inventory-system")
+        rule.onNodeWithTag("inventory-component-count").assertTextContains(s.pluginsComponentCount(2L), substring = true)
         rule.onNodeWithTag("inventory-row-include:voice").assertDoesNotExist()
         rule.onNodeWithTag("inventory-search").performTextInput("scribe")
+        rule.onNodeWithTag("inventory-component-count").assertTextContains(s.pluginsComponentCount(2L), substring = true)
         tap("inventory-row-include:voice")
         rule.onNodeWithTag("inventory-voice").performScrollTo().performClick()
         visible("voice-scribe-settings")

@@ -30,6 +30,8 @@ internal data class InventoryComponent(
     val entryId: String, val module: String, val title: String, val description: String?, val system: Boolean,
     val state: ComponentState, val source: String?, val version: String?, val condition: String?,
     val metadataError: String?, val enabledIn: List<String>, val icon: String? = null,
+    val ownerName: String? = null, val ownerRow: PluginBundleRow? = null,
+    val hasEntryId: Boolean = true,
 ) {
     val rowId get() = entryId.removePrefix("include:")
 
@@ -47,10 +49,20 @@ internal data class PluginInventory(
     val configuration: List<PluginConfigEntrySummary>,
     val sourcesFailed: Boolean = false, val configurationFailed: Boolean = false,
 ) {
-    fun hasSettings(row: InventoryComponent): Boolean = !configurationFailed && configuration.any {
-        it.entryId == row.rowId && !dshUploadModule(row.module) && !dshUploadModule(row.rowId) &&
-            !dshUploadModule(it.packageName) && (it.configurable || enginePage(it.entryId) in enginePages)
+    private val summaries by lazy { configuration.associateBy { it.entryId } }
+    private val uploads by lazy { uploadEntryIds(emptyList(), configuration) }
+
+    fun settingsId(row: InventoryComponent): String? {
+        if (configurationFailed || !row.hasEntryId || dshUploadModule(row.ownerRow?.moduleName)) return null
+        val ids = pluginConfigIds(row.ownerRow?.entryId, row.entryId, row.ownerRow?.rowId)
+        val summary = resolvePluginSummary(summaries, ids, row.module, row.ownerName) {
+            dshUploadModule(it) || it in uploads
+        } ?: return null
+        val namespace = summary.entryId.removePrefix("include:")
+        return if (enginePage(namespace) in enginePages) namespace else summary.entryId.takeIf { summary.configurable }
     }
+
+    fun hasSettings(row: InventoryComponent) = settingsId(row) != null
 }
 
 internal fun PluginInventory.groups(s: L10n, query: String): Pair<List<Pair<String, List<InventoryComponent>>>, List<InventoryComponent>> {
@@ -102,18 +114,27 @@ internal fun inventoryOf(
             }
         }
     }
-    val byEntry = mutableMapOf<String, PluginBundle>()
-    val byModule = mutableMapOf<String, PluginBundle>()
+    val byEntry = mutableMapOf<String, Pair<PluginBundle, PluginBundleRow>>()
+    val byRow = mutableMapOf<String, Pair<PluginBundle, PluginBundleRow>>()
+    val byModule = mutableMapOf<String, PluginBundle?>()
     for (bundle in bundles.sortedByDescending { it.enabled }) for (row in bundle.rows) {
-        row.entryId?.let { byEntry.putIfAbsent(it, bundle) }
-        if (row.moduleName.isNotBlank()) byModule.putIfAbsent(row.moduleName, bundle)
+        row.entryId?.takeIf(String::isNotBlank)?.let { byEntry.putIfAbsent(it, bundle to row) }
+        if (row.rowId.isNotBlank()) byRow.putIfAbsent(row.rowId, bundle to row)
+        if (row.moduleName.isNotBlank()) {
+            val module = row.moduleName
+            if (module !in byModule) byModule[module] = bundle
+            else if (byModule[module]?.name != bundle.name) byModule[module] = null
+        }
     }
     fun component(row: JsonObject, preset: Boolean): InventoryComponent {
         val entry = PluginEntry.fromJson(row)
         val module = entry.moduleName
-        val entryId = row.field("entryId")
-        val ownerId = if (preset) entryId?.let { "include:$it" } else entryId
-        val owner = ownerId?.let(byEntry::get) ?: byModule[module]
+        val entryId = row.field("entryId")?.takeIf(String::isNotBlank)
+        val ownerId = if (preset) entryId?.let { "include:" + it.removePrefix("include:") } else entryId
+        val ids = pluginConfigIds(ownerId)
+        val match = ids.firstNotNullOfOrNull(byEntry::get) ?: ids.firstNotNullOfOrNull(byRow::get)
+        // A module can occur in several packages. Only an id match may grant a settings target.
+        val owner = match?.first ?: byModule[module]
         val title = entry.meta?.title.inventoryName(s.locale.tag)
         val status = when {
             entry.fiberPhase == "failed" -> ComponentState.Failed
@@ -130,6 +151,7 @@ internal fun inventoryOf(
             owner?.version, row.field("condition"), entry.meta?.error,
             if (!preset && !entry.enabled) provided[module].orEmpty() else emptyList(),
             icon = entry.meta?.icon ?: owner?.meta?.icon,
+            ownerName = match?.first?.name, ownerRow = match?.second, hasEntryId = entryId != null,
         )
     }
     return PluginInventory(

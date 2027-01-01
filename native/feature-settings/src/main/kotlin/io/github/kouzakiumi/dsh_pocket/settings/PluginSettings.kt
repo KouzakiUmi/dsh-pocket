@@ -469,8 +469,8 @@ internal fun PluginSettingsContent(
 
                         else -> {
                             val bundles = state.filteredBundles(locale)
-                            val plugins = state.filteredPlugins(locale)
-                            if (state.entriesFailed || state.error != null) item(key = "partial-read-error") {
+                            val plugins = if (state.showStandaloneEntries) state.filteredPlugins(locale) else emptyList()
+                            if (state.bundlesFailed || state.entriesFailed || state.error != null) item(key = "partial-read-error") {
                                 PluginListRetry(strings, state.error, Modifier.testTag(PluginSettingsTags.Retry),
                                     state.entriesFailed, onRefresh)
                             }
@@ -517,7 +517,7 @@ internal fun PluginSettingsContent(
                                 }
                                 if (plugins.isNotEmpty()) {
                                     pluginGroup("plugins", strings.pluginsDetailsTitle, plugins, { it.entryId }) { entry ->
-                                        val cfg = state.configSummaries[entry.entryId]
+                                        val cfg = state.configSummaryFor(PluginBundleRow(entry.entryId, entry.moduleName))
                                         PluginEntryListRow(
                                             entry = entry,
                                             locale = locale,
@@ -526,7 +526,7 @@ internal fun PluginSettingsContent(
                                             busy = "plugin:${entry.entryId}" in state.busyKeys,
                                             strings = strings,
                                             onToggle = { enabled -> onTogglePlugin(entry.entryId, enabled) },
-                                            onConfigure = { onOpenConfig(entry.entryId) },
+                                            onConfigure = { cfg?.let { onOpenConfig(it.entryId) } },
                                         )
                                     }
                                 }
@@ -622,7 +622,7 @@ internal fun PluginSettingsContent(
                     }
                     if (bundle.rows.isNotEmpty()) {
                         pluginGroup("detail-rows", strings.pluginsTitle, bundle.rows, { it.rowId }) { row ->
-                            val cfg = state.configSummaryFor(row)
+                            val cfg = state.configSummaryFor(row, bundle.name)
                             val targetId = cfg?.entryId ?: row.entryId
                             Row(
                                 modifier = Modifier

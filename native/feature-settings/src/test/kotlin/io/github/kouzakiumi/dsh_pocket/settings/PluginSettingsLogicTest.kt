@@ -275,6 +275,7 @@ class PluginSettingsLogicTest {
         assertEquals(gateway.plugins, state.plugins)
         assertEquals(listOf(vendor), state.filteredBundles("en"))
         assertEquals(listOf(panel), state.filteredPlugins("en"))
+        assertFalse(state.showStandaloneEntries)
         controller.openDetail(logger.name)
         controller.toggleBundle(logger.name, true)
         assertFalse(state.uploadEntry("include:session-log-download"))
@@ -450,6 +451,8 @@ class PluginSettingsLogicTest {
             assertFalse(canChangeEntry)
             assertEquals(listOf(entry), plugins)
             assertEquals(summary, configSummaries[entry.entryId])
+            assertTrue(summariesFailed)
+            assertNull(configSummaryFor(PluginBundleRow(entry.entryId, entry.moduleName)))
             assertEquals(PluginScreenPage.Detail(bundle.name), page)
         }
         host.bundles = listOf(bundle.copy(version = "v2"))
@@ -489,8 +492,10 @@ class PluginSettingsLogicTest {
         controller.saveConfig()
         started.await()
         denied = true
+        val loaderReads = host.listPluginCalls
         controller.load()
         stopped.await()
+        assertEquals(loaderReads, host.listPluginCalls)
         with(controller.state.value) {
             assertEquals(PluginLoadFailure.SignIn, configReadFailure)
             assertFalse(configLoading || configSaving || loading)
@@ -811,6 +816,62 @@ class PluginSettingsLogicTest {
         assertNull(ui.resolveDetail("@missing/none", MarketSource.Official))
     }
 
+    @Test fun standaloneManagementDependsOnTheUnfilteredCatalog() {
+        val caps = PluginHostCapabilities(canListBundles = true, canListPlugins = true)
+        val state = PluginSettingsState(capabilities = caps, query = "panel",
+            plugins = listOf(PluginEntry("panel", "panel")), bundles = listOf(PluginBundle("other", installed = true)))
+        assertTrue(state.filteredBundles("en").isEmpty())
+        assertFalse(state.showStandaloneEntries)
+        assertFalse(state.copy(bundles = listOf(PluginBundle("hidden"))).showStandaloneEntries)
+        val empty = state.copy(bundles = emptyList())
+        assertTrue(empty.showStandaloneEntries)
+        assertTrue(empty.copy(capabilities = caps.copy(canListBundles = false)).showStandaloneEntries)
+        assertFalse(empty.copy(capabilities = caps.copy(canListPlugins = false)).showStandaloneEntries)
+    }
+
+    @Test(timeout = 10_000) fun bundleFailureKeepsLoaderManagementUntilRetry(): Unit = runBlocking {
+        val entry = PluginEntry("include:panel", "panel")
+        val summary = PluginConfigEntrySummary("panel", configurable = true)
+        val host = FakeGateway(plugins = listOf(entry), configSummaries = listOf(summary))
+        var failed = true
+        val gateway = object : PluginSettingsGateway by host {
+            override suspend fun listBundles(): List<PluginBundle> {
+                if (failed) error("bundle lookup failed")
+                return listOf(PluginBundle("tools"))
+            }
+        }
+        val controller = PluginSettingsController(gateway, this)
+        controller.load()
+        with(controller.state.first { !it.loading }) {
+            assertTrue(bundlesFailed && showStandaloneEntries && canChangeEntry)
+            assertNull(error)
+            assertEquals(listOf(entry), filteredPlugins("en"))
+            assertEquals(summary, configSummaryFor(PluginBundleRow(entry.entryId, entry.moduleName)))
+        }
+        failed = false
+        controller.load()
+        with(controller.state.first { !it.loading }) {
+            assertFalse(bundlesFailed)
+            assertFalse(showStandaloneEntries)
+        }
+        controller.cancel()
+    }
+
+    @Test fun configUsesExactEntryThenRowAliasesWithoutCrossingPackages() {
+        val row = PluginBundleRow("include:first", "shared", entryId = "opaque")
+        val exact = PluginConfigEntrySummary("opaque", "tools", configurable = true)
+        val alias = exact.copy(entryId = "first")
+        val second = exact.copy(entryId = "include:second")
+        val state = PluginSettingsState(configSummaries = listOf(exact, alias, second).associateBy { it.entryId })
+        assertEquals(exact, state.configSummaryFor(row, "tools"))
+        assertEquals(alias, state.configSummaryFor(row.copy(entryId = null), "tools"))
+        assertEquals(second, state.configSummaryFor(PluginBundleRow("second", "shared"), "tools"))
+        assertNull(state.configSummaryFor(PluginBundleRow("missing", "shared")))
+        assertNull(state.configSummaryFor(row, "other"))
+        assertNull(state.copy(summariesFailed = true).configSummaryFor(row))
+        assertNull(state.configSummaryFor(row.copy(moduleName = "dsh-product-analytics")))
+    }
+
     @Test
     fun installedPluginCountDeduplicatesBundleOwnedEntriesAndResolvesIncludeConfigSummaries() {
         val thirdParty = PluginBundle(
@@ -864,6 +925,8 @@ class PluginSettingsLogicTest {
             ),
         )
         assertEquals(listOf("standalone"), state.filteredPlugins("en").map { it.entryId })
+        assertFalse(state.copy(capabilities = PluginHostCapabilities(
+            canListBundles = true, canListPlugins = true)).showStandaloneEntries)
         assertEquals("my-row", state.configSummaryFor(thirdParty.rows.single())?.entryId)
         assertNull(state.configSummaryFor(hiddenUploader.rows.single()))
     }
