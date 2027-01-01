@@ -353,11 +353,8 @@ internal fun AgentSettingsScreen(
     now: Instant = Instant.now(),
 ) {
     var picker by remember { mutableStateOf<AgentPicker?>(null) }
-    // Featured engines and anything present come first; other ACP agents follow.
     val visible = if (actions.onProviders == null) state.backends else state.backends.filterNot { it.id == "acp:dsh" }
-    val (main, more) = visible.partition {
-        !it.acp || it.installed || it.unchecked || it.detectionTimedOut || it.installVersion != null || it.id in alwaysListedAgents
-    }
+    val (main, missing) = visible.partitionByAvailability()
 
     DshSettingsScaffold(
         title = strings.agentsTitle,
@@ -453,14 +450,21 @@ internal fun AgentSettingsScreen(
                         }
                     }
                 }
-                if (more.isNotEmpty() || actions.onCustom != null) item(key = "more") {
-                    DshSettingsSection(title = strings.agentBackendMore, footer = strings.agentsNote) {
-                        more.forEachIndexed { index, backend ->
+                if (missing.isNotEmpty()) item(key = "missing") {
+                    DshSettingsSection(
+                        modifier = Modifier.testTag("agent-settings-missing"),
+                        title = strings.agentBackendNotInstalled,
+                        footer = strings.agentsNote.takeIf { actions.onCustom == null },
+                    ) {
+                        missing.forEachIndexed { index, backend ->
                             if (index > 0) DshSettingsDivider()
                             BackendRow(state, backend, strings, actions)
                         }
-                        actions.onCustom?.let { custom ->
-                            if (more.isNotEmpty()) DshSettingsDivider()
+                    }
+                }
+                actions.onCustom?.let { custom ->
+                    item(key = "more") {
+                        DshSettingsSection(title = strings.agentBackendMore, footer = strings.agentsNote) {
                             DshSettingsRow(strings.agentCustomTitle, Modifier.testTag("agent-settings-custom"),
                                 subtitle = strings.agentCustomEntryHint, enabled = state.loadError == null && !state.refreshing,
                                 onClick = custom)

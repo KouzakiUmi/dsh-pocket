@@ -49,7 +49,7 @@ class AgentSettingsLogicTest {
             .also { it.load() }
 
     @Test
-    fun pickerKeepsHostOrderAndListsOnlyInstalledSelectedOrFeaturedAcpBeforeMore() {
+    fun pickerKeepsHostOrderWithinAvailableAndConfirmedMissingGroups() {
         fun acp(id: String, installed: Boolean = false) = AgentBackendInfo("acp:" + id, id, true, installed)
         val wrapper = acp("dsh", true)
         val ambiguous = acp("duplicated", true)
@@ -57,19 +57,52 @@ class AgentSettingsLogicTest {
             wrapper, acp("old"), acp("agy"), acp("pi").copy(installVersion = "2"), acp("kiro"),
             acp("perch"), acp("devin"), acp("opencode").copy(hint = " detection timed out "),
             acp("qwen").copy(installVersion = "1"), acp("my-qwen").copy(installVersion = "1"),
-            acp("other").copy(hint = "detection timed out"), acp("working", true), acp("selected"),
+            acp("other").copy(hint = "detection timed out"), acp("pending").copy(unchecked = true),
+            acp("working", true), acp("selected"),
             acp("disabled", true), ambiguous, ambiguous.copy(installed = false),
             AgentBackendInfo("claude", "Claude", false, false),
         )
         val options = agentPickerOptions(items, setOf("acp:disabled"), "acp:selected", hasNativeDsh = true)
         assertTrue(options.nativeDsh)
-        assertEquals(listOf("acp:agy", "acp:pi", "acp:kiro", "acp:perch", "acp:devin", "acp:opencode",
-            "acp:qwen", "acp:working", "acp:selected", "claude"), options.featured.map { it.id })
-        assertEquals(listOf("acp:old", "acp:my-qwen", "acp:other"), options.more.map { it.id })
+        assertEquals(listOf("acp:opencode", "acp:other", "acp:pending", "acp:working", "claude"),
+            options.featured.map { it.id })
+        assertEquals(listOf("acp:old", "acp:agy", "acp:pi", "acp:kiro", "acp:perch", "acp:devin",
+            "acp:qwen", "acp:my-qwen", "acp:selected"), options.missing.map { it.id })
+        assertEquals("acp:selected", options.selectedMissing)
+        assertNull(agentPickerOptions(items, setOf("acp:selected"), "acp:selected", true).selectedMissing)
         val agentOnly = agentPickerOptions(listOf(wrapper), emptySet(), "acp:dsh", hasNativeDsh = false)
         assertTrue(!agentOnly.nativeDsh && agentOnly.featured.single() === wrapper)
         val absent = agentPickerOptions(listOf(acp("dsh")), emptySet(), null, hasNativeDsh = false)
-        assertTrue(absent.nativeDsh && absent.featured.isEmpty() && absent.more.isEmpty())
+        assertTrue(absent.nativeDsh && absent.featured.isEmpty() && absent.missing.isEmpty())
+    }
+
+    @Test
+    fun pickerIgnoresHiddenOrAmbiguousSelectionsEvenWithOtherMissingAgents() {
+        val visible = AgentBackendInfo("acp:other", "Other", true, false)
+        val hidden = listOf(" ", "acp:bad\n", "acp:gemini", "acp:dsh", "acp:duplicate", "acp:duplicate")
+        val rows = hidden.map { visible.copy(id = it) } + visible
+        for (selected in hidden.distinct() + listOf(null, "acp:removed")) {
+            val options = agentPickerOptions(rows, emptySet(), selected, hasNativeDsh = true)
+            assertTrue(options.featured.isEmpty())
+            assertEquals(listOf(visible), options.missing)
+            assertNull(options.selectedMissing)
+        }
+    }
+
+    @Test
+    fun selectedInstallableAgentOnlyExpandsTheGroupAfterConfirmedAbsence() {
+        val item = AgentBackendInfo("acp:pi", "Pi", true, false, installVersion = "1")
+        fun options(row: AgentBackendInfo) = agentPickerOptions(listOf(row), emptySet(), item.id, true)
+        val missing = options(item)
+        assertTrue(missing.featured.isEmpty())
+        assertEquals(listOf(item), missing.missing)
+        assertEquals(item.id, missing.selectedMissing)
+        for (row in listOf(item.copy(unchecked = true), item.copy(hint = " detection timed out "), item.copy(installed = true))) {
+            val result = options(row)
+            assertEquals(listOf(row), result.featured)
+            assertTrue(result.missing.isEmpty())
+            assertNull(result.selectedMissing)
+        }
     }
 
     @Test
@@ -186,8 +219,6 @@ class AgentSettingsLogicTest {
         val directCli = AgentBackendInfo("acp:kiro", "Kiro", acp = true, installed = true, stale = true, installVersion = "2")
         assertTrue(directCli.supports(AgentMaintenance.Update))
         assertTrue(!directCli.copy(installVersion = null).supports(AgentMaintenance.Update))
-        assertTrue("acp:agy" in alwaysListedAgents && "acp:kiro" in alwaysListedAgents)
-        assertTrue("acp:perch" in alwaysListedAgents && "acp:devin" in alwaysListedAgents)
         assertNull(manualAgentInstall("acp:custom-qwen"))
         assertEquals("npm i -g @qwen-code/qwen-code", manualAgentInstall("acp:qwen"))
     }
