@@ -1,5 +1,14 @@
 # DSH Pocket · 当前交接
 
+## 2027-01-01 · 2.3.49 全绿发布（Run 53063132297）
+
+`origin/main` 已更新至 `1957f0fdbad1376b8c67c7aa6ce6b40088778022`。[Run 53063132297](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53063132297) 全部成功并发布 `v2.3.49+101010838`。
+
+- [Run 53049929050](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53049929050)（`afbb49d00f`）的 platform 唯一失败 `ChildPromptScreenTest.lostReceipt...` 是 `SlotWriter` AIOOBE。根因是 `ChildPrompt` 使用 `flowOn(Dispatchers.Default)`，默认 Compose 测试调度器下后台发射会与 Compose 状态并发写、破坏 SlotTable。Worker `task_0fccceae5ce8`（`d978a3280e`，经 `fe342acc73` 合并）将 `ChildPromptScreenTest` 改为 `createComposeRule(effectContext = StandardTestDispatcher())`，并为 `feature-agent` 增加 androidTest 依赖 `kotlinx-coroutines-test`（1.10.2）。
+- [Run 53055750870](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53055750870)（`fe342acc73`）platform 已无 SlotWriter 崩溃，但 152 项中 3 项失败：`childHistoryAtTheButtonHeightBoundaryKeepsItsViewportAndReadingAnchor`、`slowChildModelSelectionLeavesTheEditorAndGrantInPlaceEvenAfterRefusal`、`quickPanelOpensViaTitleTapAndLeftSwipeForContinuableSubagent`，原因是 `StandardTestDispatcher` 下测试未等待异步状态。Worker `task_51631d4e659a`（`40a5e9dbe4`，经 `1957f0fdba` 合并）仅修改测试文件（+33 行，未删除既有断言、未改生产代码），为模型选择、历史分页与快捷面板补充 `waitUntil` 及 `SideEffect` 捕获 `ChatPanelSlide`。
+- [Run 53063132297](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53063132297)（`1957f0fdba`）全部成功：`verify` 20m11s、`build` 21m23s、`settings-ui (chat)` 18m32s（295 项）、`settings-ui (smoke)` 24m45s（85/85）、`settings-ui (settings)` 29m47s（244 项）、`settings-ui (platform)` 30m30s（152/152，0 skipped、0 failed，日志无 SlotWriter/崩溃）、`sign` 28s、`release` 41s、`sidecar (metadata)` 24s、`sidecar (delta)` 1m15s。`android-tests` 与 `native-package` 按 main 分支条件跳过。
+- 已发布 `v2.3.49+101010838`（Latest，2027-01-01T01:07:17Z）：`dsh-pocket-2.3.49-arm64.apk`，402,618,582 字节，SHA-256 `06f7b592a5d0587daaaf99c6affe7241d2f31e5731d4f0bd8694a7f7c5e06a7d`；`metadata-v2.3.49+101010838`（`pocket-release.json`）与 `delta-v2.3.49+101010838`（3 个 delta 文件）均已发布。本轮未改生产代码与版本号，`RELEASE_NOTES.md` 不变。
+
 ## 2027-01-01 · 本地 main a7ec6b577c 修复 verify 并加固 smoke 测试，待 CI 验证
 
 本地 `main` 代码提交 `a7ec6b577c` 相对 `origin/main`（`9dd9c6782d`）领先 4 个代码提交（另含本次文档提交），尚未推送、发布或安装。包含 `3ef87f9bc0` 的 verify 技能产物同步修复，以及 `0d3cd943ed` 的 smoke 测试加固。

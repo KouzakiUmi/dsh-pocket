@@ -1,5 +1,12 @@
 # Agent 与 Go 插件体验跟踪
 
+## 2027-01-01 · 2.3.49 全绿发布，Run 53063132297
+
+- [Run 53049929050](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53049929050) platform 唯一失败 `ChildPromptScreenTest.lostReceipt...` 为 `SlotWriter` AIOOBE。根因是 `ChildPrompt` 的 `flowOn(Dispatchers.Default)` 在默认 Compose 测试调度器下与 Compose 状态并发写、破坏 SlotTable；`d978a3280e`（经 `fe342acc73` 合并）将测试改用 `createComposeRule(effectContext = StandardTestDispatcher())` 并补充 androidTest 依赖 `kotlinx-coroutines-test` 1.10.2。
+- [Run 53055750870](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53055750870) platform 无 SlotWriter 崩溃，但 152 项中 3 项失败：`childHistoryAtTheButtonHeightBoundaryKeepsItsViewportAndReadingAnchor`、`slowChildModelSelectionLeavesTheEditorAndGrantInPlaceEvenAfterRefusal`、`quickPanelOpensViaTitleTapAndLeftSwipeForContinuableSubagent`。`40a5e9dbe4`（经 `1957f0fdba` 合并）仅改测试文件 +33 行，不删既有断言，为异步状态补充 `waitUntil` 与 `SideEffect` 捕获 `ChatPanelSlide`。
+- [Run 53063132297](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53063132297)（head `1957f0fdba`）全部成功：verify、build、settings-ui chat（295 项）、smoke（85/85）、settings（244 项）、platform（152/152，0 failed，无 SlotWriter/崩溃）、sign、release、sidecar metadata/delta；`android-tests` 与 `native-package` 按 main 条件跳过。已发布 `v2.3.49+101010838`（`dsh-pocket-2.3.49-arm64.apk`，402,618,582 字节，SHA-256 `06f7b592a5d0587daaaf99c6affe7241d2f31e5731d4f0bd8694a7f7c5e06a7d`）及对应 metadata、delta release。
+- 本轮为纯测试稳定性修复，未改生产代码与版本号。既有体验清单中的真机与未覆盖项继续按下方条目跟进。
+
 ## 2027-01-01 · 本地 main a7ec6b577c，Run 53035735796 待 CI 验证
 
 - `verify` 因 `675cf4f077` 修改 `sdk/plugin-kit` messages 与 view schema 后未同步 `app/assets/skills/dsh-go-plugin` 产物而失败；`3ef87f9bc0` 已同步 `kit-lib-messages.json` 与 `kit-schema-view.schema.json`，本地 `sync-skill.mjs --check` 退出码为 0。
