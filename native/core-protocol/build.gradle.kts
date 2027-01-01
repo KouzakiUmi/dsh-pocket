@@ -22,6 +22,7 @@ dependencies {
     api(libs.serialization)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.junit)
+    testImplementation(kotlin("test-junit"))
     testImplementation(libs.json)
 }
 
