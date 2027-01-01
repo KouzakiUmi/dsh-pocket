@@ -143,6 +143,31 @@ class ChatHostModelTest {
         assertNull(request.resolve(ready))
     }
 
+    @Test fun draftPickerBrowsesWithoutCreatingAndRejectsStaleResults() {
+        val row = AgentBackendInfo("codex", "Codex", false, true, auth = "ok")
+        val ready = SelectedBackend(row)
+        val dsh = SelectedBackend(null)
+        val details = SelectedBackend(row, details = true)
+        val login = SelectedBackend(AgentBackendInfo("claude", "Claude", false, true, auth = "missing"))
+        var current = true
+        val browse = EnginePickerRequest(createNewChat = false) { current }
+        val change = EnginePickerRequest { current }
+
+        assertSame(ready, browse.resolve(ready))
+        assertSame(dsh, browse.resolve(dsh))
+        assertEquals(ready.copy(newChat = true), change.resolve(ready))
+        assertEquals(dsh.copy(newChat = true), change.resolve(dsh))
+        assertSame(details, browse.resolve(details))
+        assertTrue(login.needsPage)
+        assertSame(login, browse.resolve(login))
+        assertSame(login, change.resolve(login))
+
+        current = false
+        assertNull(browse.resolve(ready))
+        assertNull(browse.resolve(dsh))
+        assertNull(browse.resolve(login))
+    }
+
     @Test fun initialDrawerReadSharesBackoffAndRejectsLateResults(): Unit = runBlocking(HostReadDelay {}) {
         var current = true
         var calls = 0
