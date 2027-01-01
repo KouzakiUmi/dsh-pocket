@@ -1,5 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.NavBackStackEntry
@@ -18,16 +21,16 @@ internal data class SelectedBackend(val row: AgentBackendInfo?, val details: Boo
 
 /** A single explicit tap, scoped to its destination entry. Never restore a create/attach from disk. */
 internal class AgentVisit : ViewModel() {
-    private var host: DshCarrier? = null
-    var backend: String? = null
+    private var host by mutableStateOf<DshCarrier?>(null)
+    var backend by mutableStateOf<String?>(null)
         private set
-    var live: AgentLiveSession? = null
+    var live by mutableStateOf<AgentLiveSession?>(null)
         private set
 
     var choose = false
         private set
 
-    var browseOnly = false
+    var browseOnly by mutableStateOf(false)
         private set
 
     private var loginChoice = false

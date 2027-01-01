@@ -141,10 +141,10 @@ fun unsavedAgentSessions(
     backendId: String, folder: String?, saved: List<AgentSessionSummary>, live: List<AgentLiveSession>,
 ): Map<String, AgentLiveSession> {
     val known = saved.mapTo(mutableSetOf()) { it.id }
-    return live.filter { it.backendId == backendId && it.status != "disposed" }
+    return live.filter { it.backendId == backendId && it.status != "disposed" && it.key == "$backendId/${it.sessionId}" }.distinct()
         .groupBy { it.sessionId }.mapNotNull { (id, candidates) ->
             val row = candidates.singleOrNull() ?: return@mapNotNull null
-            if (id.isBlank() || id in known || row.key != "$backendId/$id" || !row.cwd.inFolder(folder)) null else id to row
+            if (id.isBlank() || id in known || !row.cwd.inFolder(folder)) null else id to row
         }.toMap()
 }
 
@@ -157,28 +157,30 @@ internal fun agentDrawerRows(
     allProjects: Boolean = false,
 ): List<AgentDrawerRow> {
     val scope = if (allProjects) null else source.workspace
-    val live = source.live.filter { it.backendId == source.backendId && it.cwd.inFolder(scope) }
+    val live = source.live.filter { it.backendId == source.backendId && it.status != "disposed" && it.cwd.inFolder(scope) }
         .groupBy { it.sessionId }.mapValues { (_, rows) -> chatEngineTone(rows.map { it.status }) }
     // A saved id is also the resume address. Don't turn an ambiguous result into a choice.
     val rows = history.filter { it.id.isNotBlank() && it.cwd.inFolder(scope) }
         .groupBy { it.id }.values.mapNotNullTo(mutableListOf()) { it.singleOrNull() }
     val current = source.current?.takeIf { it.id.isNotBlank() }
+    val unsavedCurrent = current?.id?.takeUnless { id -> history.any { it.id == id } }
     val unsaved = if (source.onAttachOnly == null || source.retryDetection != null || source.detecting) emptyMap()
         else unsavedAgentSessions(source.backendId, scope, history, source.live)
     for ((id, item) in unsaved) if (id != current?.id) rows.add(item.historyRow())
     if (current != null) {
-        val saved = rows.firstOrNull { it.id == current.id }
+        val index = rows.indexOfFirst { it.id == current.id }
+        val saved = rows.getOrNull(index)
         if (saved != null || current.cwd.inFolder(scope)) {
-            if (saved != null) rows.remove(saved)
-            rows.add(current.copy(
+            val merged = current.copy(
                 title = current.title.ifBlank { saved?.title.orEmpty() },
                 cwd = saved?.cwd ?: current.cwd,
                 updatedAt = listOfNotNull(current.updatedAt, saved?.updatedAt).maxOrNull(),
                 model = saved?.model ?: current.model,
-            ))
+            )
+            if (saved == null) rows.add(merged) else rows[index] = merged
         }
     }
-    return rows.sortedByDescending { it.updatedAt ?: if (it.id == current?.id) Instant.MAX else Instant.MIN }
+    return rows.sortedByDescending { it.updatedAt ?: if (it.id == unsavedCurrent) Instant.MAX else Instant.MIN }
         .map { session ->
             val selected = session.id == current?.id
             val tone = live[session.id]
@@ -191,7 +193,7 @@ internal fun agentDrawerRows(
         }
 }
 
-// A fresh, equal reply still retires all actions from the previous page.
+// Only a changed history replaces the page and retires its actions.
 internal class AgentDrawerPage(val history: List<AgentSessionSummary>)
 
 // The live roster can see the active session before its first timeline frame or
@@ -223,6 +225,8 @@ internal class AgentDrawerCache {
     var active = true
     var running = false
     var lastSuccess: Long? = null
+    var replies = 0
+        private set
     var revision = 0
     var turns = 0
     var allFolders by mutableStateOf(false)
@@ -231,6 +235,7 @@ internal class AgentDrawerCache {
     fun selectFolderScope(all: Boolean) {
         if (allFolders == all) return
         allFolders = all
+        loading = false
         pulled = false
         page = null
         failure = null
@@ -246,8 +251,12 @@ internal class AgentDrawerCache {
         }
     }
 
-    suspend fun read(source: ChatAgentDrawerSource) {
-        if (!active || !source.active() || source.detecting || source.retryDetection != null) return
+    suspend fun read(source: ChatAgentDrawerSource, latest: () -> ChatAgentDrawerSource = { source }) {
+        if (!active || !source.active() || source.changingSessions || source.detecting || source.retryDetection != null) return
+        val ticket = request
+        fun valid(now: ChatAgentDrawerSource) = active && request == ticket && now.owner === source.owner &&
+            now.backendId == source.backendId && now.workspace == source.workspace && now.active() &&
+            now.catalogRevision == source.catalogRevision && !now.changingSessions && !now.detecting && now.retryDetection == null
         if (revision != source.catalogRevision) {
             revision = source.catalogRevision
             lastSuccess = null
@@ -260,16 +269,25 @@ internal class AgentDrawerCache {
         try {
             val rows = if (fetchAll) checkNotNull(source.loadAll).invoke() else source.load()
             currentCoroutineContext().ensureActive()
-            if (!active || !source.active()) return
+            val now = latest()
+            if (!valid(now)) return
             denied = false
-            page = AgentDrawerPage(rows)
+            replies++
+            if (page?.history != rows) page = AgentDrawerPage(rows)
             if (started == turns) lastSuccess = System.nanoTime()
-            if (fetchAll) source.saveAllSnapshot?.invoke(rows) else source.saveSnapshot?.invoke(rows)
+            try {
+                if (fetchAll) now.saveAllSnapshot?.invoke(rows) else now.saveSnapshot?.invoke(rows)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Local persistence is optional. Keep the successful host reply.
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
-            if (!active || !source.active()) return
+            val now = latest()
+            if (!valid(now)) return
             lastSuccess = null
             if (error.invalidatesAgentHistory()) {
                 denied = true
@@ -281,17 +299,19 @@ internal class AgentDrawerCache {
                 code == "agent-backends/unsupported" -> AgentDrawerFailure.Unsupported
                 // Some ACP peers serialize session/list with the active prompt. Keep
                 // the current row/snapshot and let turn completion trigger one refresh.
-                (running || source.hasActiveTurn(fetchAll)) && code in setOf("agent-backends/busy", "agent-backends/catalog-unavailable",
+                (running || now.hasActiveTurn(fetchAll)) && code in setOf("agent-backends/busy", "agent-backends/catalog-unavailable",
                     "agent-backends/failed") -> null
                 error.temporaryHistoryFailure() -> if (pulled) AgentDrawerFailure.ManualRefresh else AgentDrawerFailure.BackgroundRefresh
                 else -> AgentDrawerFailure.Read
             }
         } finally {
-            pulled = false
-            loading = false
+            if (ticket == request) {
+                pulled = false
+                loading = false
+            }
             // If a turn ended during a long request the one-second refresh may already
             // have fired. Coalesce that change into a single follow-up, never a poll.
-            if (started != turns && currentCoroutineContext().isActive && source.active()) refresh()
+            if (started != turns && currentCoroutineContext().isActive && valid(latest())) refresh()
         }
     }
 }
@@ -301,7 +321,7 @@ internal class AgentDrawerList(
 ) {
     private val page = cache.page
     val titles = agentSessionTitles(rows.map { it.session.title }, source.strings.commonUntitledChat)
-    val canOpen: Boolean get() = cache.active && !cache.denied && !source.detecting && source.retryDetection == null
+    val canOpen: Boolean get() = cache.active && !cache.denied && !source.changingSessions && !source.detecting && source.retryDetection == null
     val canCreate: Boolean get() = canOpen && source.canCreate
     private fun current() = canOpen && source.active() && source.sameVisit()
 
@@ -311,17 +331,21 @@ internal class AgentDrawerList(
         return true
     }
 
-    fun open(row: AgentDrawerRow): Boolean {
-        if (!current() || cache.page !== page || rows.none { it === row }) return false
+    fun open(clicked: AgentDrawerRow): Boolean {
+        if (!current() || cache.page !== page) return false
+        val row = rows.singleOrNull {
+            it.session.id == clicked.session.id && it.session.cwd == clicked.session.cwd &&
+                it.liveOnly?.key == clicked.liveOnly?.key && it.liveOnly?.instanceId == clicked.liveOnly?.instanceId
+        } ?: return false
         if (row.current) {
             source.onRetryCurrent?.invoke()
         } else if (row.liveOnly != null) {
             val attach = source.onAttachOnly ?: return false
-            if (source.live.none { it === row.liveOnly }) return false
+            if (row.liveOnly !in source.live) return false
             attach(row.liveOnly)
         } else {
-            if (page == null || page.history.none { it === row.session }) return false
-            source.onSelect?.invoke(row.session, source.live) ?: source.onResume(row.session)
+            val saved = page?.history?.singleOrNull { it.id == row.session.id && it.cwd == row.session.cwd } ?: return false
+            source.onSelect?.invoke(saved, source.live) ?: source.onResume(saved)
         }
         return true
     }
@@ -335,7 +359,8 @@ internal class AgentDrawerList(
 
 @Composable
 internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean): AgentDrawerList {
-    val cache = remember {
+    val latest by rememberUpdatedState(source)
+    val cache = remember(source.owner, source.backendId, source.workspace) {
         AgentDrawerCache().also { seeded ->
             source.snapshot?.let { seeded.page = AgentDrawerPage(it) }
         }
@@ -346,22 +371,29 @@ internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean
     // Management can read and persist history while this drawer is hidden.
     // Revisit the same login's local store independently of the network and its freshness timer.
     LaunchedEffect(visible, source.owner, source.backendId, source.workspace, allFolders, source.catalogRevision,
-        source.current?.id, if (allFolders) null else source.snapshot) {
-        if (!visible || !cache.active || cache.denied || !source.active()) return@LaunchedEffect
+        if (allFolders) null else source.snapshot) {
+        if (!visible || !cache.active || cache.denied || !latest.active()) return@LaunchedEffect
         val page = cache.page
-        val stored = if (allFolders) source.readAllSnapshot?.invoke() else source.readSnapshot?.invoke()
+        val replies = cache.replies
+        val stored = try {
+            if (allFolders) latest.readAllSnapshot?.invoke() else latest.readSnapshot?.invoke()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
         currentCoroutineContext().ensureActive()
-        if (stored != null && cache.active && source.active() && cache.page === page &&
-            cache.allFolders == allFolders && stored != page?.history) {
+        if (stored != null && cache.active && !cache.denied && latest.active() && cache.page === page &&
+            cache.replies == replies && cache.allFolders == allFolders && stored != page?.history) {
             cache.page = AgentDrawerPage(stored)
         }
     }
-    LaunchedEffect(visible, cache.request, source.detecting, source.retryDetection == null, source.catalogRevision,
+    LaunchedEffect(cache, visible, cache.request, source.detecting, source.retryDetection == null, source.catalogRevision,
         source.changingSessions) {
-        if (visible && !source.changingSessions) cache.read(source)
+        if (visible && !latest.changingSessions) cache.read(latest) { latest }
     }
     val activeTurn = source.hasActiveTurn(allFolders)
-    LaunchedEffect(activeTurn) {
+    LaunchedEffect(cache, activeTurn) {
         val ended = cache.running && !activeTurn
         cache.running = activeTurn
         if (ended) {
@@ -375,7 +407,7 @@ internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean
     }
     val page = cache.page
     val denied = cache.denied
-    return remember(source, page, allFolders, denied) {
+    return remember(cache, source, page, allFolders, denied) {
         AgentDrawerList(source, cache, if (denied) emptyList() else agentDrawerRows(source, page?.history.orEmpty(), allFolders))
     }
 }
@@ -431,6 +463,7 @@ internal fun AgentSessionList(
     list: AgentDrawerList?, label: String, labels: ChatHomeLabels, modifier: Modifier,
     header: (@Composable () -> Unit)?, closeDrawer: () -> Unit, query: String = "",
 ) {
+    val latestList by rememberUpdatedState(list)
     val cache = list?.cache
     val source = list?.source
     val visit = source?.current?.id
@@ -439,7 +472,7 @@ internal fun AgentSessionList(
     var renaming by remember(grant, visit, cache?.allFolders) { mutableStateOf<AgentActionTarget?>(null) }
     var endingLive by remember(grant, visit, cache?.allFolders) { mutableStateOf<AgentLiveSession?>(null) }
     var removing by remember(grant, visit, cache?.allFolders) { mutableStateOf<AgentActionTarget?>(null) }
-    // Keep original positions for duplicate titles and original row identities for resume.
+    // Keep original positions for duplicate titles and resolve taps against the latest visible page.
     val matches = remember(list, query) {
         list?.rows?.indices?.filter { index ->
             val row = list.rows[index].session
@@ -621,7 +654,7 @@ internal fun AgentSessionList(
                         source = list.source,
                         allProjects = cache?.allFolders == true,
                         liveRow = liveRow,
-                        onClick = { if (list.open(row)) closeDrawer() },
+                        onClick = { if (latestList?.takeIf { it.cache === cache }?.open(row) == true) closeDrawer() },
                         onRename = if (editable && list.source.canRename && list.source.onRename != null) ({
                             renaming = AgentActionTarget(row.session, liveRow)
                         }) else null,

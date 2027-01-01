@@ -13,6 +13,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentSessionSnapshotStoreTest {
+    @Test fun staleOrMissingRejectionCannotInvalidateAnotherBackendOrItsPendingProbe() {
+        val catalog = AgentSessionCatalog("host", { null }, { _, _ -> true }, Dispatchers.Unconfined)
+        val first = AgentBackendInfo("claude", "Claude", false, true, catalogScope = "one")
+        val other = first.copy(id = "codex")
+        catalog.confirm(listOf(first, other), catalog.beginProbe())
+        val old = checkNotNull(catalog[first.id])
+        val retained = checkNotNull(catalog[other.id])
+        val rows = listOf(first.copy(catalogScope = "two"), other)
+        catalog.confirm(rows, catalog.beginProbe())
+        val revision = catalog.revision
+        val pending = catalog.beginProbe()
+        catalog.reject("missing", null)
+        catalog.reject(first.id, old)
+        assertEquals(revision, catalog.revision)
+        assertNotNull(catalog.confirm(rows, pending))
+        catalog.reject(first.id, catalog[first.id])
+        assertNull(catalog[first.id])
+        catalog.confirm(listOf(other.copy(unchecked = true, installed = false)), catalog.beginProbe())
+        assertEquals(other, retained.backend)
+        assertTrue(retained.active && retained === catalog[other.id])
+    }
+
     @Test fun livePollWithoutScopesKeepsOnlyListedBackendsAndRetiresAMissingGrant() {
         val catalog = AgentSessionCatalog("host", { null }, { _, _ -> true }, Dispatchers.Unconfined)
         val row = AgentBackendInfo("acp:agy", "Antigravity", false, true)

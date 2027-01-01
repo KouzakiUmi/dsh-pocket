@@ -113,7 +113,9 @@ class AgentSessionCatalog internal constructor(
         if (retired || started <= invalidThrough) return null
         if (started == accepted) return latest
         val newer = newerThan(started)
-        val supplemental = if (newer == null) latest?.backends.orEmpty() else rows
+        // A backend-specific rejection invalidates in-flight probes, but other
+        // owners still have valid detection results for an unchecked live poll.
+        val supplemental = if (newer != null) rows else latest?.backends ?: entries.values.mapNotNull { it.backend }
         val candidates = supplemental.groupBy { it.id }
         val result = AgentBackendsSnapshot((newer?.backends ?: rows).map {
             it.withDetection(candidates[it.id]?.singleOrNull())
@@ -139,13 +141,14 @@ class AgentSessionCatalog internal constructor(
     }
 
     fun reject(id: String, shown: AgentSessionSnapshotStore?) {
-        if (entries[id] !== shown) return
+        if (shown == null || entries[id] !== shown) return
         invalidateReads()
         remove(id)
     }
 
     private fun remove(id: String) {
-        entries.remove(id)?.retire()
+        val store = entries.remove(id) ?: return
+        store.retire()
         rejected.add(id)
         revision++
     }
@@ -206,7 +209,7 @@ class AgentSessionSnapshotStore internal constructor(
 
     internal fun update(row: AgentBackendInfo, sessions: List<AgentLiveSession>) {
         backend = row
-        live = sessions.filter { it.status != "disposed" && accepts(it) }
+        live = sessions.filter { it.status != "disposed" && accepts(it) }.distinct()
     }
 
     private val persistent get() = lifetime == null || catalogScope != null

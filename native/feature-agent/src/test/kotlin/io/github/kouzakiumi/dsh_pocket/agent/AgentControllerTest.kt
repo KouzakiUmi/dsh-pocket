@@ -703,6 +703,17 @@ class AgentControllerTest {
         assertEquals("codex", controller.state.value.backends.single().id)
     }
 
+    @Test fun drawerCreationPinsTheDisplayedPathAndOtherwiseUsesTheLatestHostDefault() {
+        controller.newChatCwd = { "/default" }
+        replies["open"] = { attachment() }
+        controller.startNew("claude", "/chosen")
+        assertEquals("/chosen", chat.cwd)
+        controller.startNew("claude")
+        assertEquals("/default", chat.cwd)
+        assertEquals(listOf("/chosen", "/default"), sent.filter { it.first == "open" }
+            .map { it.second.getValue("target").jsonObject.text("cwd") })
+    }
+
     @Test fun allCreateEntrancesResolveTheLatestFolderWhileResumeUsesOnlyTheSavedFolder() {
         var folder: String? = "/drawer"
         controller.newChatCwd = { folder }
@@ -797,6 +808,20 @@ class AgentControllerTest {
         assertEquals(0, ops("attach"))
     }
 
+    @Test fun repeatedLiveRecordsResolveOnlyTheExactProcessAndFolder() {
+        val saved = AgentSessionSummary("s1", "Saved", "/work/")
+        val live = AgentLiveSession("claude/s1", "claude", "s1", "/work", "running", instanceId = "i")
+        replies["attach"] = { inWork() }
+        controller.selectSession(saved, "claude", listOf(live.copy(status = "disposed", instanceId = "old"),
+            live.copy(key = "invalid"), live.copy(backendId = "codex"), live.copy(cwd = "/other"),
+            live, live.copy(title = "Recently updated", status = "idle")))
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals("i", chat.instanceId)
+        assertEquals(1, ops("attach"))
+        assertEquals(0, ops("open"))
+        assertNull(controller.state.value.notice)
+    }
+
     @Test fun aVisibleRunningHistoryRowOnlyAttachesToTheSelectedInstanceEvenAfterItEnds() {
         val saved = AgentSessionSummary("s1", "Saved", "/work/")
         val live = AgentLiveSession("claude/s1", "claude", "s1", "/work", "running", instanceId = "i")
@@ -848,6 +873,21 @@ class AgentControllerTest {
         assertEquals(0, ops("submit"))
     }
 
+    @Test fun historyConfirmedDuringAttachBelongsToThatOpeningOnly() {
+        val row = AgentSessionSummary("s1", "Saved", "/work")
+        val live = AgentLiveSession("claude/s1", "claude", "s1", "/work", "running", instanceId = "i")
+        val gate = CompletableDeferred<String>()
+        replies["attach"] = { gate.await() }
+        controller.selectSession(row, "claude", listOf(live), liveOnly = true)
+        controller.confirmSaved("claude", listOf(row))
+        assertTrue(chat.liveOnly)
+        gate.complete(inWork())
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertFalse(chat.liveOnly)
+        controller.selectSession(row, "claude", listOf(live), liveOnly = true)
+        assertTrue(chat.liveOnly)
+    }
+
     @Test fun aConfirmedSavePermitsResumeButNeverSendsToTheSameIdUnderAnotherAccount() {
         val row = AgentSessionSummary("s1", "Saved", "/work")
         val live = AgentLiveSession("claude/s1", "claude", "s1", "/work", "running", instanceId = "i", catalogScope = "a")
@@ -896,6 +936,21 @@ class AgentControllerTest {
         assertTrue(chat.timeline.items.isEmpty())
         assertEquals(1, ops("detach"))
         assertEquals(0, ops("submit"))
+    }
+
+    @Test fun duplicateAgyUriAndResolvedRosterRowsJoinTheSameProcessOnlyOnce() {
+        val backend = "acp:agy"
+        replies["list"] = { """{"backends":[{"id":"acp:agy","installed":true,"catalogScope":"a"}]}""" }
+        controller.refresh()
+        val row = AgentSessionSummary("s1", "Saved", "/tmp/Team%20A")
+        val live = AgentLiveSession("$backend/s1", backend, "s1", "/tmp/Team A", "running",
+            instanceId = "i", catalogScope = "a")
+        replies["attach"] = { attachment(backend).dropLast(1) + ""","cwd":"/tmp/Team A","catalogScope":"a"}""" }
+        controller.selectSession(row, backend, listOf(live.copy(cwd = row.cwd), live.copy(catalogScope = "b"), live))
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(live.cwd, chat.cwd)
+        assertEquals(1, ops("attach"))
+        assertEquals(0, ops("open"))
     }
 
     @Test fun agyOnlyAcceptsAnOldDriveUriResolvedByTheSameCatalogToTheSameSession() {
@@ -2536,6 +2591,26 @@ class AgentControllerTest {
         assertEquals("pair", chat.capabilities.model)
         assertNull(controller.state.value.notice)
         assertEquals(0, ops("submit"))
+    }
+
+    @Test fun onlyAgyCanRequestAnUnlistedOrchestratorAndItMustConfirmThePair() {
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { """{"model":"gemini-pro-orchestrator","effort":"low"}""" },
+            { _, _ -> true }, Dispatchers.Unconfined)
+        val base = """{"models":{"current":"base","options":[{"id":"base"}]}}"""
+        replies["capabilities"] = { base }
+        replies["model"] = { """{"kind":"switched"}""" }
+        open("acp:devin")
+        assertEquals(0, ops("model"))
+        assertEquals(AgentNotice.ConfigUnconfirmed("acp:devin", AgentSetting.MODEL), controller.state.value.notice)
+        open("acp:agy")
+        assertEquals(1, ops("model"))
+        assertEquals(AgentNotice.ConfigUnconfirmed("acp:agy", AgentSetting.MODEL), controller.state.value.notice)
+        replies["capabilities"] = { base.replaceFirst("base", "gemini-pro-orchestrator") }
+        controller.startNew("acp:agy")
+        assertEquals("gemini-pro-orchestrator", chat.capabilities.model)
+        assertEquals(2, ops("model"))
+        assertNull(controller.state.value.notice)
+        assertEquals(0, ops("effort"))
     }
 
     @Test fun agyUsesOnlyRoleEffortsForOrchestratorEvenWithAnOldStandalonePreference() {

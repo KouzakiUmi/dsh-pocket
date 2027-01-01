@@ -119,7 +119,16 @@ class ChatHostModelTest {
         assertEquals(b, resolveSessionModel(confirmed, SessionModelSnapshot(12, b), a))
     }
 
-    @Test fun returningFromAgentSettingsKeepsOnlyTheSameHostEngineAndVisit() {
+    @Test fun agentFolderUsesOnlyTheSelectedWorkspaceAndAllowsHostDefaultWhileLoading() {
+        val rows = listOf(Workspace("a", "/a", "A", emptyList()), Workspace("b", "/b", "B", emptyList()))
+        assertEquals("/b", agentWorkspacePath("b", rows))
+        assertNull(agentWorkspacePath("b", emptyList()))
+        assertNull(agentWorkspacePath(null, rows))
+        assertNull(agentWorkspacePath("gone", rows))
+        assertNull(agentWorkspacePath("b", rows + rows.last()))
+    }
+
+    @Test fun switchingAgentsKeepsEachEditorUntilLoginOrGrantChange() {
         val store = EmbeddedAgentStore()
         val engine = ChatEngineChoice("codex")
         val first = Any()
@@ -132,11 +141,18 @@ class ChatHostModelTest {
         val loggedIn = checkNotNull(store.owner(engine, second))
         assertNotEquals(changed, loggedIn)
         engine.select("claude")
-        assertNotEquals(loggedIn, store.owner(engine, second))
+        val claude = checkNotNull(store.owner(engine, second))
+        assertNotEquals(loggedIn, claude)
         engine.select(null)
         assertNull(store.owner(engine, second))
         engine.select("codex")
-        assertNotEquals(loggedIn, store.owner(engine, second))
+        assertSame(loggedIn, store.owner(engine, second))
+        engine.select("claude", startFor = second)
+        assertSame(claude, store.owner(engine, second))
+        assertTrue(engine.takeNewChat("claude", second))
+        engine.select("codex")
+        assertSame(loggedIn, store.owner(engine, second))
+        assertNotEquals(loggedIn, store.owner(engine, second, Any()))
         assertNull(store.owner(engine, null))
     }
 

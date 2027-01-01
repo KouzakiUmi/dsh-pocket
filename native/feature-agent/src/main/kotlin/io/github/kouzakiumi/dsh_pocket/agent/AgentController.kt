@@ -491,7 +491,11 @@ class AgentController(
                             (catalog != null && requested?.let(catalog::owns) != true) ||
                             (backend.signInMissing && !target.fromLogin)) {
                             notice(AgentNotice.SessionChanged)
-                        } else createChat(AgentChat(backend.id), entry = target)
+                        } else {
+                            // The picker and grant were just validated. An embedded editor
+                            // owns the pending create even if another surface becomes visible.
+                            createChat(AgentChat(backend.id), entry = target.takeUnless { it.embedded })
+                        }
                     } else {
                         val session = live.singleOrNull {
                             it.backendId == target.backend && it.backendId == prior.backendId &&
@@ -733,15 +737,22 @@ class AgentController(
     /** Capture the destination once per create, including retries after a failed open. */
     private fun createChat(chat: AgentChat, entry: AgentEntryTarget? = null, directory: String? = newChatCwd()) {
         val cwd = directory?.takeUnless { it.isBlank() }
+        val catalog = sessionSnapshots
+        val store = catalog?.get(chat.backendId)
         val selected = catalogScope(chat.backendId)
         openChat(chat.copy(cwd = cwd.orEmpty(), originDirectory = cwd.orEmpty(), catalogScope = selected), entry = entry) { mode ->
+            if (catalog != null && (catalog !== sessionSnapshots || store == null || !store.active || catalog[chat.backendId] !== store)) {
+                throw DshRemoteException("agent-backends/catalog-stale", "Session list changed")
+            }
             operations.create(chat.backendId, cwd = cwd, lang = lang, mode = mode, catalogScope = selected)
         }
     }
 
-    fun startNew(backendId: String) {
+    fun startNew(backendId: String) = startNew(backendId, newChatCwd())
+
+    internal fun startNew(backendId: String, directory: String?) {
         historyFreshAt = 0L
-        createChat(AgentChat(backendId))
+        createChat(AgentChat(backendId), directory = directory)
     }
 
     internal fun selectWorkspace(shown: AgentChat, path: String?) {
@@ -773,13 +784,20 @@ class AgentController(
         }
     }
 
+    private var confirmedWhileOpening: Pair<Int, AgentSessionSummary>? = null
+
     /** A real catalog reply may arrive after the user tapped a still-running conversation. */
     internal fun confirmSaved(backend: String, rows: List<AgentSessionSummary>) {
         val chat = mutable.value.chat ?: return
-        if (!chat.liveOnly || chat.connection != AgentConnection.Connected || chat.backendId != backend ||
+        if (!chat.liveOnly || chat.backendId != backend ||
             (sessionSnapshots != null && (conversationCatalog == null || conversationCatalog !== sessionSnapshots?.get(backend)))) return
         val row = rows.singleOrNull { it.id == chat.sessionId } ?: return
-        if (sameDirectory(row.cwd, chat.cwd)) updateChat(chat.id) { it.copy(liveOnly = false) }
+        if (!sameDirectory(row.cwd, chat.cwd)) {
+            if (backend != "acp:agy" || chat.catalogScope.isNullOrBlank() || chat.catalogScope != catalogScope(backend) ||
+                chat.key != "$backend/${row.id}" || !resolvedAgyDirectory(row.cwd, chat.cwd)) return
+        }
+        if (chat.connection == AgentConnection.Opening) confirmedWhileOpening = chat.id to row
+        if (chat.connection == AgentConnection.Connected) updateChat(chat.id) { it.copy(liveOnly = false) }
     }
 
     /** A live row is an invitation to join that particular process, never to launch another. */
@@ -787,12 +805,25 @@ class AgentController(
         session: AgentSessionSummary, backendId: String, live: List<AgentLiveSession>, liveOnly: Boolean = false,
     ) {
         val key = backendId + "/" + session.id
-        val candidates = live.filter { it.key == key || (it.backendId == backendId && it.sessionId == session.id) }
+        val candidates = live.filter { it.status != "disposed" &&
+            (it.key == key || (it.backendId == backendId && it.sessionId == session.id)) }
         if (candidates.isEmpty() && !liveOnly) return resume(session, backendId)
-        val item = candidates.singleOrNull()
-        if (item == null || item.key != key || item.sessionId != session.id || item.backendId != backendId ||
-            item.status == "disposed" || !sameDirectory(session.cwd, item.cwd) &&
-            !matchesAgyUri(session.cwd, backendId, session.id, catalogScope(backendId), item)) {
+        val store = sessionSnapshots?.get(backendId)
+        val scope = catalogScope(backendId)
+        val matches = candidates.filter {
+            it.key == key && it.backendId == backendId && it.sessionId == session.id &&
+                (liveOnly || ((store == null || store.accepts(it)) && (scope == null || it.catalogScope == scope))) &&
+                (sameDirectory(session.cwd, it.cwd) || matchesAgyUri(session.cwd, backendId, session.id, scope, it))
+        }
+        // A poll may repeat a process with different status or title. Never guess
+        // between distinct instances, or prefer an unbound path over a known one.
+        val located = matches.filter { it.cwd.isNotBlank() }.ifEmpty { matches }
+        val resolved = located.filter { matchesAgyUri(session.cwd, backendId, session.id, scope, it) }
+        val preferred = if (resolved.isNotEmpty() && located.map { it.instanceId }.distinct().size == 1) resolved else located
+        val item = preferred.distinctBy {
+            Triple(it.instanceId, it.catalogScope, it.cwd.trimEnd('/', '\\'))
+        }.singleOrNull()
+        if (item == null) {
             notice(AgentNotice.SessionChanged)
             return
         }
@@ -841,6 +872,12 @@ class AgentController(
     }
 
     fun leaveChat() {
+        leaveForTarget()
+        refresh()
+    }
+
+    internal fun leaveForTarget() {
+        if (mutable.value.history != null) closeHistory()
         val key = mutable.value.chat?.key
         commandHints?.cancel()
         generation++
@@ -852,17 +889,16 @@ class AgentController(
         turn = null
         mutable.update { it.copy(chat = null, notice = null) }
         if (key != null) detach(key)
-        refresh()
     }
 
     // One confirmed change at a time. Don't publish a refresh while the host is
     // still closing a session or writing its catalog. A lost reply merits a read,
     // never a second mutation.
-    private fun changeSessions(block: suspend (Int) -> Unit) {
+    private fun changeSessions(backend: String?, block: suspend (Int) -> Unit) {
         if (mutable.value.changingSessions) return
         val owner = generation
         val catalog = sessionSnapshots
-        val started = catalog?.revision ?: 0L
+        val affected = backend?.let { catalog?.get(it) }
         historyRead++
         mutable.update { it.copy(changingSessions = true, sessionChangeNotice = null) }
         fun changeFailed(note: AgentNotice) = mutable.update { it.copy(notice = note, sessionChangeNotice = note) }
@@ -872,7 +908,7 @@ class AgentController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (error.invalidatesAgentHistory()) catalog?.rejectAll(started)
+                if (backend != null && error.invalidatesAgentHistory()) catalog?.reject(backend, affected)
                 if (owner == generation) {
                     val changed = (error as? DshRemoteException)?.code in setOf(
                         "agent-backends/not-live", "agent-backends/session-changed", "agent-backends/session-live",
@@ -896,7 +932,7 @@ class AgentController(
         val store = conversationCatalog?.takeIf { it.active && sessionSnapshots?.get(shown.backendId) === it }
         val trimmed = title.trim()
         if (trimmed.isEmpty() || trimmed.length > 200 || !activity.ownsComposer(shown)) return
-        changeSessions { owner ->
+        changeSessions(shown.backendId) { owner ->
             operations.rename(key, trimmed, shown.instanceId)
             if (owner == generation && activity.ownsComposer(shown)) updateChat(owner) { it.copy(title = trimmed) }
             shown.sessionId?.let { store?.change(shown.backendId, it, trimmed) }
@@ -918,7 +954,7 @@ class AgentController(
         if (trimmed.isEmpty() || trimmed.length > 200) return
         val store = sessionSnapshots?.get(backendId)
         val expected = catalogScope(backendId)
-        changeSessions { owner ->
+        changeSessions(backendId) { owner ->
             if (store?.active == false) return@changeSessions
             operations.renameSession(backendId, sessionId, trimmed, cwd, instanceId, expected)
             if (store?.active == false) return@changeSessions
@@ -934,7 +970,7 @@ class AgentController(
     internal fun closeChat(shown: AgentChat) {
         val key = shown.key ?: return
         if (!activity.ownsComposer(shown)) return
-        changeSessions { owner -> closeConfirmed(owner, key, shown.instanceId) }
+        changeSessions(shown.backendId) { owner -> closeConfirmed(owner, key, shown.instanceId) }
     }
 
     private suspend fun closeConfirmed(owner: Int, key: String, instance: String?) {
@@ -950,7 +986,7 @@ class AgentController(
 
     internal fun closeAllLive(confirmed: List<AgentLiveSession>) {
         if (confirmed.isEmpty() || confirmed.map { it.key }.toSet().size != confirmed.size) return
-        changeSessions { owner ->
+        changeSessions(confirmed.map { it.backendId }.distinct().singleOrNull()) { owner ->
             // The drawer and the full roster can have different filters. A backend-wide
             // close would also terminate other folders and jobs started after confirmation.
             val now = operations.list(lang, only = emptyList()).live
@@ -976,7 +1012,7 @@ class AgentController(
     ) {
         val store = sessionSnapshots?.get(backendId)
         val expected = catalogScope(backendId)
-        changeSessions { owner ->
+        changeSessions(backendId) { owner ->
             val instanceId = confirmed?.instanceId
             if (confirmed != null) {
                 val actual = operations.list(lang, only = emptyList()).live.singleOrNull { it.key == confirmed.key }
@@ -2048,6 +2084,7 @@ class AgentController(
         retiredInstance: String? = null, copied: Boolean = false, attachOnly: Boolean = false,
         request: suspend (String?) -> AgentAttachment,
     ) {
+        confirmedWhileOpening = null
         val chat = pendingChat.bindDraft(expected)
         // Resume and attach keep the session's own permissions. Only open a new one with the saved choice.
         val defaults = modeDefaults?.takeIf { chat.key == null && chat.sessionId == null && it.supports(chat.backendId) }
@@ -2346,9 +2383,13 @@ class AgentController(
         if (model != null && stillOwns()) {
             val verify = created.backendId == "codex" || created.backendId.startsWith("acp:")
             var caps = mutable.value.chat!!.capabilities
+            // AGY exposes paired Orchestrator IDs outside the session model list.
+            // The host must still accept the switch and confirm the exact ID.
+            val paired = created.backendId == "acp:agy" &&
+                Regex("""(?:^|[-_.])orchestrator(?:$|[-_.])""", RegexOption.IGNORE_CASE).containsMatchIn(model)
             // Some ACP hosts publish their catalog just after the first attachment.
             // Re-read once, only when the explicitly saved pick is missing.
-            if (verify && caps.model != model && caps.models.none { it.id == model }) {
+            if (verify && !paired && caps.model != model && caps.models.none { it.id == model }) {
                 caps = try {
                     readCurrent() ?: return
                 } catch (cancelled: CancellationException) {
@@ -2363,7 +2404,7 @@ class AgentController(
                 // may have a different catalog, or decline a previously valid pair.
                 // A concurrent model.changed wins even if the delayed catalog
                 // would now authorize the original choice.
-                if (caps.models.none { it.id == model } || pushedConfig(caps.copy(model = model, modelProvider = null)).model != model) {
+                if ((!paired && caps.models.none { it.id == model }) || pushedConfig(caps.copy(model = model, modelProvider = null)).model != model) {
                     notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.MODEL))
                     return
                 }
@@ -2434,9 +2475,14 @@ class AgentController(
     ): Boolean {
         if (backend != "acp:agy" || owner.isNullOrBlank() || owner != session.catalogScope ||
             id.isNullOrBlank() || session.backendId != backend || session.sessionId != id ||
-            session.key != "$backend/$id" || !raw.startsWith('/') || session.cwd.isBlank()) return false
+            session.key != "$backend/$id") return false
+        return resolvedAgyDirectory(raw, session.cwd)
+    }
+
+    private fun resolvedAgyDirectory(raw: String, actual: String): Boolean {
+        if (!raw.startsWith('/') || actual.isBlank()) return false
         val drive = Regex("^/([a-zA-Z])(?:%3[aA]|:)/").find(raw)
-        if (drive == null && ('%' !in raw || !session.cwd.startsWith('/'))) return false
+        if (drive == null && ('%' !in raw || !actual.startsWith('/'))) return false
         val parts = raw.substring(drive?.value?.length ?: 1).split('/')
         val decoded = parts.map { part ->
             val value = try {
@@ -2450,7 +2496,7 @@ class AgentController(
         }
         val path = if (drive == null) "/" + decoded.joinToString("/") else
             drive.groupValues[1].uppercase() + ":\\" + decoded.joinToString("\\")
-        return sameDirectory(path, session.cwd)
+        return sameDirectory(path, actual)
     }
 
     private fun matches(expected: AgentLiveSession, attached: AgentLiveSession): Boolean =
@@ -2510,6 +2556,10 @@ class AgentController(
                 configuring = restore != null,
                 timeline = snapshot,
             )
+        }
+        confirmedWhileOpening?.takeIf { it.first == owner }?.let { (_, row) ->
+            confirmedWhileOpening = null
+            confirmSaved(session.backendId, listOf(row))
         }
         observeDelivery(owner, attachment.events)
         syncCommands(owner)
@@ -2709,7 +2759,7 @@ class AgentController(
                 if (account != null && (!push.reset || quotaScope != chat.quotaScope)) {
                     activity.invalidateQuota()
                     sessionSnapshots?.let { catalog ->
-                        catalog.reject(chat.backendId, catalog[chat.backendId])
+                        catalog.reject(chat.backendId, conversationCatalog)
                         refreshCatalog()
                     }
                 }
