@@ -308,7 +308,10 @@ export function anyAgentInstalled(dataRoot) {
   }
   try {
     commandOf('acp:pi', () => bundledClaude(dataRoot));
-    hostCommand('pi-acp', 'pi-acp');
+    let rpc = false;
+    try { rpc = JSON.parse(readFileSync(join(dataRoot, 'session-settings.json'), 'utf8'))?.piTransport === 'rpc'; }
+    catch { /* the default remains ACP */ }
+    if (!rpc) hostCommand('pi-acp', 'pi-acp');
     return true;
   } catch { /* Pi needs both its CLI and ACP adapter. */ }
   return ['codex', 'acp:agy', 'claude'].some(backend => {

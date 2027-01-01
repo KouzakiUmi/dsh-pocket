@@ -42,7 +42,7 @@ export class SessionSettings {
 
   get pending() { return this.#pending; }
 
-  update({ idleMinutes, maxLive, codexLaunch } = {}) {
+  update({ idleMinutes, maxLive, codexLaunch, piTransport } = {}) {
     const result = this.#pending.then(async () => {
       if (this.#value === undefined) {
         try { this.#value = JSON.parse(await readFile(this.#file, 'utf8')); }
@@ -55,7 +55,11 @@ export class SessionSettings {
       const next = { ...current, codexLaunch: codexOptions(current.codexLaunch) };
       // Ignore the retired override even on read-only hosts. Drop it on the next settings write.
       delete next.codexExtendedContext;
-      if (idleMinutes === undefined && maxLive === undefined && codexLaunch === undefined) return next;
+      if (piTransport !== undefined && piTransport !== 'rpc' && piTransport !== 'acp') {
+        throw new AgentError('bad-request', 'piTransport must be rpc or acp');
+      }
+      next.piTransport = piTransport ?? (current.piTransport === 'rpc' ? 'rpc' : 'acp');
+      if (idleMinutes === undefined && maxLive === undefined && codexLaunch === undefined && piTransport === undefined) return next;
       if (codexLaunch !== undefined) next.codexLaunch = codexOptions(codexLaunch, next.codexLaunch);
       if (idleMinutes !== undefined) next.idleMinutes = idleMinutes;
       if (maxLive !== undefined) next.maxLive = maxLive;

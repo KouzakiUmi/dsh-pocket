@@ -312,10 +312,11 @@ export function createAgentCommands(hub, {
       return { backends: await hub.list({ locale: message.lang, refresh: message.refresh === true, only: message.only }), live: hub.liveSessions() };
     },
     settings(message) {
-      const { idleMinutes, maxLive, codexLaunch } = message;
+      const { idleMinutes, maxLive, codexLaunch, piTransport } = message;
+      if (piTransport !== undefined && piTransport !== 'acp' && piTransport !== 'rpc') throw bad('piTransport must be acp or rpc');
       if (idleMinutes !== undefined && ![0, 5, 10, 30, 60].includes(idleMinutes)) throw bad('idleMinutes must be 0, 5, 10, 30 or 60');
       if (maxLive !== undefined && (!Number.isInteger(maxLive) || maxLive < 1 || maxLive > 8)) throw bad('maxLive must be an integer from 1 to 8');
-      return hub.settings({ idleMinutes, maxLive, codexLaunch });
+      return hub.settings({ idleMinutes, maxLive, codexLaunch, piTransport });
     },
     async sessions(message) {
       return catalog(str(message.backend, 128) ?? '', {

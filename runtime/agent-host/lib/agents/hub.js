@@ -57,6 +57,8 @@ import { activeChannelSummary, listChannelModels, ModelChannels, readChannelSumm
 import { SessionCost } from './session-cost.js';
 import { DEFAULT_MODE_OPTION, isAutoApprovablePermission, isBypassMode, SessionModes, SYNTHETIC_BYPASS_OPTION } from './session-modes.js';
 import { SessionSettings } from './session-settings.js';
+import { checkPiMapping, resolvePiSession } from './pi-history.js';
+import { createPiBackend } from './pi-rpc.js';
 import { AgySettings } from './agy-settings.js';
 import { FileUploads } from './file-upload.js';
 import { readInstructionFile, writeInstructionFile } from './instruction-files.js';
@@ -314,6 +316,7 @@ export class AgentHub {
   #slotWaiters = new Set(); // peer/room opens waiting for a busy session to finish and free a #maxLive slot
   #waitingRequesters = new Map(); // requesterKey -> count of in-flight slot waits (breaks mutual peer slot deadlock)
   #uncleaned = new Set(); // StagedImages of retired sessions whose removal failed
+  #piTransport = 'acp';
   #installing = new Map();
   #verifyingAgy = false;
   // Keep the retry action when npm left a launcher without a working binary.
@@ -492,18 +495,28 @@ export class AgentHub {
     return attachCustomAcpEnv(spec, () => this.#resolveAcpEnv(module, backendId));
   }
 
+  #buildBackend(module, spec) {
+    if (spec.key === 'pi' && spec.command === 'pi-acp' && this.#piTransport === 'rpc') {
+      return createPiBackend(() => commandPathOnPath(piCommand()));
+    }
+    return module.createAcpBackend(spec);
+  }
+
   async #backends() {
     this.#module ??= this.#load().then(async module => {
       this.#vendor = module;
       useInstalledClaudeSdk(module, this.#dataRoot);
       const customSpecs = await this.#custom.list();
+      // Discovery may be the very first request after a host restart.
+      const { piTransport } = await this.#settings.update();
+      this.#piTransport = piTransport;
       const specs = [
         ...module.ACP_PRESETS.filter(spec => spec.key !== 'gemini').map(spec => this.#wrapPresetSpec(module, spec)),
         ...this.#dshAgent ? [DSH_AGENT] : [],
         ...customSpecs.map(spec => this.#wrapCustomSpec(module, spec)),
       ];
       const backends = [module.claudeBackend, module.codexBackend, ...specs.map(spec => {
-        const backend = module.createAcpBackend(spec);
+        const backend = this.#buildBackend(module, spec);
         this.#specs.set(backend.id, spec);
         return backend;
       })];
@@ -610,6 +623,7 @@ export class AgentHub {
         catalogScope: this.#catalogOwner(backend.id).scope,
         label: backend.descriptor.label,
         kind: kindOf(backend.id),
+        ...(backend.id === 'acp:pi' ? { piTransport: backend.transport ?? 'acp' } : {}),
         ...(backend.id.startsWith('acp:custom-') ? { custom: true } : {}),
         ...(detection ?? { unknown: true }),
         ...(agy && detection?.installed && !apiKey && !activeChannel && oauth !== 'unknown' ? { auth: oauth } : {}),
@@ -652,7 +666,7 @@ export class AgentHub {
     const spec = this.#specs.get(id);
     const previous = this.#backendMap?.get(id);
     if (resetAcp && spec && previous) {
-      const next = this.#vendor.createAcpBackend(spec);
+      const next = this.#buildBackend(this.#vendor, spec);
       if (previous.catalog || this.#rebindCatalog.has(previous) || this.#detected.get(id)?.detection.installed ||
           [...this.#detectPending.keys()].some(key => key.startsWith(`${id}\0`))) {
         this.#rebindCatalog.add(next);
@@ -804,7 +818,7 @@ export class AgentHub {
     if (id === 'claude' || id === 'codex' || id === 'acp:agy') return this.#login.installed(id);
     if (id === 'acp:pi') {
       const command = this.#specs.get(id)?.command;
-      if (command === 'pi-acp') return commandExistsOnPath('pi-acp') && commandExistsOnPath(piCommand());
+      if (command === 'pi-acp') return (this.#piTransport === 'rpc' || commandExistsOnPath('pi-acp')) && commandExistsOnPath(piCommand());
       return command ? commandExistsOnPath(command) : this.#login.installed(id);
     }
     const command = this.#specs.get(id)?.command;
@@ -819,11 +833,11 @@ export class AgentHub {
       return { installed: false, hint: 'The installed command could not report its version.' };
     }
     if (id === 'acp:pi' && spec?.command === 'pi-acp' &&
-        !(commandExistsOnPath('pi-acp') && commandExistsOnPath(piCommand()))) {
+        !this.#installedOnDisk(id)) {
       return {
         ...detection,
         installed: false,
-        hint: spec.hint ?? 'Install Pi and its ACP adapter: npm i -g @earendil-works/pi-coding-agent pi-acp. Run `pi` to sign in.',
+        hint: this.#piTransport === 'rpc' ? 'Install Pi to use native RPC.' : spec.hint ?? 'Install Pi and its ACP adapter: npm i -g @earendil-works/pi-coding-agent pi-acp. Run `pi` to sign in.',
       };
     }
     if (id === 'acp:qwen' && spec?.command === 'qwen' && !commandExistsOnPath('qwen')) {
@@ -1372,7 +1386,7 @@ export class AgentHub {
       owner.check();
       if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
       const spec = this.#specs.get(id);
-      const reader = spec && this.#vendor.createAcpBackend(spec);
+      const reader = spec && this.#buildBackend(this.#vendor, spec);
       const host = this.#host(id, this.#detected.get(id)?.cwd ?? process.cwd(), locale);
       const found = reader && await this.#probe(reader, host);
       owner.check();
@@ -1446,7 +1460,8 @@ export class AgentHub {
         entry.afterTurn = true;
         if (entry.rows !== undefined) return entry.rows;
       }
-      const query = busy ? this.#readBusyCatalog(backendId, entry, options, locale, owner) : backend.catalog.list(options);
+      const query = busy && backend.transport !== 'rpc'
+        ? this.#readBusyCatalog(backendId, entry, options, locale, owner) : backend.catalog.list(options);
       const querying = query.catch(() => {}).finally(() => this.#querying.delete(querying));
       this.#querying.add(querying);
       let result;
@@ -1649,6 +1664,13 @@ export class AgentHub {
     await this.settings();
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
+    if (requestedKey && backendId === 'acp:pi' && this.#specs.get(backendId)?.command === 'pi-acp') {
+      const saved = backend.transport === 'rpc' ? await resolvePiSession(target) : await checkPiMapping(target);
+      if (saved) target = { ...target, cwd: target.cwd ?? saved.cwd, piSession: saved };
+      retired?.owner.check();
+      expected?.check();
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    }
     // A missing cwd otherwise looks like a missing executable after we evicted another chat.
     // Reattaching above needs no new process and can still work after a folder was moved.
     if (agyResume) {
@@ -1955,6 +1977,22 @@ export class AgentHub {
   }
 
   async settings(update) {
+    if (update?.piTransport !== undefined) return this.#withOpening(async () => {
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+      if (this.#installing.has('acp:pi') || this.#login.active('acp:pi')) {
+        throw new AgentError('agent-in-use', 'Wait for Pi sign-in or installation to finish.');
+      }
+      const settings = await this.#applySettings(update);
+      if (settings.piTransport !== this.#piTransport) {
+        this.#piTransport = settings.piTransport;
+        this.#invalidateBackend('acp:pi', { keepScope: true });
+      }
+      return settings;
+    });
+    return this.#applySettings(update);
+  }
+
+  async #applySettings(update) {
     const settings = await this.#settings.update(update);
     this.#idleMs = settings.idleMinutes * 60_000;
     this.#maxLive = settings.maxLive;

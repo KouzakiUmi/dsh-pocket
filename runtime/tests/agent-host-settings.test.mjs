@@ -67,10 +67,27 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     const commands = createAgentCommands(hub);
     return message => runAgentCommand(commands, message);
   };
+  test(`${name}: Pi transport is opt-in, persists and rejects invalid writes atomically`, async t => {
+    const f = fixture(t, AgentHub, commandOf);
+    assert.equal(value(await f.call()).piTransport, 'acp');
+    value(await f.call({ piTransport: 'rpc' }));
+    const before = value(await f.call({ maxLive: 3 }));
+    assert.equal(before.piTransport, 'rpc');
+    for (const piTransport of ['RPC', 'auto', null, true, { rpc: true }]) {
+      assert.equal((await f.call({ maxLive: 6, piTransport })).error?.code, 'bad-request');
+      assert.deepEqual(value(await f.call()), before);
+    }
+    assert.equal(f.loads(), 0);
+    await f.hub.dispose();
+    const next = f.restart();
+    assert.deepEqual(value(await next.call()), before);
+    assert.equal(value(await next.call({ piTransport: 'acp' })).piTransport, 'acp');
+  });
+
   for (const phone of [false, true]) test(`${name}: settings expose ${phone ? 'phone' : 'computer'} defaults without loading a backend`, async t => {
     const f = fixture(t, AgentHub, commandOf, { phone });
     assert.deepEqual(value(await f.call()), {
-      idleMinutes: phone ? 10 : 30, maxLive: phone ? 2 : 4, codexLaunch: {}, phone,
+      idleMinutes: phone ? 10 : 30, maxLive: phone ? 2 : 4, codexLaunch: {}, piTransport: 'acp', phone,
     });
     assert.equal(f.loads(), 0);
   });
@@ -78,14 +95,14 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
   test(`${name}: partial setting writes serialize and survive a new hub`, async t => {
     const f = fixture(t, AgentHub, commandOf);
     const [idle, limit] = await Promise.all([f.call({ idleMinutes: 5 }), f.call({ maxLive: 8 })]);
-    assert.deepEqual(value(idle), { idleMinutes: 5, maxLive: 4, codexLaunch: {}, phone: false });
-    assert.deepEqual(value(limit), { idleMinutes: 5, maxLive: 8, codexLaunch: {}, phone: false });
+    assert.deepEqual(value(idle), { idleMinutes: 5, maxLive: 4, codexLaunch: {}, piTransport: 'acp', phone: false });
+    assert.deepEqual(value(limit), { idleMinutes: 5, maxLive: 8, codexLaunch: {}, piTransport: 'acp', phone: false });
     assert.deepEqual(value(await f.call({ idleMinutes: 60 })), {
-      idleMinutes: 60, maxLive: 8, codexLaunch: {}, phone: false,
+      idleMinutes: 60, maxLive: 8, codexLaunch: {}, piTransport: 'acp', phone: false,
     });
     await f.hub.dispose();
     assert.deepEqual(value(await f.restart().call()), {
-      idleMinutes: 60, maxLive: 8, codexLaunch: {}, phone: false,
+      idleMinutes: 60, maxLive: 8, codexLaunch: {}, piTransport: 'acp', phone: false,
     });
     assert.equal(f.loads(), 0);
   });
@@ -100,10 +117,10 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
       assert.equal((await f.call({ idleMinutes: 30, maxLive })).error?.code, 'bad-request');
     }
     assert.deepEqual(value(await f.call()), {
-      idleMinutes: 10, maxLive: 2, codexLaunch: {}, phone: false,
+      idleMinutes: 10, maxLive: 2, codexLaunch: {}, piTransport: 'acp', phone: false,
     });
     assert.deepEqual(value(await f.restart().call()), {
-      idleMinutes: 10, maxLive: 2, codexLaunch: {}, phone: false,
+      idleMinutes: 10, maxLive: 2, codexLaunch: {}, piTransport: 'acp', phone: false,
     });
   });
 
@@ -116,13 +133,13 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     for (const codexExtendedContext of [true, false, 'true']) {
       writeFileSync(file, JSON.stringify({ ...limits, codexExtendedContext }));
       const next = f.restart();
-      assert.deepEqual(value(await next.call()), { ...limits, phone: false });
-      assert.deepEqual(value(await next.call({ codexExtendedContext: true })), { ...limits, phone: false });
+      assert.deepEqual(value(await next.call()), { ...limits, piTransport: 'acp', phone: false });
+      assert.deepEqual(value(await next.call({ codexExtendedContext: true })), { ...limits, piTransport: 'acp', phone: false });
       await open(next.hub);
       assert.equal('codexExtendedContext' in f.hosts.at(-1), false);
       assert.deepEqual(f.hosts.at(-1).codexLaunch, codexLaunch);
       value(await next.call({ maxLive: 4 }));
-      assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ...limits, maxLive: 4 });
+      assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ...limits, piTransport: 'acp', maxLive: 4 });
       await next.hub.dispose();
     }
   });
@@ -374,7 +391,14 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     rmSync(file);
     const target = join(root, 'real.json');
     writeFileSync(target, '{}');
-    symlinkSync(target, file);
+    try { symlinkSync(target, file); }
+    catch (error) {
+      // Windows without SeCreateSymbolicLinkPrivilege still supports junctions.
+      if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+      const directory = join(root, 'linked');
+      mkdirSync(directory);
+      symlinkSync(directory, file, 'junction');
+    }
     assert.equal((await call({ useG1Credits: false })).error?.code, 'bad-request');
 
     rmSync(file);

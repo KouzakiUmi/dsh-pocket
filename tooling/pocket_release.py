@@ -28,6 +28,7 @@ AGENT_HOST = 'assets/agent-host/'
 AGENT_FILES = ('package.json', 'bin/dsh-go-agents.js', 'lib/server.js', 'lib/agents/hub.js',
                'lib/agents/routes.js', 'lib/agents/commands.js',
                'lib/agents/rooms.js', 'lib/agents/peers-mcp.js', 'lib/agents/gateway.js', 'lib/agents/gateway-translate.js', 'lib/agents/identity.js',
+               'lib/agents/pi-process.js', 'lib/agents/pi-dialogs.js', 'lib/agents/pi-history.js', 'lib/agents/pi-transcript.js', 'lib/agents/pi-rpc.js',
                'lib/hive/feed.js', 'lib/hive/node.js', 'lib/hive/room.js', 'lib/gateway/gateway.js', 'lib/gateway/noise.js',
                'lib/service/install.js', 'lib/vendor/agent-backends/manifest.json',
                'lib/vendor/agent-backends/agent-backends.mjs')

@@ -130,6 +130,7 @@ def check_session_payload(archive):
                  'lib/terminals/engine.js',
                  'lib/hive/node.js', 'lib/hive/feed.js', 'lib/hive/room.js', 'lib/agents/rooms.js',
                  'lib/agents/peers-mcp.js', 'lib/agents/gateway.js', 'lib/agents/gateway-translate.js', 'lib/agents/identity.js',
+                 'lib/agents/pi-process.js', 'lib/agents/pi-dialogs.js', 'lib/agents/pi-history.js', 'lib/agents/pi-transcript.js', 'lib/agents/pi-rpc.js',
                  'lib/vendor/agent-backends/manifest.json', 'lib/vendor/agent-backends/agent-backends.mjs'):
         expected[BRIDGE + name] = file_digest(source / name)
     required = {DSH + 'node_modules/@deepseek-ai/dsh-api-terminal-controller/lib/types/' + name + '.js'
