@@ -28,12 +28,14 @@ internal interface SessionLibraryGateway {
     suspend fun continueSearch(query: String, seen: List<String>): SessionSearchPage =
         error("Search continuation is not supported")
     suspend fun archiveSession(sessionId: String, stopActivity: Boolean? = null): List<String>
+    suspend fun cleanupFailed(sessionId: String, current: () -> Boolean): Boolean = false
     suspend fun unarchiveSession(sessionId: String): List<String>
     fun workspaceFeed(onReset: () -> Unit): Flow<WorkspaceSnapshot>
 }
 
 internal class CarrierSessionLibraryGateway(
     private val carrier: DshCarrier,
+    private val cleanupCurrent: () -> Boolean = { true },
 ) : SessionLibraryGateway {
     private val directory = SessionDirectory.from(carrier)
 
@@ -47,6 +49,9 @@ internal class CarrierSessionLibraryGateway(
 
     override suspend fun archiveSession(sessionId: String, stopActivity: Boolean?): List<String> =
         directory.archiveSession(sessionId, stopActivity = stopActivity)
+
+    override suspend fun cleanupFailed(sessionId: String, current: () -> Boolean) =
+        trackWorktreeCleanup(carrier, setOf(sessionId)) { current() && cleanupCurrent() }
 
     override suspend fun unarchiveSession(sessionId: String): List<String> =
         directory.unarchiveSession(sessionId)
@@ -159,6 +164,7 @@ internal class SessionLibraryController(
     private val scope: CoroutineScope,
     private val searchDebounceMs: Long = 250L,
     initialFilter: SessionLibraryFilter = SessionLibraryFilter.All,
+    private val onCleanupFailed: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow(SessionLibraryState(filter = initialFilter, workspaceReady = false))
     val state: StateFlow<SessionLibraryState> = _state.asStateFlow()
@@ -412,6 +418,7 @@ internal class SessionLibraryController(
                         busySessionIds = it.busySessionIds - sessionId,
                     )
                 }
+                if (sessionId !in updated) return@launch
             } catch (c: CancellationException) {
                 throw c
             } catch (error: Throwable) {
@@ -422,7 +429,11 @@ internal class SessionLibraryController(
                         actionError = error.message?.takeIf { m -> m.isNotBlank() } ?: "",
                     )
                 }
+                return@launch
             }
+            // The archive is final. Never send a cleanup error through the archive error path.
+            fun owned() = !cancelled && _state.value.epoch == epoch && sessionId in _state.value.archivedIds
+            if (owned() && gateway.cleanupFailed(sessionId, ::owned) && owned()) onCleanupFailed()
         }
     }
 

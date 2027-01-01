@@ -53,6 +53,12 @@ class SessionLibraryLogicTest {
         var onUnarchive: suspend (String) -> List<String> = { emptyList() },
     ) : SessionLibraryGateway {
         val feed = MutableSharedFlow<WorkspaceSnapshot>(extraBufferCapacity = 4)
+        val cleanupCalls = mutableListOf<String>()
+        override suspend fun cleanupFailed(sessionId: String, current: () -> Boolean): Boolean {
+            assertTrue(current())
+            cleanupCalls.add(sessionId)
+            return true
+        }
         val archiveCalls = mutableListOf<Pair<String, Boolean?>>()
         val unarchiveCalls = mutableListOf<String>()
         val searchCalls = mutableListOf<String>()
@@ -272,7 +278,8 @@ class SessionLibraryLogicTest {
             onArchive = { _, _ -> writeGate.await() },
             onUnarchive = { emptyList() },
         )
-        val controller = SessionLibraryController(gateway, scope, searchDebounceMs = 0L)
+        var warnings = 0
+        val controller = SessionLibraryController(gateway, scope, searchDebounceMs = 0L, onCleanupFailed = { warnings++ })
         try {
             controller.start()
             yield()
@@ -286,8 +293,13 @@ class SessionLibraryLogicTest {
             yield()
             assertEquals(listOf("s1" to true), gateway.archiveCalls)
 
+            assertTrue(gateway.cleanupCalls.isEmpty())
             writeGate.complete(listOf("s1", "s2"))
             yield()
+            assertEquals(listOf("s1"), gateway.cleanupCalls)
+            assertEquals(1, warnings)
+            assertEquals(1, gateway.archiveCalls.size)
+            assertEquals(null, controller.state.value.actionError)
             assertEquals(setOf("s1", "s2"), controller.state.value.archivedIds)
             assertTrue(controller.state.value.busySessionIds.isEmpty())
 

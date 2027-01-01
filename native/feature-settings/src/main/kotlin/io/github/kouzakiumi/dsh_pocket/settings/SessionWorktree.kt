@@ -8,48 +8,29 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
-import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import kotlinx.coroutines.*
 
-/** The chat's control registration is the outer composition key. Never resume an unopened chat. */
 @Composable
-fun SessionWorktreeRow(carrier: DshCarrier, session: String, s: L10n, under: Boolean, current: () -> Boolean) {
-    if (session.isBlank() || !current() || !carrier.allowsEndpoint("worktreeUi/follow")) return
-    val revision = pluginSurfaceRevision.longValue
-    key(PresetOwnerKey(carrier), session, revision) {
-        val host = rememberPaneHost(carrier) { current() && revision == pluginSurfaceRevision.longValue }
-        val client = remember { WorktreeClient(host, session) }
-        var supported by remember { mutableStateOf(false) }
-        var open by remember { mutableStateOf(false) }
-        LaunchedEffect(client) {
-            supported = try {
-                client.supported() && host.live()
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                false
-            }
-        }
-        if (supported) {
-            SessionOverviewSetting(s.pluginConfigNameWorktree, s.commonOpen, under, 0xe023, "overview-worktree") {
-                if (host.live()) open = true
-            }
-            if (open) WorktreeSheet(client, s) { open = false }
-        }
+fun SessionWorktreeRow(tree: WorktreeSession?, s: L10n, under: Boolean) {
+    if (tree?.supported == true) {
+        SessionOverviewSetting(s.pluginConfigNameWorktree, s.commonOpen, under, 0xe023, "overview-worktree", open = tree::open)
     }
 }
 
-private fun WorktreeReading.status(s: L10n) = when {
-    creating -> s.worktreeCreating
+internal fun WorktreeReading.status(s: L10n) = when {
+    creating || restoring -> s.worktreeCreating
     missing -> s.worktreeMissing
     waiting -> s.worktreeWaiting
     requested -> s.worktreePending
     else -> s.pluginConfigNameWorktree
+}
+
+internal fun WorktreeReading.dockTitle(s: L10n): String? {
+    if (!active && !editable) return null
+    return listOfNotNull(status(s), branch, currentBranch.takeUnless { active })
+        .filter { it.isNotBlank() }.joinToString(" · ")
 }
 
 private fun WorktreeAction.label(s: L10n) = when (this) {
@@ -64,40 +45,15 @@ private fun WorktreeAction.label(s: L10n) = when (this) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WorktreeSheet(client: WorktreeClient, s: L10n, close: () -> Unit) {
+internal fun WorktreeSheet(tree: WorktreeSession, s: L10n) {
+    val client = tree.client
     val host = client.host
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
-    var loading by remember { mutableStateOf(true) }
-    var reload by remember { mutableIntStateOf(0) }
-    var reading by remember { mutableStateOf<WorktreeReading?>(null) }
+    val loading = tree.loading
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    fun dismiss() { if (!busy) close() }
-    LaunchedEffect(client, reload, lifecycle) {
-        var first = true
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            loading = true
-            reading = null
-            try {
-                if (!client.supported()) return@repeatOnLifecycle
-                if (!first) host.optional { client.revisit() }
-                first = false
-                client.follow { state ->
-                    reading = state
-                    loading = false
-                }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                // The sheet offers an explicit fresh read. It never retries a write on reconnect.
-            } finally {
-                reading = null
-                loading = false
-            }
-        }
-    }
-    val shown = reading
+    fun close() = tree.close()
+    val shown = tree.reading
     val canDismiss by rememberUpdatedState(!busy)
     val sheet = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
@@ -111,26 +67,26 @@ private fun WorktreeSheet(client: WorktreeClient, s: L10n, close: () -> Unit) {
     ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (busy || loading || shown?.inspecting == true || shown?.creating == true) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (busy || loading || shown?.inspecting == true || shown?.creating == true || shown?.restoring == true) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (shown == null && !loading) {
                 Text(s.worktreeUnavailable)
-                TextButton({ if (host.live()) reload++ }, enabled = !busy) { Text(s.commonRetry) }
+                TextButton({ tree.retry() }, enabled = !busy) { Text(s.commonRetry) }
             }
             if (shown != null) {
                 shown.location?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 (shown.branch ?: shown.current)?.let { Text(it) }
                 if (shown.failed || failed) Text(s.worktreeFailed, color = MaterialTheme.colorScheme.error)
                 if (shown.blocker == "read-only" || shown.blocker == "outside-writable-root") Text(s.worktreeBlocked)
-                else if (!shown.inspecting && !shown.creating && shown.actions.isEmpty() && shown.branch == null) {
+                else if (!shown.inspecting && !shown.creating && !shown.restoring && shown.actions.isEmpty() && shown.branch == null) {
                     Text(s.worktreeUnavailable)
                 }
                 fun submit(action: WorktreeAction, base: String? = null, name: String? = null) {
-                    if (busy || reading !== shown || !host.live() || !scope.isActive) return
+                    if (busy || tree.reading !== shown || !host.live() || !scope.isActive) return
                     busy = true
                     failed = false
                     scope.launch {
                         try {
-                            client.apply(action, shown, base, name) { reading === shown && host.live() }
+                            client.apply(action, shown, base, name) { tree.reading === shown && host.live() }
                             if (host.live()) close()
                         } catch (cancel: CancellationException) {
                             throw cancel

@@ -2,12 +2,37 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class SessionProgressDockLogicTest {
     private val s = L10n.of(L10nLocale.En)
     private val first = NativeProgressGoal("g", 2, "\n  title   \nmore", "active", 2, 5, null)
+
+    @Test fun worktreeDockShowsOnlyActiveOrEditableAndDoesNotShowCommitOrActiveCheckoutBranch() {
+        fun tree(fields: String, state: String = "ready", head: String = "branch") = WorktreeReading(
+            Json.parseToJsonElement("""{"checkout":{"state":"$state","checkout":{"$head":"main"}},
+                "worktree":{$fields}}""").jsonObject)
+        val editable = """"editable":true"""
+        assertNull(tree("").dockTitle(s))
+        assertNull(tree(editable, "pending").dockTitle(s))
+        assertNull(tree("""$editable,"blocker":"read-only" """).dockTitle(s))
+        assertEquals(s.pluginConfigNameWorktree, tree(editable, head = "commit").dockTitle(s))
+        val created = tree("""$editable,"request":{},"created":{"branch":"topic"}""")
+        assertFalse(created.active)
+        assertTrue(created.editable)
+        assertEquals("${s.pluginConfigNameWorktree} · topic · main", created.dockTitle(s))
+        val pending = tree(""""request":{"name":"topic"}""")
+        assertTrue(pending.active)
+        assertFalse(pending.editable)
+        assertEquals("${s.worktreePending} · topic", pending.dockTitle(s))
+        assertEquals(s.worktreeCreating, tree(""""restoration":{},"missing":{}""").dockTitle(s))
+        assertEquals("${s.worktreeCreating} · tmp", tree(""""creation":{"branch":"tmp"}""").dockTitle(s))
+        assertEquals(s.worktreeMissing, tree(""""missing":{},"waiting":"creation" """).dockTitle(s))
+        assertEquals(s.worktreeWaiting, tree(""""waiting":"creation","request":{}""").dockTitle(s))
+    }
 
     @Test fun hiddenCardsDoNotMutateTheLiveGoalOrTodoCollection() {
         val progress = NativeChatProgress(goal = first, todos = listOf(NativeProgressTodo("running", "in_progress")))

@@ -27,30 +27,32 @@ internal class WorktreeReading(frame: JsonObject) {
     private val creation = tree["creation"] as? JsonObject
     private val failure = tree["failure"] as? JsonObject
     val location = created?.get("path").presetString() ?: frame["directory"].presetString()
-    val branch = created?.get("branch").presetString() ?: creation?.get("branch").presetString()
-    val current = head?.get("branch").presetString() ?: head?.get("commit").presetString()
-    val base = request?.get("from").presetString()
     val name = request?.get("name").presetString()
+    val branch = created?.get("branch").presetString() ?: creation?.get("branch").presetString() ?: name
+    val currentBranch = head?.get("branch").presetString()
+    val current = currentBranch ?: head?.get("commit").presetString()
+    val base = request?.get("from").presetString()
     val prefix = tree["namePrefix"].presetString()
     val blocker = tree["blocker"].presetString()
-    val creating = creation != null || tree["restoration"] is JsonObject
+    val restoring = tree["restoration"] is JsonObject
+    val creating = creation != null
     val missing = tree["missing"] is JsonObject
     val waiting = tree["waiting"] == JsonPrimitive("creation")
     val requested = request != null && created == null
-    val inspecting = tree["editable"] == JsonPrimitive(true) && checkout["state"] == JsonPrimitive("pending") &&
-        !creating && !missing && !waiting && !requested
+    val active = requested || creating || waiting || missing || restoring
+    val editable = tree["editable"] == JsonPrimitive(true) && checkout["state"] == JsonPrimitive("ready") && blocker == null
+    val inspecting = tree["editable"] == JsonPrimitive(true) && checkout["state"] == JsonPrimitive("pending") && !active
     val failed = failure != null || checkout["message"].presetString() != null
     val actions = buildSet {
         when {
             inspecting -> Unit
-            creating -> if (creation?.get("held") == JsonPrimitive(true)) add(WorktreeAction.Stop)
+            creating || restoring -> if (creation?.get("held") == JsonPrimitive(true)) add(WorktreeAction.Stop)
             missing -> {
                 add(WorktreeAction.Restore)
                 add(WorktreeAction.Leave)
             }
             else -> {
-                if (created == null && (tree["editable"] == JsonPrimitive(true) &&
-                        checkout["state"] == JsonPrimitive("ready") && blocker == null ||
+                if (created == null && (editable ||
                         waiting && failure?.get("exists") == JsonPrimitive(true))) add(WorktreeAction.Request)
                 if (waiting) {
                     add(WorktreeAction.Retry)
@@ -97,6 +99,15 @@ internal class WorktreeClient(val host: PresetHost, private val sessionId: Strin
         put("sessionId", sessionId)
         put("query", query)
     }))
+
+    suspend fun worktreeCleanup(sessionId: String, revision: Int? = null): WorktreeCleanup? {
+        val data = host.request("worktreeUi/worktreeCleanup", buildJsonObject {
+            put("sessionId", sessionId)
+            if (revision != null) put("revision", revision)
+        }) as? JsonObject ?: return null
+        val version = (data["revision"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: return null
+        return WorktreeCleanup(version, data["status"].presetString()?.takeIf { it.isNotBlank() } ?: return null)
+    }
 
     suspend fun revisit() {
         if (host.allows("worktreeUi/revisit")) host.request("worktreeUi/revisit", buildJsonObject { put("sessionId", sessionId) })

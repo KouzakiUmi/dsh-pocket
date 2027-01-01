@@ -111,6 +111,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame.Phase
+import io.github.kouzakiumi.dsh_pocket.settings.WorktreeSession
+import io.github.kouzakiumi.dsh_pocket.settings.rememberWorktreeSession
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -1529,6 +1531,9 @@ private fun HostDestinations(
                     back()
                 }
             }, archivedOnly = entry.toRoute<LibraryRoute>().archivedOnly,
+                cleanupCurrent = {
+                    model.owns(carrier) && !model.agentOnly && !model.safeMode && nav.currentBackStackEntry === entry
+                },
                 onDeleteArchived = archiveDeletion(model, carrier, strings))
         }
     }
@@ -1910,9 +1915,9 @@ private fun ChatListContent(
         var switchingHost by remember(model.carrier) { mutableStateOf(false) }
         var networkDetails by remember(model.carrier) { mutableStateOf(false) }
         val hostLabel = agentHostLabel(model.hostKind, strings)
-        val pending = if (chat == null) false else key(chat) {
-            val frame by chat.session.state.collectAsStateWithLifecycle()
-            frame.actions?.pending?.collectAsStateWithLifecycle()?.value?.isNotEmpty() == true
+        val chatFrame = if (chat == null) null else key(chat) { chat.session.state.collectAsStateWithLifecycle().value }
+        val pending = key(chat) {
+            chatFrame?.actions?.pending?.collectAsStateWithLifecycle()?.value?.isNotEmpty() == true
         }
         PocketUpdateLaunch(updates, strings, mayOffer = drawerStatus == ChatHomeStatus.Ready &&
             inbox.current == null && !call && !pending && !shell.overlayVisible && !chooseWorkspace && !pickingEngine &&
@@ -2201,6 +2206,16 @@ private fun ChatListContent(
             val selectedHost = model.carrier ?: return@ChatHomeShell
             fun active() = (view.engine.selected == null || model.agentCarrier == null) &&
                 chat === model.selection && model.owns(selectedHost)
+            val registration = chatFrame?.actions
+            val worktree = if (chat == null || engineChoice != null || registration == null ||
+                registration.sessionId != chat.id || chatFrame?.phase != Phase.READY) null else key(chat, registration) {
+                rememberWorktreeSession(selectedHost, chat.id, strings,
+                    readOnly = model.sessions.firstOrNull { it.sessionId == chat.id }?.isSubagent == true) {
+                    active() && !model.safeMode && !model.agentOnly && chat.owns(registration) &&
+                        chat.session.state.value.phase == Phase.READY &&
+                        model.sessions.firstOrNull { it.sessionId == chat.id }?.isSubagent != true
+                }
+            }
             val jobs = if (chat == null || engineChoice != null) null else key(chat) {
                 rememberSessionJobs(selectedHost, chat.id, strings, ::active)
             }
@@ -2302,7 +2317,7 @@ private fun ChatListContent(
                                 )
                             } else {
                                 ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer, inbox, memberBack,
-                                    images = images, timeline = timeline, reducedMotion = reducedMotion,
+                                    images = images, timeline = timeline, reducedMotion = reducedMotion, worktree = worktree,
                                     presented = !expanded && !features && (details == null || beside),
                                     quickPanelVisible = shortcuts,
                                     liveJobs = jobs?.liveCount ?: 0, hostLabel = hostLabel, narrow = narrowChat,
@@ -2367,7 +2382,7 @@ private fun ChatListContent(
                     }
                     if (panelEnabled) {
                         ConversationQuickPanel(slide, chat, model, selectedHost, strings, hostLabel, quick.items,
-                            current = { active() && slide.visible }, sharedJobs = jobs,
+                            current = { active() && slide.visible }, sharedJobs = jobs, worktree = worktree,
                             manageSchedule = { visit(ScheduleSettingsPage(it)) },
                             open = ::quickAction, details = ::showDetails, terminal = { visit(TerminalRoutePage) },
                             onAddSsh = if (model.managedLocal) ({ visit(AddSshHostPage) }) else null,
@@ -2893,7 +2908,7 @@ private fun EmbeddedAgentSurface(
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        drawer: (() -> Unit)?, inbox: ShellInbox, memberBack: (() -> Unit)?, previewFile: (String?, String) -> Unit,
                        images: ChatImageInput, timeline: ChatTimelineState, reducedMotion: Boolean,
-                       liveJobs: Int, hostLabel: String, narrow: Boolean, presented: Boolean, quickPanelVisible: Boolean,
+                       worktree: WorktreeSession?, liveJobs: Int, hostLabel: String, narrow: Boolean, presented: Boolean, quickPanelVisible: Boolean,
                        openCall: () -> Unit, callOpen: Boolean, editor: ExtensionEditor, openPlugins: () -> Unit,
                        onPhoneConfirmation: () -> Unit,
                        manageSchedule: (String) -> Unit, translationSettings: () -> Unit,
@@ -3347,7 +3362,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             },
             progressDock = {
                 if (actions != null) io.github.kouzakiumi.dsh_pocket.settings.SessionProgressDock(
-                    host, frame, strings, onOpenTrajectory = { onTrajectory(null) }, reducedMotion = reducedMotion,
+                    host, frame, strings, worktree = worktree, onOpenTrajectory = { onTrajectory(null) }, reducedMotion = reducedMotion,
                     current = { chat === model.selection && model.owns(host) && chat.owns(actions) },
                     stopping = chat.stopping, pending = manualRequests, sameClock = model.managedLocal,
                     hide = LocalHostUiConfig.current.hide)

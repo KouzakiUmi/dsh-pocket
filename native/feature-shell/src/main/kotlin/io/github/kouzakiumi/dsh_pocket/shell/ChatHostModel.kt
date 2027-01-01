@@ -1,6 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.app.Application
+import android.widget.Toast
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.worktreeCleanupFailed
+import io.github.kouzakiumi.dsh_pocket.settings.trackWorktreeCleanup
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -1026,6 +1029,15 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                         source.directory, it,
                         onAuthRequired = { if (source === directoryHost) requireDirectorySignIn() },
                         onRefreshNeeded = { if (source === directoryHost) workspaceFailed = true },
+                        onArchived = { ids, labels, live ->
+                            viewModelScope.launch {
+                                fun owned() = source === directoryHost && owns(source.carrier) &&
+                                    !safeMode && !agentOnly && live()
+                                if (trackWorktreeCleanup(source.carrier, ids, ::owned) && owned()) {
+                                    Toast.makeText(getApplication<Application>(), labels.worktreeCleanupFailed, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
                     )
                 } else actions.update(it)
                 syncFilter(source)

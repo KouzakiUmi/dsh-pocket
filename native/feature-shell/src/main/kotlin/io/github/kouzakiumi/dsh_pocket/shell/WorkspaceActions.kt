@@ -13,6 +13,16 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeoutOrNull
 
+/** The drawer sends one write per ID after its undo window. A missing confirmation
+ * (including a skipped row) prevents cleanup for the entire batch. */
+internal class ArchiveBatch(ids: Set<String>) {
+    private val expected = ids.toSet()
+    private val remaining = expected.toMutableSet()
+
+    fun confirm(id: String): Set<String>? =
+        if (remaining.remove(id) && remaining.isEmpty()) expected else null
+}
+
 /**
  * One workspace/follow baseline owns these main-thread actions. A unary reply can precede or
  * follow the matching stream update. Never replace the stream's newer order or pins with it.
@@ -23,6 +33,7 @@ internal class WorkspaceActions(
     private val onAuthRequired: () -> Unit,
     private val confirmationMs: Long = 5_000L,
     private val onRefreshNeeded: () -> Unit = {},
+    private val onArchived: (Set<String>, L10n, () -> Boolean) -> Unit = { _, _, _ -> },
 ) {
     private val live = MutableStateFlow<WorkspaceSnapshot?>(initial)
     private var writer: Job? = null
@@ -146,10 +157,19 @@ internal class WorkspaceActions(
         null
     }
 
-    suspend fun archive(id: String, strings: L10n, stopActivity: Boolean = true): String? = write(strings, strings.shellArchiveFailed) { current ->
-        if (id.isBlank() || id in current.archivedIds) return@write strings.shellArchiveFailed
-        val reply = directory.archiveSession(id, stopActivity = stopActivity)
-        if (id in reply && confirmed { id in it.archivedIds }) null else unconfirmed(strings)
+    suspend fun archive(
+        id: String, strings: L10n, stopActivity: Boolean = true, batch: ArchiveBatch = ArchiveBatch(setOf(id)),
+    ): String? {
+        val failure = write(strings, strings.shellArchiveFailed) { current ->
+            if (id.isBlank() || id in current.archivedIds) return@write strings.shellArchiveFailed
+            val reply = directory.archiveSession(id, stopActivity = stopActivity)
+            if (id in reply && confirmed { id in it.archivedIds }) null else unconfirmed(strings)
+        }
+        if (failure == null) batch.confirm(id)?.let { ids ->
+            fun owned() = live.value?.archivedIds?.containsAll(ids) == true
+            if (owned()) onArchived(ids, strings, ::owned)
+        }
+        return failure
     }
 
     suspend fun pin(id: String, pinned: Boolean, strings: L10n): String? {

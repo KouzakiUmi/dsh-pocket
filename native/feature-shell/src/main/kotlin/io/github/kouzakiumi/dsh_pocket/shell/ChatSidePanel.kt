@@ -51,6 +51,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.HeaderSchedule
 import io.github.kouzakiumi.dsh_pocket.settings.LocalConversationExtensions
 import io.github.kouzakiumi.dsh_pocket.settings.PullRequestRow
 import io.github.kouzakiumi.dsh_pocket.settings.SessionWorktreeRow
+import io.github.kouzakiumi.dsh_pocket.settings.WorktreeSession
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelDestination
 import io.github.kouzakiumi.dsh_pocket.settings.SessionJobs
 import io.github.kouzakiumi.dsh_pocket.settings.SessionJobsOverview
@@ -185,7 +186,7 @@ internal fun ConversationQuickPanel(
     shortcuts: List<QuickPanelDestination>, current: () -> Boolean,
     open: (QuickPanelDestination) -> Unit, details: (DetailTab) -> Unit, terminal: () -> Unit,
     rename: (() -> Unit)?, onAddSsh: (() -> Unit)? = null,
-    sharedJobs: SessionJobs? = null, manageSchedule: ((String) -> Unit)? = null,
+    worktree: WorktreeSession? = null, sharedJobs: SessionJobs? = null, manageSchedule: ((String) -> Unit)? = null,
     onOpenSubagent: ((SubagentNode) -> Unit)? = null,
 ) {
     val view = model.chatView?.state
@@ -284,10 +285,7 @@ internal fun ConversationQuickPanel(
                                     }
                                 }
                                 if (!readOnly && !model.safeMode) {
-                                    SessionWorktreeRow(carrier, chat.id, s, under) {
-                                        mounted() && model.owns(carrier) && !model.safeMode &&
-                                            model.sessions.firstOrNull { it.sessionId == chat.id }?.isSubagent != true
-                                    }
+                                    SessionWorktreeRow(worktree, s, under)
                                 }
                                 val label = displayModel?.let { modelRouteLabel(it, catalog) } ?: s.viewModelSelect
                                 SessionOverviewSetting(s.shellPanelModel,

@@ -1,5 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.worktreeCleanupFailed
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -120,11 +123,16 @@ fun SessionLibrary(
     modifier: Modifier = Modifier,
     archivedOnly: Boolean = false,
     onDeleteArchived: (suspend (String) -> String?)? = null,
+    cleanupCurrent: () -> Boolean = { true },
 ) {
     val scope = rememberCoroutineScope()
-    val controller = remember(carrier, scope, archivedOnly) {
-        SessionLibraryController(CarrierSessionLibraryGateway(carrier), scope,
-            initialFilter = if (archivedOnly) SessionLibraryFilter.Archived else SessionLibraryFilter.All)
+    val context = LocalContext.current.applicationContext
+    val labels by rememberUpdatedState(strings)
+    val current by rememberUpdatedState(cleanupCurrent)
+    val controller = remember(PresetOwnerKey(carrier), scope, archivedOnly) {
+        SessionLibraryController(CarrierSessionLibraryGateway(carrier) { current() }, scope,
+            initialFilter = if (archivedOnly) SessionLibraryFilter.Archived else SessionLibraryFilter.All,
+            onCleanupFailed = { Toast.makeText(context, labels.worktreeCleanupFailed, Toast.LENGTH_LONG).show() })
     }
     val state by controller.state.collectAsState()
     val epoch = state.epoch

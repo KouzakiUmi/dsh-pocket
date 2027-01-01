@@ -9,6 +9,10 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatProgress
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeProgressGoal
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeProgressTodo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -36,6 +40,59 @@ class SessionProgressDockTest {
                 )
             }
         }
+    }
+
+    @Test fun readOnlyOrRetiredSessionNeverStartsWorktree() {
+        rule.setContent {
+            val child = rememberWorktreeSession(carrier, "child", s, readOnly = true) { true }
+            val stale = rememberWorktreeSession(carrier, "old", s, readOnly = false) { false }
+            check(child == null && stale == null)
+        }
+        rule.runOnIdle {
+            assertEquals(0, carrier.links)
+            assertEquals(emptyList<String>(), carrier.calls)
+        }
+    }
+
+    @Test fun worktreeSlotOpensSharedSheetAndDisappearsWhenInactive() {
+        val host = PresetHost(object : DshCarrier by carrier {
+            override fun allowsEndpoint(endpoint: String) = endpoint != "worktreeUi/revisit"
+        }) { true }
+        val client = SessionProgressClient(host, "s")
+        var update: ((WorktreeReading) -> Unit)? = null
+        var follows = 0
+        lateinit var session: WorktreeSession
+        fun snapshot(tree: String) = WorktreeReading(
+            Json.parseToJsonElement("""{"checkout":{},"worktree":$tree}""").jsonObject)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val scope = rememberCoroutineScope()
+                val tree = remember {
+                    WorktreeSession(WorktreeClient(host, "s"), scope, available = { true }, follow = {
+                        follows++
+                        update = it
+                        it(snapshot("""{"missing":{}}"""))
+                        awaitCancellation()
+                    })
+                }
+                LaunchedEffect(tree) {
+                    session = tree
+                    tree.watch()
+                }
+                SessionProgressDockContent(s, "s", client, progress, null, null, false, {}, {}, worktree = tree)
+                if (tree.opened) WorktreeSheet(tree, s)
+            }
+        }
+        rule.onNodeWithTag("progress-worktree").assertIsDisplayed().performClick()
+        rule.onNodeWithTag("worktree-Restore").assertExists()
+        rule.runOnIdle { session.close() }
+        rule.onNodeWithTag("worktree-Restore").assertDoesNotExist()
+        rule.onNodeWithTag("progress-worktree").assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals(1, follows)
+            checkNotNull(update)(snapshot("{}"))
+        }
+        rule.onNodeWithTag("progress-worktree").assertDoesNotExist()
     }
 
     @Test fun packedActivityImagesMatchTheOriginalManifestAndFrameGrid() {

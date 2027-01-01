@@ -23,6 +23,7 @@ class WorkspaceActionsTest {
     private val initial = WorkspaceSnapshot(listOf(a, b, c), emptyList(), emptySet())
     private val calls = mutableListOf<Pair<String, JsonObject>>()
     private val selected = mutableListOf<String>()
+    private val cleanups = mutableListOf<Set<String>>()
     private var expired = 0
     private var refreshNeeded = 0
 
@@ -38,7 +39,8 @@ class WorkspaceActionsTest {
                 return DshRpcResult.Ok(Json.parseToJsonElement(reply()))
             }
         }
-        return WorkspaceActions(SessionDirectory.from(carrier), initial, { expired++ }, timeoutMs, { refreshNeeded++ })
+        return WorkspaceActions(SessionDirectory.from(carrier), initial, { expired++ }, timeoutMs, { refreshNeeded++ },
+            onArchived = { ids, _, owned -> if (owned()) cleanups.add(ids) })
     }
 
     private suspend fun WorkspaceActions.applyEdit(edit: WorkspaceEdit) =
@@ -72,12 +74,32 @@ class WorkspaceActionsTest {
         assertEquals("workspace/archiveSession", method)
         assertEquals("s", request.getValue("sessionId").jsonPrimitive.content)
         assertEquals("true", request.getValue("stopActivity").jsonPrimitive.content)
+        assertTrue(cleanups.isEmpty())
         owner.update(initial.copy(archivedIds = setOf("s")))
         assertNull(result.await())
+        assertEquals(listOf(setOf("s")), cleanups)
         assertNotNull(owner.archive("s", strings))
         owner.retire()
         assertNotNull(owner.archive("other", strings))
         assertEquals(1, calls.size)
+    }
+
+    @Test(timeout = 10_000) fun batchCleanupNeedsEveryConfirmationAndDoesNotReplayWrites(): Unit = runBlocking {
+        val owner = actions { """{"archivedSessionIds":["a","b","c"]}""" }
+        suspend fun accept(id: String, batch: ArchiveBatch, archived: Set<String>) {
+            val result = async(start = CoroutineStart.UNDISPATCHED) { owner.archive(id, strings, batch = batch) }
+            owner.update(initial.copy(archivedIds = archived))
+            assertNull(result.await())
+        }
+        val partial = ArchiveBatch(setOf("a", "missing"))
+        accept("a", partial, setOf("a"))
+        assertNotNull(owner.archive("missing", strings, batch = partial))
+        val all = ArchiveBatch(setOf("b", "c"))
+        accept("b", all, setOf("a", "b"))
+        assertTrue(cleanups.isEmpty())
+        accept("c", all, setOf("a", "b", "c"))
+        assertEquals(listOf(setOf("b", "c")), cleanups)
+        assertEquals(4, calls.size)
     }
 
     @Test(timeout = 10_000) fun editorWritesUseOneGrantAndArchiveNeverStopsAWorkingSession(): Unit = runBlocking {

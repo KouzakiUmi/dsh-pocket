@@ -66,8 +66,11 @@ private class LoginDrawerActions(
     override fun current() = model.workspaceActions === actions && model.chatView === view &&
         model.status == ChatHomeStatus.Ready && model.owns(carrier)
 
+    private var batch = ArchiveBatch(emptySet())
+
     override fun closeSelected(ids: Set<String>) {
         if (!current()) return
+        batch = ArchiveBatch(ids)
         model.selection?.takeIf { it.id in ids }?.let { model.showNewChat(it) }
     }
 
@@ -109,7 +112,7 @@ private class LoginDrawerActions(
         if (row(id) == null) strings.shellDeleteInventoryChanged else actions.pin(id, pinned, strings)
 
     override suspend fun archive(id: String): String? =
-        if (row(id) == null) strings.shellArchiveFailed else actions.archive(id, strings)
+        if (row(id) == null) strings.shellArchiveFailed else actions.archive(id, strings, batch = batch)
 
     override suspend fun deletionSupported(): Boolean {
         val http = carrier as? HttpWsCarrier ?: return false

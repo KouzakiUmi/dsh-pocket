@@ -1,6 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -38,6 +43,7 @@ fun SessionProgressDock(
     reducedMotion: Boolean = false,
     sameClock: Boolean = false,
     hide: Set<String> = emptySet(),
+    worktree: WorktreeSession? = null,
 ) {
     val actions = frame.actions ?: return
     if (frame.phase != NativeChatFrame.Phase.READY || actions.sessionId != frame.session || !current()) return
@@ -78,6 +84,7 @@ fun SessionProgressDock(
                 modifier = modifier,
                 reducedMotion = reducedMotion,
                 sameClock = sameClock, running = frame.running,
+                worktree = worktree,
                 showWhale = "whaleTail" !in hide,
                 showTokens = "tokenCount" !in hide,
             )
@@ -104,6 +111,7 @@ internal fun SessionProgressDockContent(
     running: Boolean = activity != null,
     showWhale: Boolean = true,
     showTokens: Boolean = true,
+    worktree: WorktreeSession? = null,
 ) {
     val scope = rememberCoroutineScope()
     val raw = remember(progress.goal) { progress.goal?.toDockGoal() }
@@ -150,10 +158,25 @@ internal fun SessionProgressDockContent(
         if (activity != null) add(DockCard.Activity)
     }
     val typing = LocalConfiguration.current.screenHeightDp < 480 && WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    if (!typing && (cards.isNotEmpty() || error != null)) {
+    val treeTitle = worktree?.reading?.dockTitle(s)
+    if (!typing && (treeTitle != null || cards.isNotEmpty() || error != null)) {
         Column(modifier.fillMaxWidth().padding(horizontal = DshSpace.floatInset).padding(bottom = 2.dp)) {
             error?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = DshThemeTokens.colors.danger)
+            }
+            if (treeTitle != null && worktree != null) {
+                Row(
+                    Modifier.fillMaxWidth().dshGlassSurface(DshThemeTokens.style.pillShape(36f), DshThemeTokens.surfaces.pill)
+                        .testTag("progress-worktree").clickable(onClick = worktree::open)
+                        .heightIn(min = 36.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ChatGlyph(0xe023, size = 20)
+                    Text(treeTitle, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                    ChatGlyph(0xe00a, size = 20)
+                }
+                if (cards.isNotEmpty()) Spacer(Modifier.height(6.dp))
             }
             if (cards.isNotEmpty()) ProgressDeck(
                 s, cards, folded, onFold, progress, todos, goal, activity, busy,
