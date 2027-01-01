@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
@@ -25,7 +27,17 @@ class WorkspaceExecHostsTest {
  }
  private lateinit var carrier:Fake
  @Before fun reset(){picked.clear();opened.clear()}
- private fun show(c:Fake=Fake(this)){carrier=c;rule.setContent{DshTheme(darkTheme=false){WorkspaceFolderPicker(c,en,{}, {picked+=it;null},{},locationsFirst=true)}};rule.waitUntil(5_000){c.allowed && rule.onAllNodesWithTag("exec-host-ssh:work").fetchSemanticsNodes().isNotEmpty() || !c.allowed}}
+ private fun show(c: Fake = Fake(this)) {
+  carrier = c
+  rule.setContent {
+   DshTheme(darkTheme = false) {
+    val visible = remember { mutableStateOf(true) }
+    if (visible.value) WorkspaceFolderPicker(c, en, { visible.value = false },
+     { picked += it; null }, {}, locationsFirst = true)
+   }
+  }
+  rule.waitUntil(5_000) { !c.allowed || rule.onAllNodesWithTag("exec-host-ssh:work").fetchSemanticsNodes().isNotEmpty() }
+ }
  private fun n(t:String)=rule.onNodeWithTag(t)
  @Test fun hostConnectsShowsDirectoryAndClosesAfterStandInPick(){show();n("exec-host-ssh:work").performClick();rule.waitUntil(5_000){carrier.listCount==1};n("exec-host-path").assertTextEquals("/remote");n("exec-host-child-project").performClick();rule.waitUntil(5_000){carrier.listCount==2};n("exec-host-pick").performClick();rule.waitUntil(5_000){picked.isNotEmpty()};assertEquals(listOf("/stand-in/project"),picked);assertEquals(JsonObject(mapOf("handle" to JsonPrimitive("ssh:work"),"cwd" to JsonPrimitive("/remote/project"))),carrier.calls.last{it.first.endsWith("createWorkspace")}.second);n("exec-hosts").assertDoesNotExist()}
  @Test fun connectEndsBeforeListAndCancelAvoidsList(){val gate=CompletableDeferred<Unit>();show(Fake(this,gate=gate));n("exec-host-ssh:work").performClick();rule.waitUntil(5_000){rule.onAllNodesWithTag("exec-host-cancel").fetchSemanticsNodes().isNotEmpty()};assertEquals(0,carrier.listCount);n("exec-host-path").assertDoesNotExist();n("exec-host-cancel").performClick();rule.waitUntil(5_000){rule.onAllNodesWithTag("exec-host-ssh:work").fetchSemanticsNodes().isNotEmpty()};assertEquals(0,carrier.listCount);gate.complete(Unit)}

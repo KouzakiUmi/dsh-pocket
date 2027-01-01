@@ -22,12 +22,16 @@ class DevicesPageTest {
         var reads = 0
         var writes = 0
         var fail = false
+        var releaseFailure: CompletableDeferred<Unit>? = null
         val receipt = CompletableDeferred<String>()
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
             val text = when (endpoint) {
                 "deviceHub/list" -> {
                     reads++
-                    if (fail) throw DshTransportException("secret-error")
+                    if (fail) {
+                        releaseFailure?.await()
+                        throw DshTransportException("secret-error")
+                    }
                     """{"hostId":"test","currentDeviceId":"private-id","pollIntervalMs":120000,
                         "devices":[{"id":"secret-other","kind":"desktop","model":"Mac","secure":false,"states":[]},
                         {"id":"private-id","kind":"phone","model":"Phone","secure":true,"states":[]}]}"""
@@ -49,6 +53,11 @@ class DevicesPageTest {
         DshTheme(darkTheme = false) { DevicesPage(host, s, {}, { true }, "Office") }
     }
     private fun node(tag: String) = compose.onNodeWithTag("devices-$tag")
+    private fun awaitNode(tag: String) {
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("devices-$tag").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
 
     @Test fun confirmationIsSingleUseAndOnlyCompletedRowsFoldAfterTheRequest() {
         show()
@@ -79,14 +88,42 @@ class DevicesPageTest {
         compose.runOnIdle { assertEquals(1, host.writes); assertEquals(2, host.reads) }
     }
 
-    @Test fun failedReadRetriesAndAReplacedLoginRetiresTheOpenDialog() {
+    private fun showWithFailingRead(recoverOnNextRead: Boolean) {
         host.fail = true
+        val firstFailure = CompletableDeferred<Unit>()
+        host.releaseFailure = firstFailure
         show()
+        compose.waitUntil(5_000) { compose.runOnUiThread { host.reads == 1 } }
+        awaitNode("loading")
+        node("loading").assertExists()
+        node("retry").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(1, host.reads)
+            host.fail = !recoverOnNextRead
+            firstFailure.complete(Unit)
+        }
+    }
+
+    @Test fun transientReadFailureRecoversWithoutManualRetry() {
+        showWithFailingRead(recoverOnNextRead = true)
+        awaitNode("item-1")
+        node("item-1").assertHasClickAction()
+        node("retry").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(2, host.reads) }
+    }
+
+    @Test fun failedReadRetriesAndAReplacedLoginRetiresTheOpenDialog() {
+        showWithFailingRead(recoverOnNextRead = false)
+        // A generic transport error gets two automatic retries before manual retry.
+        awaitNode("retry")
         node("retry").assertExists()
+        compose.runOnIdle { assertEquals(3, host.reads) }
         compose.onNodeWithText("secret-error", substring = true).assertDoesNotExist()
-        host.fail = false
+        compose.runOnIdle { host.fail = false }
         node("retry").performClick()
+        awaitNode("item-1")
         node("item-1").performClick()
+        compose.runOnIdle { assertEquals(4, host.reads) }
         val action = checkNotNull(node("confirm").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         val before = host
         compose.runOnIdle { host = Host() }
