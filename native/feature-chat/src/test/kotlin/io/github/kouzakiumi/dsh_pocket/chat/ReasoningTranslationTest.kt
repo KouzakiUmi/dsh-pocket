@@ -9,6 +9,141 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReasoningTranslationTest {
+    private val endpoint = "cotTranslation/limits"
+    private val matching = buildJsonObject { put("endpoint", endpoint) }
+    private val relay = buildJsonObject { put("endpoint", endpoint); put("remote", true) }
+
+    private fun probe(
+        kind: String = "test", blocked: () -> String? = { null }, current: () -> Boolean = { true },
+        result: () -> DshRpcResult,
+    ): ReasoningTranslator {
+        val carrier = object : DshCarrier {
+            override val kind = kind
+            override fun allowsEndpoint(endpoint: String) = endpoint != blocked()
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("no link")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                assertEquals(this@ReasoningTranslationTest.endpoint, endpoint)
+                assertTrue(args.isEmpty())
+                return result()
+            }
+        }
+        return ReasoningTranslator(carrier, "s", "zh", current, {})
+    }
+
+    @Test fun bothEndpointsAndAcceptedProviderMustBeUsable(): Unit = runBlocking {
+        for (blocked in listOf(endpoint, "cotTranslation/translate")) {
+            assertNull(probe(blocked = { blocked }) { error("blocked carrier was called") }.limits())
+        }
+        assertNull(probe { DshRpcResult.Ok(Json.parseToJsonElement("""{"availableProviders":["other"]}""")) }.limits())
+        assertEquals("bing", probe {
+            DshRpcResult.Ok(Json.parseToJsonElement("""{"availableProviders":[]}"""))
+        }.limits()?.provider)
+    }
+
+    @Test fun revokedCapabilityStopsRetryAndPreventsTextDispatch(): Unit = runBlocking {
+        var blocked: String? = null
+        var calls = 0
+        val translator = probe(blocked = { blocked }) {
+            calls++
+            blocked = "cotTranslation/translate"
+            throw DshHttpException(503, "starting")
+        }
+        assertNull(translator.limits())
+        assertEquals(1, calls)
+        try {
+            translator.translate(TranslationLimits("bing", "zh", 100), "test")
+            fail("sent text after capability was revoked")
+        } catch (_: TranslationEndpointAbsent) { }
+        assertEquals(1, calls)
+    }
+
+    @Test fun expiredSessionCancelsEvenWhenCarrierReportsStartupFailure(): Unit = runBlocking {
+        var live = true
+        var calls = 0
+        val translator = probe(current = { live }) {
+            calls++
+            live = false
+            throw DshTransportException("starting")
+        }
+        try {
+            translator.limits()
+            fail("stale session was treated as a disabled bundle")
+        } catch (_: CancellationException) { }
+        assertEquals(1, calls)
+    }
+
+    @Test fun permissionErrorsAreNotMissingEndpoints(): Unit = runBlocking {
+        for (failure in listOf(DshHttpException(403, "denied"), DshCarrierRefusedException("auth", "denied"))) {
+            try {
+                probe { throw failure }.limits()
+                fail("permission error was hidden")
+            } catch (error: DshException) {
+                assertSame(failure, error)
+            }
+        }
+    }
+
+    @Test fun optionalEndpointAbsenceDoesNotRetry(): Unit = runBlocking {
+        for (failure in listOf(
+            DshRemoteException("gateway/invocation-unavailable", "", matching),
+            DshRemoteException("gateway/lookup-not-found", ""),
+            DshRemoteException("gateway/lookup-not-found", "", buildJsonObject {}),
+            DshRemoteException("gateway/lookup-not-found", "", matching),
+            DshRemoteException("METHOD_NOT_ALLOWED", "", relay),
+        )) {
+            var calls = 0
+            assertNull(probe("remote-relay") { calls++; DshRpcResult.Error(failure) }.limits())
+            assertEquals(1, calls)
+        }
+        assertNull(probe { throw DshCarrierRefusedException("unsupported", endpoint) }.limits())
+    }
+
+    @Test fun unrelatedGatewayAndServiceErrorsStillPropagate(): Unit = runBlocking {
+        val other = buildJsonObject { put("endpoint", "other"); put("remote", true) }
+        val stringFlag = buildJsonObject { put("endpoint", endpoint); put("remote", "true") }
+        for ((kind, failure) in listOf(
+            "test" to DshRemoteException("METHOD_NOT_ALLOWED", "", relay),
+            "remote-relay" to DshRemoteException("METHOD_NOT_ALLOWED", "", matching),
+            "remote-relay" to DshRemoteException("METHOD_NOT_ALLOWED", "", stringFlag),
+            "remote-relay" to DshRemoteException("METHOD_NOT_ALLOWED", "", other),
+            "test" to DshRemoteException("gateway/invocation-unavailable", ""),
+            "test" to DshRemoteException("gateway/lookup-not-found", "", other),
+            "test" to DshRemoteException("gateway/lookup-not-found", "", buildJsonObject { put("name", "x") }),
+            "test" to DshRemoteException("method-not-found", ""),
+        )) {
+            try {
+                probe(kind) { DshRpcResult.Error(failure) }.limits()
+                fail("Unexpected absence: ${failure.code}")
+            } catch (error: DshRemoteException) {
+                assertSame(failure, error)
+            }
+        }
+    }
+
+    @Test fun startupProbeRecoversOrStopsQuietly(): Unit = runBlocking {
+        var calls = 0
+        val recovered = probe {
+            when (++calls) {
+                1 -> throw DshTransportException("starting")
+                2 -> throw DshHttpException(502, "starting")
+                else -> DshRpcResult.Ok(buildJsonObject {})
+            }
+        }.limits()
+        assertEquals("bing", recovered?.provider)
+        assertEquals(3, calls)
+        calls = 0
+        assertNull(probe { calls++; throw DshHttpException(504, "starting") }.limits())
+        assertEquals(3, calls)
+        assertNull(probe { throw DshProtocolException("invalid envelope") }.limits())
+    }
+
+    @Test fun expiredProbeIsCancelledBeforeDispatch(): Unit = runBlocking {
+        try {
+            probe(current = { false }) { error("stale probe") }.limits()
+            fail()
+        } catch (_: CancellationException) { }
+    }
+
     @Test fun intactParagraphsAndUnfinishedTailRespectUtf16Boundaries() {
         val text = "alpha beta\r\n \r\n🙂xy\n\nlast"
         val rows = reasoningFragments(text, true, 6)

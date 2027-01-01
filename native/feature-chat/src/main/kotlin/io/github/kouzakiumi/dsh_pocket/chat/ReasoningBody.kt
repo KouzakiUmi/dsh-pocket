@@ -25,24 +25,32 @@ internal fun ReasoningBody(
         if (expanded) body(original)
         return
     }
-    var limits by remember(host) { mutableStateOf<TranslationLimits?>(null) }
+    var limits by remember(host, expanded) { mutableStateOf<TranslationLimits?>(null) }
+    var probeFailed by remember(host, expanded) { mutableStateOf(false) }
     var chosen by remember(host) { mutableStateOf<TranslationLimits?>(null) }
     var showing by remember(host) { mutableStateOf(false) }
-    var failed by remember(host) { mutableStateOf(false) }
+    var translationFailed by remember(host) { mutableStateOf(false) }
     var pending by remember(host) { mutableStateOf(false) }
     var attempt by remember(host) { mutableIntStateOf(0) }
     val cache = remember(host) { mutableStateMapOf<String, String>() }
     val source by rememberUpdatedState(original)
     val streaming by rememberUpdatedState(active)
-    LaunchedEffect(host, expanded, attempt, chosen) {
+    fun clearSelection() {
+        chosen = null
+        showing = false
+        translationFailed = false
+        cache.clear()
+    }
+    LaunchedEffect(host, expanded, attempt) {
         if (!expanded) return@LaunchedEffect
         try {
-            val accepted = chosen
-            if (accepted == null) {
-                limits = null
-                failed = false
+            if (limits == null) {
                 limits = host.limits()
-            } else if (!failed) {
+                // Only resume a previous selection if the host still accepts the same settings.
+                if (limits != chosen) clearSelection()
+            }
+            val accepted = chosen ?: return@LaunchedEffect
+            if (!translationFailed) {
                 // Keep a single in-flight translation when the trailing paragraph changes.
                 snapshotFlow { source to streaming }.conflate().collect { (text, running) ->
                     for (part in reasoningFragments(text, running, accepted.max)) {
@@ -55,12 +63,20 @@ internal fun ReasoningBody(
                 }
             }
         } catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { failed = true }
+        catch (_: TranslationEndpointAbsent) {
+            // The bundle can disappear after limits succeeded. Reprobe only on re-expansion.
+            limits = null
+            clearSelection()
+        }
+        catch (_: Exception) {
+            if (limits == null) probeFailed = true else translationFailed = true
+        }
         finally { pending = false }
     }
     if (!expanded) return
-    val spec = chosen
     val available = limits
+    val spec = chosen?.takeIf { available != null }
+    val failed = probeFailed || (spec != null && translationFailed)
     val offer = remember(available, original, spec) {
         spec == null && available != null && reasoningNeedsTranslation(original, available.target)
     }
@@ -73,9 +89,10 @@ internal fun ReasoningBody(
                     onLongClick = host.settings,
                     onClick = {
                         when {
-                            failed -> { failed = false; attempt++ }
+                            probeFailed -> { probeFailed = false; attempt++ }
+                            translationFailed -> { translationFailed = false; attempt++ }
                             spec != null -> showing = !showing
-                            available != null -> { chosen = available; showing = true }
+                            available != null -> { chosen = available; showing = true; attempt++ }
                         }
                     },
                 ).padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
