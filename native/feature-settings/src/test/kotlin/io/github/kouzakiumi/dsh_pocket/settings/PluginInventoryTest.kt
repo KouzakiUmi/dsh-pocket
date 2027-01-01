@@ -47,7 +47,20 @@ class PluginInventoryTest {
         assertEquals(2, attempts)
     }
 
-    @Test fun transientRosterFailuresAreRetriedBeforeLoadingSupplementsAndAreNeverWrites() = runBlocking {
+    @Test fun namedMissingInventoryUsesTheLegacyListWithoutWaiting(): Unit = runBlocking(
+        HostReadDelay { fail("unexpected wait") },
+    ) {
+        val host = Reader { endpoint ->
+            if (endpoint == "pluginInventory/list") {
+                DshRpcResult.Error(DshRemoteException("gateway/invocation-unavailable", "missing",
+                    buildJsonObject { put("endpoint", endpoint) }))
+            } else DshRpcResult.Ok(JsonArray(emptyList()))
+        }
+        readInventory(host, s) { true }
+        assertEquals(listOf("pluginInventory/list", "pluginManager/listPlugins", "pluginManager/listBundles"), host.calls)
+    }
+
+    @Test fun transientRosterFailuresAreRetriedBeforeLoadingSupplementsAndAreNeverWrites() = runBlocking(HostReadDelay {}) {
         var tries = 0
         val host = Reader {
             when (it) {

@@ -37,10 +37,13 @@ internal fun checkPreviousRootSession(
     probe: () -> PersonalRootSession.Companion.MarkerState,
     delayRetry: (Long) -> Unit,
 ): PersonalRootSession.Companion.MarkerState {
-    val state = probe()
-    if (state != PersonalRootSession.Companion.MarkerState.PRESENT) return state
-    delayRetry(20_000L)
-    return probe()
+    var state = probe()
+    repeat(4) {
+        if (state != PersonalRootSession.Companion.MarkerState.PRESENT) return state
+        delayRetry(5_000L)
+        state = probe()
+    }
+    return state
 }
 
 /** A manual, read-only check after a refusal. Only an observed reservation that later

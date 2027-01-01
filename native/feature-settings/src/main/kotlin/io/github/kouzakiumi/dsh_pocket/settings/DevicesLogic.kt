@@ -123,7 +123,10 @@ private suspend fun DshCarrier.deviceRequest(endpoint: String, args: JsonObject)
 
 /** preferenceHostId() intentionally reads only hostId. The management page requires a complete
  * snapshot including this device and must distinguish a denied route from a failed live read. */
-internal suspend fun DshCarrier.signedDevices(): SignedDevices? {
+internal suspend fun DshCarrier.signedDevices(current: () -> Boolean = { true }): SignedDevices? =
+    readWhenReady(current, optionalRoute = true) { readDeviceDirectory() }
+
+private suspend fun DshCarrier.readDeviceDirectory(): SignedDevices? {
     if (!allowsEndpoint(DEVICE_LIST)) return null
     val value = try {
         deviceRequest(DEVICE_LIST, JsonObject(emptyMap()))

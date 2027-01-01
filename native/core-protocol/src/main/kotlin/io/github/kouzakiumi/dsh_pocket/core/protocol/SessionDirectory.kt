@@ -156,6 +156,24 @@ suspend fun DshCarrier.callWithReadRecovery(
     call(endpoint, args, timeout)
 }
 
+/** Unwrap gateway errors before the settings UI maps them to a display issue.
+ * Only explicitly requested page reads may wait for registration. */
+suspend fun DshCarrier.settingsRpc(
+    endpoint: String, args: JsonObject, timeout: Duration? = null,
+    readyWhile: (() -> Boolean)? = null, verify: suspend () -> Unit,
+): JsonElement? {
+    suspend fun request(): JsonElement? = when (val result = callWithReadRecovery(endpoint, args, timeout, verify)) {
+        is DshRpcResult.Ok -> result.value
+        is DshRpcResult.Error -> throw result.error
+    }
+    if (readyWhile == null) return request()
+    return when (endpoint) {
+        "settings/describe", "credentials/describe", "models/catalog",
+        "llm/listProviders", "llm/listConfigurableProviders", "appAuth/list" -> readWhenReady(readyWhile) { request() }
+        else -> request()
+    }
+}
+
 /** One selectable reasoning effort of a model. */
 data class ReasoningEffort(val id: String, val name: String, val description: String? = null)
 
