@@ -89,6 +89,24 @@ class AgentChatDefaultsStoreTest {
         assertEquals("high", store.load("acp:agy").effort)
     }
 
+    @Test fun newChatKeepsOpaquePairLabelsOnlyFromItsCapturedRoute(): Unit = runBlocking {
+        var raw = "{}"
+        val store = AgentChatDefaultsStore("ssh.box", { raw }, { _, next -> raw = next; true }, Dispatchers.Unconfined)
+        val route = AgentModelRoute.channel("work")
+        val pair = AgentOption("gemini-neon", "Orchestrator (Neon)")
+        val id = "acp:agy"
+        assertTrue(store.learn(id, AgentSessionCapabilities(models = listOf(pair)), route))
+        assertTrue(store.savePick(id, model = pair.id, route = route))
+        val snapshot = store.newChat(id)
+        assertTrue(store.learn(id, AgentSessionCapabilities(models = listOf(pair.copy(label = "Generic"))), route))
+        assertEquals(pair, snapshot.picks(route).models.single())
+        assertTrue(snapshot.picks(AgentModelRoute.Official).models.isEmpty())
+        assertTrue(snapshot.picks(AgentModelRoute.Unknown).models.isEmpty())
+        assertTrue(isAgyOrchestrator(pair.id, pair.label))
+        val ordinary = AgyModelEntry("gemini-neon-orchestrator2", "Neon")
+        assertEquals(ordinary.id, agyOrchestratorChoices(AgyModelCatalog(listOf(ordinary)), "planner").single().id)
+    }
+
     @Test fun orchestratorClearsStandaloneEffortOnlyOnSelectedRoute(): Unit = runBlocking {
         var saved = """{"model":"official","effort":"low"}"""
         val store = AgentChatDefaultsStore("ssh.box", { saved }, { _, next -> saved = next; true }, Dispatchers.Unconfined)

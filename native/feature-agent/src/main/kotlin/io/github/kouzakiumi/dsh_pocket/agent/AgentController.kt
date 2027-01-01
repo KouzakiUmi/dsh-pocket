@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.chat.modelRoute
+import io.github.kouzakiumi.dsh_pocket.chat.isAgyOrchestrator
 import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaults
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatDisconnected
@@ -2379,14 +2380,35 @@ class AgentController(
                 }
             }
         }
+        val agy = created.backendId == "acp:agy"
+        fun knownPair(id: String, caps: AgentSessionCapabilities): Boolean {
+            if (!agy) return false
+            return isAgyOrchestrator(id, "") ||
+                caps.models.any { it.id == id && isAgyOrchestrator(id, it.label) } ||
+                saved.models.any { it.id == id && isAgyOrchestrator(id, it.label) }
+        }
+        // ACP may publish a generic label for an ID named only in the AGY catalog.
+        suspend fun catalogPair(id: String, setting: AgentSetting): Boolean? {
+            if (!stillOwns()) return null
+            val catalog = try {
+                operations.agyModels()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                failed(error, setting)
+                return null
+            }
+            if (!stillOwns()) return null
+            return catalog.models.any { it.id == id && isAgyOrchestrator(id, it.label) }
+        }
         val model = saved.model
+        var paired = false
         if (model != null && stillOwns()) {
             val verify = created.backendId == "codex" || created.backendId.startsWith("acp:")
             var caps = mutable.value.chat!!.capabilities
             // AGY exposes paired Orchestrator IDs outside the session model list.
             // The host must still accept the switch and confirm the exact ID.
-            val paired = created.backendId == "acp:agy" &&
-                Regex("""(?:^|[-_.])orchestrator(?:$|[-_.])""", RegexOption.IGNORE_CASE).containsMatchIn(model)
+            paired = knownPair(model, caps)
             // Some ACP hosts publish their catalog just after the first attachment.
             // Re-read once, only when the explicitly saved pick is missing.
             if (verify && !paired && caps.model != model && caps.models.none { it.id == model }) {
@@ -2397,6 +2419,13 @@ class AgentController(
                 } catch (error: Exception) {
                     failed(error, AgentSetting.MODEL)
                     return
+                }
+                paired = knownPair(model, caps)
+                if (agy && !paired && caps.model != model && caps.models.none { it.id == model } &&
+                    pushedConfig(caps.copy(model = model, modelProvider = null)).model == model
+                ) {
+                    paired = catalogPair(model, AgentSetting.MODEL) ?: return
+                    caps = mutable.value.chat!!.capabilities
                 }
             }
             if (caps.model != model) {
@@ -2433,11 +2462,21 @@ class AgentController(
         }
         // Older preferences could contain a standalone effort for Orchestrator.
         // AGY assigns efforts per role and rejects /effort on this model.
-        if (created.backendId == "acp:agy" && mutable.value.chat?.capabilities?.model?.contains("orchestrator", true) == true) return
+        if (paired) return
         val effort = saved.effort
         if (effort != null && stillOwns()) {
-            val shown = mutable.value.chat!!
-            if (model != null && shown.capabilities.model != model) return
+            var shown = mutable.value.chat!!
+            val active = shown.capabilities.model
+            if (model != null && active != model) return
+            if (agy && active != null && shown.capabilities.effort != effort) {
+                // A live effort selection wins even if it arrives during the catalog read.
+                fun superseded(caps: AgentSessionCapabilities) =
+                    caps.model != active || knownPair(active, caps) || pushedConfig(caps.copy(effort = effort)).effort != effort
+                if (superseded(shown.capabilities)) return
+                if (catalogPair(active, AgentSetting.EFFORT) != false) return
+                shown = mutable.value.chat!!
+                if (superseded(shown.capabilities)) return
+            }
             if (shown.capabilities.effort != effort) {
                 if (shown.capabilities.efforts.none { it.id == effort }) {
                     notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.EFFORT))

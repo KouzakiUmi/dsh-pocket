@@ -145,8 +145,7 @@ fun agyOrchestratorChoices(catalog: AgyModelCatalog?, role: String, currentValue
     // A catalog without any eligible models for this role is not permission to
     // use every model. In particular, an executor cannot become the planner.
     val source = catalog?.models.orEmpty().filter {
-        families.containsMatchIn(it.id) && !it.id.contains("orchestrator", ignoreCase = true) &&
-            !AGY_ORCHESTRATOR.containsMatchIn(it.label)
+        families.containsMatchIn(it.id) && !isAgyOrchestrator(it.id, it.label)
     }
     val options = mutableListOf<AgentOption>()
     val seen = mutableSetOf<String>()
@@ -210,7 +209,10 @@ class AgentChatDefaultsStore(
 
         fun picks(route: AgentModelRoute): AgentChatDefaults {
             val data = runCatching { record.modelsOn(route) }.getOrNull()
-            return AgentChatDefaults(mode = mode, model = data?.cleanString("model"), effort = data?.cleanString("effort"))
+            return AgentChatDefaults(
+                mode = mode, model = data?.cleanString("model"), effort = data?.cleanString("effort"),
+                models = decodeOptions(data?.get("models")),
+            )
         }
     }
 
