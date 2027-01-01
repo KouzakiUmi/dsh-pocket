@@ -106,6 +106,70 @@ class AgentSettingsTest {
     }
 
     @Test
+    fun agyWithoutCredentialsKeepsLoginHintAndSkipsHostSettings() {
+        host.backend = "acp:agy"
+        host.missing = true
+        rule.setContent {
+            DshTheme(darkTheme = false) { AgentSettings(host, strings, onBack = {}, initialBackend = host.backend) }
+        }
+        awaitRow("agent-pair-default", strings.agentSignInMissing)
+        rule.onNodeWithTag("agent-pair-default").assertIsNotEnabled()
+        rule.onNodeWithTag("agy-orchestrator-planner").assertDoesNotExist()
+        assertTrue(host.ops("agy-models").isEmpty() && host.ops("agy-settings").isEmpty())
+    }
+
+    @Test
+    fun agyChannelOffersCatalogPairWithoutOAuthAndClearsEffort() {
+        host.backend = "acp:agy"
+        host.missing = true
+        host.assigned = true
+        host.official = "missing"
+        val prefs = FlutterSharedPrefsStore(InstrumentationRegistry.getInstrumentation().targetContext, "test_agy_route")
+        val key = "agent_defaults.ssh.fixture.acp:agy"
+        val availability = AgentAvailability(prefs, "ssh", "fixture")
+        assertTrue(prefs.putString(key, """{"modelChannelDefaults":{"work":{"effort":"high",
+            "models":[{"id":"learned","label":"ACP model"}]}}}"""))
+        try {
+            rule.setContent {
+                DshTheme(darkTheme = false) {
+                    AgentSettings(host, strings, onBack = {}, availability = availability,
+                        initialBackend = host.backend, onChannels = {})
+                }
+            }
+            awaitRow("agy-orchestrator-planner", "Gemini Neon (High)")
+            await("agent-pair-default")
+            val pair = rule.onNodeWithTag("agent-pair-default")
+            rule.waitUntil(5_000) { runCatching { pair.assertIsEnabled() }.isSuccess }
+            pair.performClick()
+            rule.onNodeWithText("Orchestrator").performClick()
+            awaitRow("agent-pair-default", "Orchestrator")
+            awaitRow("agent-default-model", "Orchestrator")
+            rule.onNodeWithTag("agent-default-effort").assertDoesNotExist()
+            assertTrue(prefs.string(key).orEmpty().contains("gemini-pro-orchestrator"))
+        } finally {
+            prefs.remove(key)
+        }
+    }
+
+    @Test
+    fun agyCustomExecutorRemainsSelectedAndCanBeReplaced() {
+        host.backend = "acp:agy"
+        host.executor = "Local executor"
+        rule.setContent {
+            DshTheme(darkTheme = false) { AgentSettings(host, strings, onBack = {}, initialBackend = host.backend) }
+        }
+        awaitRow("agy-orchestrator-executor", "Local executor")
+        val row = rule.onNodeWithTag("agy-orchestrator-executor")
+        rule.waitUntil(5_000) { runCatching { row.assertIsEnabled() }.isSuccess }
+        row.performClick()
+        rule.onNode(hasText("Local executor") and isSelected()).assertExists()
+        rule.onNodeWithText("Gemini Helium (Low)").performClick()
+        awaitRow("agy-orchestrator-executor", "Gemini Helium (Low)")
+        assertEquals("gemini-helium-low", host.executor)
+        assertEquals("Gemini Neon (High)", host.planner)
+    }
+
+    @Test
     fun agyRolePickerMapsTheCliLabelAndConfirmsOnlyTheSelectedRole() {
         host.backend = "acp:agy"
         rule.setContent {
@@ -794,6 +858,7 @@ private class FakeAgentCarrier : DshCarrier {
     @Volatile var piTransport: String? = null
     @Volatile var transportGate: CompletableDeferred<Unit>? = null
     @Volatile var planner = "Gemini Neon (High)"
+    @Volatile var executor = ""
     var allowed = true
     @Volatile var managed = false
     @Volatile var canVerifyInstall = false
@@ -833,18 +898,19 @@ private class FakeAgentCarrier : DshCarrier {
                 put("ok", true)
                 putJsonObject("result") {
                     if (op == "channels") {
+                        val target = if (backend == "acp:agy") backend else "claude"
                         putJsonArray("channels") {
                             addJsonObject {
                                 put("id", "work")
                                 put("name", "Work")
                                 put("transport", "gateway")
-                                putJsonArray("fits") { add("claude") }
+                                putJsonArray("fits") { add(target) }
                             }
                             addJsonObject { put("id", "home"); put("name", "Home") }
                         }
                         putJsonArray("targets") {
                             addJsonObject {
-                                put("backend", "claude")
+                                put("backend", target)
                                 put("label", "Claude fixture")
                                 official?.let { put("oauth", it); put("account", "ok") }
                                 if (assigned) put("active", "work")
@@ -868,9 +934,10 @@ private class FakeAgentCarrier : DshCarrier {
                         }
                     } else if (op == "agy-settings") {
                         request["planner"]?.let { planner = it.jsonPrimitive.content }
+                        request["executor"]?.let { executor = it.jsonPrimitive.content }
                         putJsonObject("orchestrator") {
                             put("planner", planner)
-                            put("executor", "")
+                            put("executor", executor)
                         }
                         put("useG1Credits", false)
                     } else if (op == "settings") {
@@ -898,7 +965,7 @@ private class FakeAgentCarrier : DshCarrier {
                                 if (backend == "acp:agy") {
                                     put("label", "Antigravity")
                                     put("version", "1.6.5")
-                                    put("oauth", "ok")
+                                    put("oauth", if (missing) "missing" else "ok")
                                     if (canVerifyInstall && !managed) put("canVerifyInstall", true)
                                 } else put("label", "Claude")
                                 put("installed", installed)

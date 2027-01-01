@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaults
 import io.github.kouzakiumi.dsh_pocket.chat.agyOrchestratorChoices
+import io.github.kouzakiumi.dsh_pocket.chat.isAgyOrchestrator
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
@@ -16,7 +17,6 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgyModelCatalog
 
 private val fusion = Regex("""(?:^|[^a-z0-9])fusion(?:$|[^a-z0-9])""", RegexOption.IGNORE_CASE)
-private val orchestrator = Regex("""(?:^|[^a-z0-9])orchestrator(?:$|[^a-z0-9])""", RegexOption.IGNORE_CASE)
 private val versionNumber = Regex("""\b[vV]?(\d+)\.(\d+)\.(\d+)\b""")
 
 internal fun AgentBackendInfo.beforeFusion(): Boolean {
@@ -28,30 +28,31 @@ internal fun AgentBackendInfo.beforeFusion(): Boolean {
     return major < 3000 || (major == 3000 && (minor < 10 || minor == 10 && patch < 20))
 }
 
-internal fun AgentOption.isPair(backend: String): Boolean {
-    val family = when (backend) {
-        "acp:devin" -> fusion
-        "acp:agy" -> orchestrator
-        else -> return false
-    }
-    return family.containsMatchIn(id) || family.containsMatchIn(label)
+internal fun AgentOption.isPair(backend: String): Boolean = when (backend) {
+    "acp:devin" -> fusion.containsMatchIn(id) || fusion.containsMatchIn(label)
+    "acp:agy" -> isAgyOrchestrator(id, label)
+    else -> false
 }
 
 internal fun AgyModelCatalog?.offersOrchestrator() =
-    this?.models?.any { orchestrator.containsMatchIn(it.id) || orchestrator.containsMatchIn(it.label) } == true
+    this?.models?.any { isAgyOrchestrator(it.id, it.label) } == true
 
 /** A Fusion pair is an opaque model offered by ACP. Do not build IDs from
  * independent lead/sidekick models, nor assume a catalog grants plan access. */
 internal fun modelPreferences(
     backend: AgentBackendInfo, defaults: AgentChatDefaults, catalog: AgyModelCatalog?,
+    signInMissing: Boolean = backend.signInMissing, allowOrdinaryCatalogModels: Boolean = true,
 ): List<AgentOption> {
     val agy = backend.id == "acp:agy"
-    val offered = defaults.models.ifEmpty {
-        if (agy) catalog?.models.orEmpty().map { AgentOption(it.id, it.label) } else emptyList()
-    }
-    val canPair = !backend.signInMissing && !backend.beforeFusion() && (!agy || catalog.offersOrchestrator())
-    return offered.filter { option ->
-        !option.isPair(backend.id) || canPair && defaults.models.isNotEmpty()
+    val directory = if (agy) catalog?.models.orEmpty().map { AgentOption(it.id, it.label) } else emptyList()
+    val pairs = directory.filter { it.isPair(backend.id) }.associateBy { it.id }
+    val canPair = !signInMissing && !backend.beforeFusion() && (!agy || pairs.isNotEmpty())
+    // Only official routes use ordinary catalog models. A pair can be advertised
+    // by label alone, even when ACP lists the same ID under a generic name.
+    val offered = if (defaults.models.isEmpty() && allowOrdinaryCatalogModels) directory else defaults.models + pairs.values
+    return offered.mapNotNull { option ->
+        val pair = if (option.isPair(backend.id)) option else pairs[option.id]
+        if (pair == null) option else pair.takeIf { canPair }
     }.distinctBy { it.id }
 }
 
@@ -105,7 +106,7 @@ private fun oldAgyHost(s: L10n) = when (s.locale) {
 @Composable
 internal fun AgentPairingSettings(
     s: L10n, backend: AgentBackendInfo, state: AgentSettingsState,
-    pairs: List<AgentOption>, selected: String?, enabled: Boolean, canSaveDefault: Boolean,
+    pairs: List<AgentOption>, selected: String?, enabled: Boolean, canSaveDefault: Boolean, signInMissing: Boolean,
     onDefault: () -> Unit, onRole: (String) -> Unit, onCredits: (Boolean) -> Unit, onReload: () -> Unit,
 ) {
     val agy = backend.id == "acp:agy"
@@ -115,18 +116,18 @@ internal fun AgentPairingSettings(
     val title = if (agy) s.agentAgyOrchestratorGroup else "Devin Fusion"
     DshSettingsSection(title = title, footer = pairingHint(s, agy)) {
         val old = backend.beforeFusion()
-        val signIn = backend.signInMissing
-        val choose = canSaveDefault && pairs.isNotEmpty() && !old && !signIn
+        val choose = canSaveDefault && pairs.isNotEmpty() && !old && !signInMissing
         val reason = when {
             old -> "${backend.version}  →  3000.10.20+"
-            signIn -> s.agentSignInMissing
+            signInMissing -> s.agentSignInMissing
             pairs.isEmpty() -> noPairHint(s)
+            agy -> null
             else -> acpHint(s)
         }
         DshSettingsRow(s.agentSettingsDefaults, Modifier.testTag("agent-pair-default"),
             subtitle = reason, value = if (choose) pairs.find { it.id == selected }?.label ?: s.commonDefault else null,
             enabled = enabled && choose, onClick = if (choose) onDefault else null)
-        if (agy && !signIn) {
+        if (agy && !signInMissing) {
             val config = state.agySettings
             val catalog = state.agyCatalog
             if (state.agySettingsLoading || state.agyCatalogLoading || state.agySettingsSaving) {
@@ -142,8 +143,9 @@ internal fun AgentPairingSettings(
                 for (role in listOf("planner", "executor")) {
                     val planner = role == "planner"
                     val current = if (planner) config.planner else config.executor
-                    val options = agyOrchestratorChoices(catalog, role)
-                    val selectable = catalog.offersOrchestrator() && (options.isNotEmpty() || current.isNotBlank())
+                    val options = agyOrchestratorChoices(catalog, role, current)
+                    val selectable = !state.agyCatalogFailed && !state.agyCatalogLoading &&
+                        catalog.offersOrchestrator() && options.isNotEmpty()
                     val label = agyRoleSelection(options, current)?.label ?: current.ifBlank {
                         if (selectable) s.commonDefault else "—"
                     }

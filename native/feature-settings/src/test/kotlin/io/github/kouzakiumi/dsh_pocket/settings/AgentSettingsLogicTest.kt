@@ -646,6 +646,15 @@ class AgentSettingsLogicTest {
         assertEquals(true, controller.state.value.agySettings?.useG1Credits)
         assertNull(controller.state.value.notice)
         assertTrue(host.calls.last { it.first == "agy-settings" }.second.isEmpty())
+        controller.saveAgySettings(executor = "Gemini Helium (Medium)")
+        assertEquals("Gemini Helium (Medium)", controller.state.value.agySettings?.executor)
+        assertNull(controller.state.value.notice)
+        controller.saveAgySettings(executor = "")
+        assertEquals("", controller.state.value.agySettings?.executor)
+        assertEquals("gemini-4-neon-high", controller.state.value.agySettings?.planner)
+        assertEquals(true, controller.state.value.agySettings?.useG1Credits)
+        assertNull(controller.state.value.notice)
+        assertTrue(host.calls.last { it.first == "agy-settings" }.second.isEmpty())
         host.ignoreWrites = true
         controller.saveAgySettings(planner = "gemini-4-neon-low")
         assertEquals("gemini-4-neon-high", controller.state.value.agySettings?.planner)
@@ -708,7 +717,7 @@ class AgentSettingsLogicTest {
         assertTrue(controller.needsAgyLoad(4))
     }
 
-    @Test fun pairingUsesOnlyActualAcpIdsAndDoesNotOfferOldOrMissingAccountFusion() {
+    @Test fun fusionUsesOnlyActualAcpIdsAndRequiresSupportedVersionAndAccount() {
         val devin = AgentBackendInfo("acp:devin", "Devin", true, true, version = "devin 3000.10.20")
         val ordinary = AgentOption("diffusion", "Diffusion")
         val pair = AgentOption("opaque-choice", "Fusion · Lead + Sidekick")
@@ -717,13 +726,35 @@ class AgentSettingsLogicTest {
         for (unavailable in listOf(devin.copy(version = "3000.10.19"), devin.copy(auth = "missing"))) {
             assertEquals(listOf(ordinary), modelPreferences(unavailable, defaults, null))
         }
-        val agy = devin.copy(id = "acp:agy")
-        val catalog = AgyModelCatalog(listOf(AgyModelEntry("gemini-pro-orchestrator", "Orchestrator")))
-        assertTrue(modelPreferences(agy, AgentChatDefaults(), catalog).isEmpty())
+    }
+
+    @Test fun agyAddsOnlyCatalogPairsToLearnedModelsAndChecksAccess() {
+        val agy = AgentBackendInfo("acp:agy", "AGY", true, true, oauth = "ok")
+        val ordinary = AgentOption("learned", "ACP model")
+        val fallback = AgentOption("gemini-4-neon", "Gemini Neon")
         val orch = AgentOption("gemini-pro-orchestrator", "Orchestrator")
+        val catalog = AgyModelCatalog(listOf(
+            AgyModelEntry(fallback.id, fallback.label),
+            AgyModelEntry(orch.id, orch.label),
+            AgyModelEntry(orch.id, orch.label),
+        ))
+        assertEquals(listOf(fallback, orch), modelPreferences(agy, AgentChatDefaults(), catalog))
+        assertEquals(listOf(orch), modelPreferences(agy, AgentChatDefaults(), catalog, allowOrdinaryCatalogModels = false))
+        assertEquals(listOf(ordinary, orch), modelPreferences(agy, AgentChatDefaults(models = listOf(ordinary)), catalog))
         val learned = AgentChatDefaults(models = listOf(orch))
         assertEquals(listOf(orch), modelPreferences(agy, learned, catalog))
         assertTrue(modelPreferences(agy, learned, AgyModelCatalog()).isEmpty())
+        assertTrue(modelPreferences(agy, learned, null).isEmpty())
+        val missing = agy.copy(oauth = "missing")
+        assertEquals(listOf(fallback), modelPreferences(missing, AgentChatDefaults(), catalog))
+        assertTrue(modelPreferences(missing, learned, catalog).isEmpty())
+        val assigned = missing.copy(activeChannel = buildJsonObject { put("id", "work") })
+        assertEquals(listOf(orch), modelPreferences(assigned, learned, catalog))
+        val named = AgyModelCatalog(listOf(AgyModelEntry("opaque", "Orchestrator (Neon)")))
+        assertTrue(named.offersOrchestrator())
+        val opaque = AgentChatDefaults(models = listOf(AgentOption("opaque", "Generic")))
+        assertEquals(AgentOption("opaque", "Orchestrator (Neon)"), modelPreferences(agy, opaque, named).single())
+        assertTrue(modelPreferences(missing, opaque, named).isEmpty())
         val planner = AgentOption("gemini-4-neon-high", "Gemini Neon (High)")
         assertEquals(planner, agyRoleSelection(listOf(planner), "Gemini Neon (High)"))
         assertEquals(planner, agyRoleSelection(listOf(planner), "GEMINI-4-NEON-HIGH"))
