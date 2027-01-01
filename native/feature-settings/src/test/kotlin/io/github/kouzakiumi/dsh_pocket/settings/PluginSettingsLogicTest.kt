@@ -810,4 +810,61 @@ class PluginSettingsLogicTest {
         assertEquals(officialEntry, ui.resolveDetail("@dsh-go/alpha", MarketSource.Pro))
         assertNull(ui.resolveDetail("@missing/none", MarketSource.Official))
     }
+
+    @Test
+    fun installedPluginCountDeduplicatesBundleOwnedEntriesAndResolvesIncludeConfigSummaries() {
+        val thirdParty = PluginBundle(
+            name = "my-plugin",
+            installed = true,
+            rows = listOf(PluginBundleRow("include:my-row", "my-module", entryId = "opaque-1")),
+        )
+        val official = PluginBundle(
+            name = "@deepseek-ai/dsh-base",
+            official = true,
+            installed = true,
+            rows = listOf(PluginBundleRow("include:base-row", "base-mod", entryId = "base-entry")),
+        )
+        val broken = PluginBundle(
+            name = "broken-third-party",
+            enabled = true,
+            error = PluginManagerError("boom"),
+        )
+        val hiddenUploader = PluginBundle(
+            name = "@deepseek-ai/dsh-session-log-deepseek",
+            official = true,
+            installed = true,
+            rows = listOf(PluginBundleRow("include:log-row", "session-log", entryId = "log-entry")),
+        )
+        val onDemand = PluginBundle(
+            name = "opt-in",
+            official = true,
+            availability = "missing",
+            installTargetSpec = "opt-in@1.0.0",
+        )
+        val optionalUninstalled = PluginBundle(
+            name = "optional-pkg",
+            official = true,
+            optional = true,
+            installed = false,
+        )
+        val bundles = listOf(thirdParty, official, broken, hiddenUploader, onDemand, optionalUninstalled)
+        assertEquals(3, bundles.installedPluginCount())
+
+        val state = PluginSettingsState(
+            bundles = bundles,
+            plugins = listOf(
+                PluginEntry("opaque-1", "my-module"),
+                PluginEntry("include:base-row", "base-mod"),
+                PluginEntry("log-row", "session-log"),
+                PluginEntry("standalone", "extra-mod"),
+            ),
+            configSummaries = mapOf(
+                "my-row" to PluginConfigEntrySummary("my-row", "my-plugin", configurable = true),
+                "log-row" to PluginConfigEntrySummary("log-row", "@deepseek-ai/dsh-session-log-deepseek", configurable = true),
+            ),
+        )
+        assertEquals(listOf("standalone"), state.filteredPlugins("en").map { it.entryId })
+        assertEquals("my-row", state.configSummaryFor(thirdParty.rows.single())?.entryId)
+        assertNull(state.configSummaryFor(hiddenUploader.rows.single()))
+    }
 }

@@ -284,8 +284,7 @@ internal fun SettingsHome(
                 }
             }
             model.localGit?.let { git -> item(key = "git-tools") { git.Banner(strings) } }
-            if (failed) item { Text(strings.commonSaveFailedRetry, Modifier.padding(horizontal = 16.dp),
-                color = MaterialTheme.colorScheme.error) }
+            if (failed) item { ShellSaveErrorBanner(strings, saving, model::retrySave) }
             for (group in SettingsGroup.entries) {
                 val links = availability.visibleLinks(group)
                 if (links.isEmpty()) continue
@@ -393,8 +392,7 @@ internal fun SettingsAppearance(
         onNavigateBack = back, backContentDescription = strings.commonBack,
     ) {
         if (failed) item(key = "save-failed") {
-            Text(strings.commonSaveFailedRetry, Modifier.padding(horizontal = 16.dp),
-                color = MaterialTheme.colorScheme.error)
+            ShellSaveErrorBanner(strings, saving, model::retrySave)
         }
         item(key = "mode") {
             DshSettingsSection(title = strings.hubThemeLightDark) {

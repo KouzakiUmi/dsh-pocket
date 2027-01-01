@@ -19,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeStatus
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -175,6 +176,31 @@ internal fun DeviceSettingsLinks(strings: L10n, device: DeviceSettingsHost?, sim
 }
 
 @Composable
+internal fun ShellSaveErrorBanner(
+    strings: L10n,
+    saving: Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            .testTag("shell-save-error"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            strings.commonSaveFailedRetry,
+            modifier = Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.error,
+        )
+        TextButton(
+            onClick = onRetry,
+            enabled = !saving,
+            modifier = Modifier.testTag("shell-save-retry"),
+        ) { Text(strings.commonRetry) }
+    }
+}
+
+@Composable
 internal fun DeviceSettingsPage(
     page: ShellPage, strings: L10n, model: ShellModel, options: ShellOptions, hasEngine: Boolean,
     navigate: (ShellPage) -> Unit, back: () -> Unit,
@@ -237,9 +263,9 @@ internal fun DeviceSettingsPage(
         title = license ?: page.title(strings), onNavigateBack = ::leave, backContentDescription = strings.commonBack,
         modifier = Modifier.testTag("page-${page.name}"),
     ) {
-        if (failed || problem) item {
-            Text(if (failed) strings.commonSaveFailedRetry else strings.accessOpenFailed, Modifier.padding(16.dp),
-                color = MaterialTheme.colorScheme.error)
+        if (failed) item { ShellSaveErrorBanner(strings, saving, model::retrySave) }
+        if (problem) item {
+            Text(strings.accessOpenFailed, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         }
         when (page) {
             ShellPage.Interface -> item {
@@ -617,23 +643,45 @@ internal fun appInfo(context: Context) =
 @Composable
 private fun Licenses(selected: String?, strings: L10n, select: (String) -> Unit) {
     val assets = LocalContext.current.assets
-    val lines by produceState<List<String>?>(null, selected) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                if (selected == null) {
-                    listOf("", "jsch/").flatMap { dir ->
-                        assets.list(("licenses/" + dir).trimEnd('/')).orEmpty()
-                            .filter { it.endsWith(".md") || it.endsWith(".txt") || it.startsWith("LICENSE") }
-                            .map { dir + it }
-                    }
-                } else assets.open("licenses/$selected").bufferedReader().use { it.readText().chunked(4000) }
-            }.getOrDefault(emptyList())
+    LicensesContent(selected, strings, load = { target ->
+        withContext(Dispatchers.IO) {
+            if (target == null) {
+                listOf("", "jsch/").flatMap { dir ->
+                    assets.list(("licenses/" + dir).trimEnd('/')).orEmpty()
+                        .filter { it.endsWith(".md") || it.endsWith(".txt") || it.startsWith("LICENSE") }
+                        .map { dir + it }
+                }
+            } else assets.open("licenses/$target").bufferedReader().use { it.readText().chunked(4000) }
+        }
+    }, select = select)
+}
+
+@Composable
+internal fun LicensesContent(
+    selected: String?, strings: L10n, load: suspend (String?) -> List<String>, select: (String) -> Unit,
+) {
+    var attempt by remember(selected) { mutableIntStateOf(0) }
+    val lines by produceState<List<String>?>(null, selected, attempt) {
+        value = null
+        value = try {
+            load(selected)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            emptyList()
         }
     }
     val data = lines
     when {
         data == null -> LinearProgressIndicator()
-        data.isEmpty() -> Text(strings.commonFailed, Modifier.padding(16.dp))
+        data.isEmpty() -> DshSettingsSection {
+            DshSettingsRow(
+                strings.commonRetry,
+                Modifier.testTag("licenses-retry"),
+                subtitle = strings.commonFailedTryAgain,
+                onClick = { attempt++ },
+            )
+        }
         selected == null -> DshSettingsSection { data.forEach { name -> DshSettingsRow(name, onClick = { select(name) }) } }
         else -> SelectionContainer {
             androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(16.dp)) {

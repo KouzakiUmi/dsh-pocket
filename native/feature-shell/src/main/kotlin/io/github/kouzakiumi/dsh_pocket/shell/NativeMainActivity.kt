@@ -121,6 +121,13 @@ private fun Mode.label(strings: L10n) = when (this) {
     Mode.DARK -> strings.commonDark
 }
 
+internal class ShellSaveRetry {
+    @Volatile private var pending: Pair<Boolean, () -> Boolean>? = null
+    fun clear() { pending = null }
+    fun record(publishColor: Boolean, write: () -> Boolean) { pending = publishColor to write }
+    fun take(): Pair<Boolean, () -> Boolean>? = pending
+}
+
 // A preview may survive recreation, but must never overwrite Pocket's settings.
 internal class ShellModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
     val inbox = ShellInbox()
@@ -162,6 +169,7 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
 
     private val writing = MutableStateFlow(false)
     private val failed = MutableStateFlow(false)
+    private val lastWrite = ShellSaveRetry()
     val saving = writing.asStateFlow()
     val saveFailed = failed.asStateFlow()
 
@@ -184,6 +192,7 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
     /** Keep the appearance snapshot, preference and installed files in the same transaction. */
     suspend fun editThemes(edit: LocalThemeLibrary.(active: String?, choose: (String?) -> Boolean) -> Unit) {
         check(getApplication<Application>() is StandaloneChatHost && writing.compareAndSet(false, true))
+        lastWrite.clear()
         failed.value = false
         try {
             kotlinx.coroutines.withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
@@ -208,14 +217,21 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
 
     fun change(write: ShellPreferences.() -> Boolean) = persist { choices.write() }
 
+    fun retrySave() {
+        val action = lastWrite.take() ?: return
+        persist(publishColor = action.first, write = action.second)
+    }
+
     private fun persist(publishColor: Boolean = false, write: () -> Boolean) {
         if (getApplication<Application>() !is StandaloneChatHost || !writing.compareAndSet(false, true)) return
+        lastWrite.clear()
         failed.value = false
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 check(write())
                 load.value = Result.success(snapshot(publishColor))
             } catch (_: Exception) {
+                lastWrite.record(publishColor, write)
                 failed.value = true
             } finally {
                 writing.value = false
@@ -673,8 +689,9 @@ private fun NativeShell(window: android.view.Window, engine: EngineSettingsHost?
                                         modifier = Modifier.testTag("save-theme-mode"),
                                         onClick = { model.applyMode(mode) })
                                 }
+                                val appearanceSaving by model.saving.collectAsStateWithLifecycle()
                                 if (model.saveFailed.collectAsStateWithLifecycle().value) {
-                                    androidx.compose.material3.Text(strings.commonSaveFailedRetry)
+                                    ShellSaveErrorBanner(strings, appearanceSaving, model::retrySave)
                                 }
                             }
                         }

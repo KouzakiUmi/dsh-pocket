@@ -1358,4 +1358,18 @@ class ChatHostModelTest {
         assertTrue(visit.index(withJobs) > visit.index(withoutJobs))
         assertEquals(DetailTab.Plugins, withJobs[visit.index(withJobs)])
     }
+
+    @Test fun shellSaveRetryRetainsLastFailedWriteAndClearsOnNextAttempt() {
+        val retry = ShellSaveRetry()
+        assertNull(retry.take())
+        var ran = 0
+        val write = { ran++; true }
+        retry.record(publishColor = true, write = write)
+        val pending = checkNotNull(retry.take())
+        assertTrue(pending.first)
+        assertTrue(pending.second())
+        assertEquals(1, ran)
+        retry.clear()
+        assertNull(retry.take())
+    }
 }

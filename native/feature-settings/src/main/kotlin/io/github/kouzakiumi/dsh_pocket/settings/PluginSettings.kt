@@ -622,8 +622,8 @@ internal fun PluginSettingsContent(
                     }
                     if (bundle.rows.isNotEmpty()) {
                         pluginGroup("detail-rows", strings.pluginsTitle, bundle.rows, { it.rowId }) { row ->
-                            val entryId = row.entryId
-                            val cfg = entryId?.takeUnless(state::uploadEntry)?.let { state.configSummaries[it] }
+                            val cfg = state.configSummaryFor(row)
+                            val targetId = cfg?.entryId ?: row.entryId
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -647,10 +647,10 @@ internal fun PluginSettingsContent(
                                         )
                                     }
                                 }
-                                if (entryId != null && state.capabilities.canConfigure && cfg?.configurable == true) {
+                                if (targetId != null && state.capabilities.canConfigure && cfg?.configurable == true) {
                                     TextButton(
-                                        onClick = { onOpenConfig(entryId) },
-                                        modifier = Modifier.testTag(PluginSettingsTags.configureButton(entryId)),
+                                        onClick = { onOpenConfig(targetId) },
+                                        modifier = Modifier.testTag(PluginSettingsTags.configureButton(targetId)),
                                     ) {
                                         Text(strings.pluginsDetailsTitle)
                                     }

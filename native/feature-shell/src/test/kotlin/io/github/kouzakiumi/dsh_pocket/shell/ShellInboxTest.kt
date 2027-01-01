@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShare
 import io.github.kouzakiumi.dsh_pocket.settings.CommunityMarketEntry
 import org.junit.Assert.*
 import org.junit.Test
@@ -221,5 +222,15 @@ class ShellInboxTest {
         assertTrue(inbox.finish(first))
         assertFalse(inbox.awaitingSelection)
         assertNotNull(inbox.offer(ShellEntry.Compose()))
+    }
+
+    @Test fun shareReadExceptionsSurfaceAnUnreadableComposeNoticeInsteadOfDroppingSilently() {
+        val failedSend = resolveIncomingShare(view = false, shareMime = false, result = null, readFailed = true)
+        assertTrue(failedSend is ShellEntry.Compose)
+        assertEquals(1, (failedSend as ShellEntry.Compose).share?.skipped)
+
+        assertSame(ShellEntry.Invalid, resolveIncomingShare(view = true, shareMime = false, result = null, readFailed = true))
+        assertSame(ShellEntry.Invalid, resolveIncomingShare(view = false, shareMime = true, result = null, readFailed = false))
+        assertNull(resolveIncomingShare(view = false, shareMime = false, result = null, readFailed = false))
     }
 }

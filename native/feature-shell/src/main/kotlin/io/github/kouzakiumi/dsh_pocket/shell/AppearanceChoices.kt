@@ -153,7 +153,7 @@ internal fun AppearanceChoices(
         }
     }
     ThemePacksSection(model, pack, strings, saving)
-    if (failed) Text(strings.commonSaveFailedRetry)
+    if (failed) ShellSaveErrorBanner(strings, saving, model::retrySave)
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)

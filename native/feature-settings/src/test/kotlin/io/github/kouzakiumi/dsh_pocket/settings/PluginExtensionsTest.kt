@@ -420,4 +420,23 @@ class PluginExtensionsTest {
         assertEquals("https://example.com/", json("""{"link":"https://example.com/"}""").asPluginEffect(true)?.text)
         assertNull(json("""{"type":"send","text":"immediate"}""").asPluginEffect(true))
     }
+
+    @Test fun worktreeBranchPageReportsEmptyStateAndTruncationBeyondLimit() {
+        val empty = worktreeBranchPage(emptyMap())
+        assertTrue(empty.shown.isEmpty())
+        assertEquals(0, empty.total)
+        assertFalse(empty.truncated)
+
+        val few = (1..3).associate { "refs/heads/b$it" to "b$it" }
+        val smallPage = worktreeBranchPage(few)
+        assertEquals(3, smallPage.shown.size)
+        assertEquals(3, smallPage.total)
+        assertFalse(smallPage.truncated)
+
+        val many = (1..75).associate { "refs/heads/b$it" to "b$it" }
+        val capped = worktreeBranchPage(many)
+        assertEquals(60, capped.shown.size)
+        assertEquals(75, capped.total)
+        assertTrue(capped.truncated)
+    }
 }

@@ -166,6 +166,10 @@ internal val PluginBundle.group: BundleGroup get() = when {
     else -> BundleGroup.Hidden
 }
 
+internal fun List<PluginBundle>.installedPluginCount(): Int = count {
+    it.group != BundleGroup.Hidden && (it.installed || (it.error != null && it.enabled && !it.official))
+}
+
 data class PluginBundle(
     val name: String,
     val official: Boolean = false,
@@ -716,7 +720,37 @@ data class PluginSettingsState(
     // Hosts can assign opaque entry ids. Keep the full reports for diagnostics, but never
     // offer a second route to enable an uploader through the loader or a config form.
     private val uploadIds by lazy { uploadEntryIds(bundles, configSummaries.values, plugins) }
+    private val ownedEntryIds by lazy {
+        buildSet {
+            for (bundle in bundles) for (row in bundle.rows) {
+                for (raw in listOfNotNull(row.entryId, row.rowId)) {
+                    if (raw.isNotBlank()) {
+                        val bare = raw.removePrefix("include:")
+                        add(raw)
+                        add(bare)
+                        add("include:$bare")
+                    }
+                }
+            }
+        }
+    }
     internal fun uploadEntry(id: String) = dshUploadModule(id) || id in uploadIds
+
+    internal fun configSummaryFor(row: PluginBundleRow): PluginConfigEntrySummary? {
+        val candidates = listOfNotNull(
+            row.entryId?.takeIf { it.isNotBlank() },
+            row.entryId?.takeIf { it.isNotBlank() }?.removePrefix("include:"),
+            row.rowId.takeIf { it.isNotBlank() },
+            row.rowId.takeIf { it.isNotBlank() }?.removePrefix("include:"),
+        ).distinct()
+        for (id in candidates) {
+            if (uploadEntry(id)) return null
+            val summary = configSummaries[id] ?: continue
+            if (uploadEntry(summary.entryId) || summary.packageName?.let(::dshUploadModule) == true) return null
+            return summary
+        }
+        return null
+    }
 
     fun filteredBundles(locale: String): List<PluginBundle> = bundles.filter { bundle ->
         bundle.group != BundleGroup.Hidden && matches(buildList {
@@ -729,13 +763,16 @@ data class PluginSettingsState(
     }.sortedBy { it.group }
 
     fun filteredPlugins(locale: String): List<PluginEntry> = plugins.filter { entry ->
-        !uploadEntry(entry.entryId) && matches(buildList {
-            add(entry.entryId)
-            add(entry.moduleName)
-            add(entry.title(locale))
-            entry.meta?.title?.all?.let(::addAll)
-            entry.meta?.description?.all?.let(::addAll)
-        })
+        !uploadEntry(entry.entryId) &&
+            entry.entryId !in ownedEntryIds &&
+            entry.entryId.removePrefix("include:") !in ownedEntryIds &&
+            matches(buildList {
+                add(entry.entryId)
+                add(entry.moduleName)
+                add(entry.title(locale))
+                entry.meta?.title?.all?.let(::addAll)
+                entry.meta?.description?.all?.let(::addAll)
+            })
     }
 
     /** Optional/official rows do not fill the installed section. Selected broken third-party rows still do. */

@@ -271,12 +271,13 @@ private fun pluginHostCatalog(
                 }
             }
             val installed = if (api.capabilities().canListBundles) readWhenReady(host::live, api::listBundles) else emptyList()
+            val installedCount = installed.installedPluginCount()
             val bundles = installed.filter { it.canOpenInPane() }
             if (bundles.isEmpty()) {
-                publish(PluginHostCatalog(installed = installed.size))
+                publish(PluginHostCatalog(installed = installedCount))
             } else if (!features && scope.local && web != null && target != null) {
                 fun active() = host.live() && revision == pluginSurfaceRevision.longValue
-                val visit = readLocalPluginSetting(api, web, scope.locale, ::active, bundles, installed.size,
+                val visit = readLocalPluginSetting(api, web, scope.locale, ::active, bundles, installedCount,
                     directory?.read(scope, web, features, revision), target) { pluginBrowserResources(context, it) }
                 publish(visit.catalog, visit.firstPage, visit.detailOnly)
             } else {
@@ -296,7 +297,7 @@ private fun pluginHostCatalog(
                                 hiddenConversationPanels(raw, scope.preferenceHost)
                             }
                             readRegisteredPanels(initial = retry == 0, requested = requested, interim = { partial ->
-                                if (reuse) publish(PluginHostCatalog(bundles, partial, installed = installed.size))
+                                if (reuse) publish(PluginHostCatalog(bundles, partial, installed = installedCount))
                             }) {
                                 host.verify()
                                 val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, current = host::live)
@@ -311,7 +312,7 @@ private fun pluginHostCatalog(
                 val previous = value?.catalog?.takeIf { reuse && it.bundles == bundles }
                 publish(PluginHostCatalog(bundles, plugins.getOrDefault(previous?.plugins ?: ConversationPlugins()),
                     configs.getOrDefault(previous?.configs.orEmpty()),
-                    failure, installed.size, webRevision))
+                    failure, installedCount, webRevision))
             }
         } catch (cancel: CancellationException) {
             throw cancel

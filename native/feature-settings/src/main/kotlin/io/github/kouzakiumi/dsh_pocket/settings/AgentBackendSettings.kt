@@ -462,7 +462,16 @@ internal fun AgentBackendSettings(
                         else s.engineGeneralBusySendHint,
                 ) {
                     if (defaultsSaving) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (defaultsFailed || defaults.unreadable) DshSettingsRow(s.commonSaveFailedRetry)
+                    if (defaultsFailed || defaults.unreadable) DshSettingsRow(
+                        s.commonSaveFailedRetry,
+                        Modifier.testTag("agent-defaults-retry"),
+                        value = s.commonRetry,
+                        enabled = !defaultsSaving,
+                        onClick = {
+                            defaultsFailed = false
+                            defaultsRevision++
+                        },
+                    )
                     var first = true
                     if (showModel) {
                         val label = modelOptions.firstOrNull { it.id == defaults.model }?.label ?: defaults.model ?: s.commonDefault

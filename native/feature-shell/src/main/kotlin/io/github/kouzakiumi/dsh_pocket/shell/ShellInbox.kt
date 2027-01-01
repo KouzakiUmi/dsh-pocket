@@ -149,6 +149,24 @@ internal class ShellDelivery(initial: ShellEntry) {
     var failure by mutableStateOf(false)
 }
 
+internal fun resolveIncomingShare(
+    view: Boolean,
+    shareMime: Boolean,
+    result: IncomingShare?,
+    readFailed: Boolean,
+): ShellEntry? {
+    val effective = result ?: if (readFailed && !view && !shareMime) IncomingShare("", emptyList(), skipped = 1) else null
+    val file = effective?.shareCode
+    return when {
+        file != null -> ShellEntry.Share(file = file)
+        view || shareMime -> ShellEntry.Invalid
+        effective == null -> null
+        effective.files.isEmpty() && effective.images.isEmpty() && effective.skipped == 0 &&
+            isShareLink(effective.text) -> ShellEntry.Share(effective.text)
+        else -> ShellEntry.Compose(effective)
+    }
+}
+
 /** Activity ViewModel lifetime only. No Intents, text, URI grants or commands in saved state. */
 internal class ShellInbox {
     private val queue = mutableStateListOf<ShellDelivery>()
@@ -187,23 +205,23 @@ internal class ShellInbox {
                 }
                 val delivery = offer(ShellEntry.Loading) ?: return
                 delivery.reader = scope.launch {
+                    var readFailed = false
                     val result = try {
                         NativeShareIntake.read(app, intent)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
+                        readFailed = true
                         null
                     }
                     if (delivery in queue) {
-                        val file = result?.shareCode
-                        when {
-                            file != null -> delivery.entry = ShellEntry.Share(file = file)
-                            view || intent.type == "application/vnd.dshgo+json" -> delivery.entry = ShellEntry.Invalid
-                            result == null -> queue.remove(delivery)
-                            result.files.isEmpty() && result.images.isEmpty() && result.skipped == 0 &&
-                                isShareLink(result.text) -> delivery.entry = ShellEntry.Share(result.text)
-                            else -> delivery.entry = ShellEntry.Compose(result)
-                        }
+                        val resolved = resolveIncomingShare(
+                            view = view,
+                            shareMime = intent.type == "application/vnd.dshgo+json",
+                            result = result,
+                            readFailed = readFailed,
+                        )
+                        if (resolved == null) queue.remove(delivery) else delivery.entry = resolved
                     }
                 }
             }

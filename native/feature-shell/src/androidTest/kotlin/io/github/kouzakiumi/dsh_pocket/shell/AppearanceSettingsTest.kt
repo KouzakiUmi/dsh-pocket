@@ -157,4 +157,42 @@ class AppearanceSettingsTest {
             }
         }
     }
+
+    @Test fun saveErrorBannerDisablesRetryWhileSavingAndTriggersRetryWhenIdle() {
+        val strings = L10n.forTag("en")
+        val saving = mutableStateOf(true)
+        var retries = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ShellSaveErrorBanner(strings, saving.value, { retries++ })
+            }
+        }
+        compose.onNodeWithText(strings.commonSaveFailedRetry).assertIsDisplayed()
+        compose.onNodeWithTag("shell-save-retry").assertIsNotEnabled()
+        compose.runOnIdle { saving.value = false }
+        compose.onNodeWithTag("shell-save-retry").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(1, retries) }
+    }
+
+    @Test fun licensesContentOffersRetryAfterEmptyLoadAndShowsLoadedItems() {
+        val strings = L10n.forTag("en")
+        var loads = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                LicensesContent(selected = null, strings = strings, load = {
+                    if (++loads == 1) emptyList() else listOf("MIT.txt")
+                }, select = {})
+            }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("licenses-retry").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(strings.commonFailedTryAgain).assertIsDisplayed()
+        compose.onNodeWithTag("licenses-retry").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("MIT.txt").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("licenses-retry").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(2, loads) }
+    }
 }

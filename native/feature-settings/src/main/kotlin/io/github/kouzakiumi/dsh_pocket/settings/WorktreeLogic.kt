@@ -126,3 +126,14 @@ internal fun worktreeArgs(action: WorktreeAction, sessionId: String, base: Strin
             else -> Unit
         }
     }
+
+internal data class WorktreeBranchPage(
+    val shown: List<Pair<String, String>>,
+    val total: Int,
+    val truncated: Boolean,
+)
+
+internal fun worktreeBranchPage(branches: Map<String, String>, limit: Int = 60): WorktreeBranchPage {
+    val shown = branches.entries.take(limit).map { it.key to it.value }
+    return WorktreeBranchPage(shown = shown, total = branches.size, truncated = branches.size > shown.size)
+}

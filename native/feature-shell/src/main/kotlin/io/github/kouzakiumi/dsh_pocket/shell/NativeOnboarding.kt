@@ -408,7 +408,12 @@ internal fun BeforeLocalLogin(
     if (current == null || (failed && current != LaunchPage.Key)) {
         OnboardingScaffold {
             if (failed) {
-                Text(strings.commonFailed, color = MaterialTheme.colorScheme.error)
+                SetupHeader(
+                    0xe085,
+                    if (current == null) strings.commonFailedTryAgain else strings.commonSaveFailedRetry,
+                    if (current == null) strings.engineSettingsReadFailed else strings.shellSaveTryAgain,
+                    warning = true,
+                )
                 SetupButton(strings.commonRetry, "notice-retry", !busy) { advance(current) }
             } else CircularProgressIndicator()
         }

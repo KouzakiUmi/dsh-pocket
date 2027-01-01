@@ -1,5 +1,13 @@
 # Agent 与 Go 插件体验跟踪
 
+## 2027-01-01 · 本地 main 续修 P1-13 / P1-14 / P2-30 与插件 P1（待 CI 验证）
+
+- P1-13：`ShellSaveRetry` / `ShellModel.retrySave()` / `ShellSaveErrorBanner` 接入 6 处设置保存错误提示，`AgentBackendSettings` 默认值读取失败支持点击重试。回归：`ChatHostModelTest`、`AppearanceSettingsTest`。
+- P1-14：`BeforeLocalLogin` 失败补充说明、`ChannelsNotice` 改用 `commonFailedTryAgain`、`LicensesContent` 增加 `licenses-retry`、`ShellInbox.resolveIncomingShare` 将分享读取异常转为可见的 `skipped = 1` 提示。回归：`AppearanceSettingsTest`、`ShellInboxTest`。
+- P2-30：`worktreeBranchPage` 与 `SessionWorktree` 补齐分支搜索空态、超过 60 项的截断提示和忙碌弹窗防误关。回归：`PluginExtensionsTest`。
+- 插件 P1：`List<PluginBundle>.installedPluginCount()` 排除隐藏/未安装按需与可选包；`PluginSettingsState` 按 `bundle.rows`（含 `include:` 前缀）去除重复内部组件，保留独立未归属条目；`configSummaryFor(row)` 支持 `include:rowId` 匹配并继续屏蔽上传组件。回归：`PluginSettingsLogicTest`。
+- 手机只做轻量检查，未运行任何 Gradle/Flutter/Dart 构建或测试，全部**待 CI 验证**。未推送、发布或安装。
+
 ## 2027-01-01 · 2.3.49 全绿发布，Run 53063132297
 
 - [Run 53049929050](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/53049929050) platform 唯一失败 `ChildPromptScreenTest.lostReceipt...` 为 `SlotWriter` AIOOBE。根因是 `ChildPrompt` 的 `flowOn(Dispatchers.Default)` 在默认 Compose 测试调度器下与 Compose 状态并发写、破坏 SlotTable；`d978a3280e`（经 `fe342acc73` 合并）将测试改用 `createComposeRule(effectContext = StandardTestDispatcher())` 并补充 androidTest 依赖 `kotlinx-coroutines-test` 1.10.2。
@@ -71,7 +79,7 @@
 | P0 | Pi 旧会话能发，新会话反复 400。超出输出上限和拒绝 xhigh 在两组隔离模型上都能复现类似错误。手机实际拒绝字段仍未知，已经丢失的配置无法凭空还原。 | 同一账号下对照旧会话、新会话与切换后首发的提供商、完整模型 ID、思考强度、输出上限及输入类型。只记录无敏感内容的参数名。默认模型未确认时先允许改选，保留草稿，避免自动重发。复测重试、停止和删除隔离历史。 |
 | P0 | 接口、账号、渠道或项目切换后，部分旧历史可能可见却打不开。后台会话目录回读的 401 和 403 已修复（`f080975f30` 合并 `task_9340161e9d9d`，待 CI 验证）：仅撤销被拒绝目录权限并保留编辑，不跳登录或误触发新建。 | 按 CLI 复验首次启动、旧会话恢复、工作中打开列表、撤权及重连。保留编辑，移除已失效权限的内容，禁止跳回 DSH、错号发送或无意新建。 |
 | P1 | ACP 图片回放缺失。隔离测试先发图文再发纯图，模型收到两张图，重开后 ACP 只给出第一条文字。Pi 原生 RPC 可读回两张图片和原文。 | 本地实验分支 `ux246/pirpc48` 的 `ef9eb6bb86` 尚未发布。先解决输入钩子期间停止后仍可能启动、扩展换会话、异常退出、超大事件和旧 CLI 兼容，再做显式选择与模型回读。不得静默换协议重发。 |
-| P1 | 插件页把引擎加载的内部组件和插件包混列，能力页数量可能包含未安装项。RC2 样例为 241 个加载项、29 个包，不能直接当成已安装数量。 | 遵循包的可见性和可管理性。保留第三方、可操作的官方项、故障修复及 UR 入口。原始清单移到诊断，核对 `include:rowId` 与配置摘要实际归属。复测冷启动、能力页进入耗时、模型与额度快照。 |
+| P1 | 插件页把引擎加载的内部组件和插件包混列，能力页数量可能包含未安装项。RC2 样例为 241 个加载项、29 个包，不能直接当成已安装数量。 | 本地 `main` 已修（待 CI 验证）：`PluginHostTiles.kt` 改用 `List<PluginBundle>.installedPluginCount()` 统计可见已安装/可修复包；`PluginSettingsLogic.kt` 按 `bundle.rows`（含 `include:`）去重内部组件并补充 `configSummaryFor(row)` 匹配配置摘要，保持上传组件屏蔽。回归见 `PluginSettingsLogicTest`。冷启动、能力页进入耗时与真实 RC2 样例仍待实机/CI 复测。 |
 | P1 | 低余额提醒关闭后的自动余额请求已修复（`f080975f30` 合并 `task_9340161e9d9d`，待 CI 验证），手动查看不受影响。内置 DSH 上报限制与其他网络功能范围不同。 | 待 CI 验证关闭提醒时跳过自动余额请求且保留手动查看。另核查 OCR、扫码所用 ML Kit 的 SDK 使用统计及第三方 CLI 行为，区分本地处理、向模型发送和额外上报。 |
 | P1 | 体验与迁移尚有余项。 | 复验消息上方重复提示在 Agent、断连、蜂群和连发时的表现，核对左滑与子代理排版、模型提供商、壁纸、头像、菜单图标、返回层级、首次插件打开及会话暂存和撤回。见 [30 项审查](ux-review-2026-12-30.md) 和下方既有多账号、额度、AGY、Devin、Freebuff、会话管理与原生迁移清单。 |
 

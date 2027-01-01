@@ -1,5 +1,16 @@
 # DSH Pocket · 当前交接
 
+## 2027-01-01 · P1-13 / P1-14 / P2-30 与插件 P1（本地 main，待 CI 验证）
+
+在 `6647bcf15` 之上继续合入本地 `main`（未推送、未发布、未改版本号）：
+
+- **P1-13 设置保存失败可重试**：`NativeMainActivity.kt` 新增 top-level `ShellSaveRetry`、`ShellModel.retrySave()`；`DeviceSettings.kt` 抽出 `ShellSaveErrorBanner` 并接入 `DeviceSettingsPage`、`SettingsHome.kt`（两处）、`AppearanceChoices.kt`、`OnboardingPages.kt`、`NativeMainActivity.kt`；`AgentBackendSettings.kt` 默认值错误行支持 `agent-defaults-retry` 点击重试。回归：`ChatHostModelTest`、`AppearanceSettingsTest`。
+- **P1-14 首启/许可/分享异常提示**：`NativeOnboarding.kt` 失败页补充 `SetupHeader` 原因与说明，`OnboardingPages.kt` 的 `ChannelsNotice` 改用 `commonFailedTryAgain`；`DeviceSettings.kt` 抽出 `LicensesContent` 并提供 `licenses-retry`（保留 `CancellationException`）；`ShellInbox.kt` 抽出 top-level `resolveIncomingShare`，读取抛异常时不再静默丢弃而是保留 `skipped = 1`。回归：`AppearanceSettingsTest`、`ShellInboxTest`。
+- **P2-30 工作树分支搜索与忙碌防误关**：`WorktreeLogic.kt` 新增 `WorktreeBranchPage` / `worktreeBranchPage`；`SessionWorktree.kt` 补充 `commonNoResults` 空态、60 项截断提示，并在 `WorktreeSheet` 用 `rememberUpdatedState` + `rememberModalBottomSheetState` 阻止忙碌时收起。回归：`PluginExtensionsTest`。
+- **插件 P1 口径、去重与 `include:rowId`**：`PluginSettingsLogic.kt` 新增 `List<PluginBundle>.installedPluginCount()`、`ownedEntryIds` 与 `configSummaryFor(row)`（保持上传组件拦截与未归属独立条目可见）；`PluginHostTiles.kt` 改用 `installedPluginCount()`；`PluginSettings.kt` 详情页行配置改用 `configSummaryFor(row)`。回归：`PluginSettingsLogicTest`。
+
+手机只做轻量检查（`git diff --check`、括号/引号/注释平衡、L10n 键与导入检查、CI 测试类接线检查），未运行任何 Gradle/Flutter/Dart 构建或测试。全部 Kotlin/Android 编译、单测与设备测试均**待 CI 验证**。未推送、发布或安装。
+
 ## 2027-01-01 · 同步 origin/main（58b4a4ade）并完成 P1/P2 交互批次（本地 main，待 CI 验证）
 
 已执行 `git fetch --all --tags && git merge --ff-only origin/main`，本地 `main` 快进至 `58b4a4ade`（包含全绿发布的 `v2.3.49+101010838`）。核对全部 71 个远端分支与本地引用一致，仅单一工作树，保留 `docs/design/` 中 5 份原有未跟踪设计文档未动。随后在本地 `main` 推进 `docs/design/ux-review-2026-12-30.md` 下一批 14 项 P1/P2 修复（未推送、未发布、未改版本号）：

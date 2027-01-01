@@ -98,7 +98,17 @@ private fun WorktreeSheet(client: WorktreeClient, s: L10n, close: () -> Unit) {
         }
     }
     val shown = reading
-    DshBottomSheet(::dismiss, title = shown?.status(s) ?: s.pluginConfigNameWorktree, closeContentDescription = s.commonClose) {
+    val canDismiss by rememberUpdatedState(!busy)
+    val sheet = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden || canDismiss },
+    )
+    DshBottomSheet(
+        onDismissRequest = { if (canDismiss) close() else scope.launch { sheet.show() } },
+        title = shown?.status(s) ?: s.pluginConfigNameWorktree,
+        closeContentDescription = s.commonClose,
+        sheetState = sheet,
+    ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (busy || loading || shown?.inspecting == true || shown?.creating == true) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -178,9 +188,30 @@ private fun WorktreeRequest(
             }
             if (error) TextButton({ attempt++ }, enabled = !busy) { Text(s.commonRetry) }
             else if (branches == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            branches?.entries?.take(60)?.forEach { (ref, label) ->
-                DshSettingsRow(label, subtitle = ref, enabled = !busy,
-                    onClick = { base = ref; picking = false })
+            val currentBranches = branches
+            if (!error && currentBranches != null) {
+                val page = worktreeBranchPage(currentBranches)
+                if (page.shown.isEmpty()) {
+                    Text(
+                        s.commonNoResults,
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("worktree-branches-empty"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    page.shown.forEach { (ref, label) ->
+                        DshSettingsRow(label, subtitle = ref, enabled = !busy,
+                            onClick = { base = ref; picking = false })
+                    }
+                    if (page.truncated) {
+                        Text(
+                            "${page.shown.size} / ${page.total} · ${s.worktreeSearch}",
+                            Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("worktree-branches-truncated"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
     }

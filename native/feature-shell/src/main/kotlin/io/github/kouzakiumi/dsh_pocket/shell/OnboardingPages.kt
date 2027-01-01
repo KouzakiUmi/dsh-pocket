@@ -229,7 +229,7 @@ internal fun ChannelsNotice(s: L10n, enabled: Boolean, next: () -> Unit) {
             }
             Spacer(Modifier.height(16.dp))
         }
-        if (failed) Text(s.commonFailed, color = MaterialTheme.colorScheme.error)
+        if (failed) Text(s.commonFailedTryAgain, color = MaterialTheme.colorScheme.error)
         SetupButton(s.shellOfficialChannelsContinue, "notice-Channels", enabled, next)
     }
 }
@@ -306,7 +306,7 @@ internal fun SetupAppearance(s: L10n, shell: ShellModel, config: ShellConfigurat
                 })
         }
     }
-    if (failed) Text(s.commonSaveFailedRetry, color = MaterialTheme.colorScheme.error)
+    if (failed) ShellSaveErrorBanner(s, saving, shell::retrySave)
     Spacer(Modifier.height(32.dp))
     SetupButton(s.commonContinue, "notice-Appearance", !saving, next)
 }
