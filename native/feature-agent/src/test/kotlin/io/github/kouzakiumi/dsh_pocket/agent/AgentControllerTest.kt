@@ -2613,6 +2613,137 @@ class AgentControllerTest {
         assertEquals(0, ops("effort"))
     }
 
+    @Test fun savedOpaquePairNeedsExactConfirmationAndNeverRestoresStandaloneEffort() {
+        val id = "acp:agy"
+        val saved = """{"model":"opaque","effort":"low","models":[{"id":"opaque","label":"Orchestrator (Neon)"}]}"""
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { saved }, { _, _ -> true }, Dispatchers.Unconfined)
+        replies["model"] = { """{"kind":"switched"}""" }
+        replies["capabilities"] = { """{"models":{"current":"base"}}""" }
+        open("acp:devin")
+        assertEquals(0, ops("model"))
+        open(id)
+        assertEquals(1, ops("model"))
+        assertEquals(AgentNotice.ConfigUnconfirmed(id, AgentSetting.MODEL), controller.state.value.notice)
+        replies["capabilities"] = { """{"models":{"current":"opaque"},"effort":{"levels":[{"id":"low"}]}}""" }
+        controller.startNew(id)
+        assertEquals(2, ops("model"))
+        assertEquals("opaque", chat.capabilities.model)
+        assertNull(controller.state.value.notice)
+        assertEquals(0, ops("agy-models"))
+        assertEquals(0, ops("effort"))
+    }
+
+    @Test fun opaquePairFromCatalogMustMatchTheMissingIdAndSurviveReadbackWithoutLabels() {
+        val id = "acp:agy"
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { """{"model":"opaque","effort":"low"}""" },
+            { _, _ -> true }, Dispatchers.Unconfined)
+        replies["capabilities"] = {
+            if (ops("model") == 0) """{"models":{"current":"base"}}""" else """{"models":{"current":"opaque"}}"""
+        }
+        replies["model"] = { """{"kind":"switched"}""" }
+        replies["agy-models"] = { """{"models":[{"id":"other","label":"Orchestrator"},{"id":"opaque","label":"Neon"}]}""" }
+        open(id)
+        assertEquals(0, ops("model"))
+        assertEquals(AgentNotice.ConfigUnconfirmed(id, AgentSetting.MODEL), controller.state.value.notice)
+        replies["agy-models"] = { """{"models":[{"id":"opaque","label":"Orchestrator (Neon)"}]}""" }
+        controller.startNew(id)
+        assertEquals(2, ops("agy-models"))
+        assertEquals(1, ops("model"))
+        assertEquals("opaque", chat.capabilities.model)
+        assertNull(controller.state.value.notice)
+        assertEquals(0, ops("effort"))
+    }
+
+    @Test fun delayedAgyCatalogCannotOverrideAPushedModel() {
+        val id = "acp:agy"
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { """{"model":"opaque"}""" },
+            { _, _ -> true }, Dispatchers.Unconfined)
+        val catalog = CompletableDeferred<String>()
+        replies["agy-models"] = { catalog.await() }
+        open(id)
+        assertEquals(1, ops("agy-models"))
+        pushes.tryEmit(events("""{"type":"model.changed","model":"live"}""", key = "$id/s1"))
+        catalog.complete("""{"models":[{"id":"opaque","label":"Orchestrator"}]}""")
+        assertEquals("live", chat.capabilities.model)
+        assertEquals(0, ops("model"))
+        assertFalse(chat.configuring)
+    }
+
+    @Test fun delayedAgyCatalogCannotOverwriteALiveEffort() {
+        val id = "acp:agy"
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { """{"effort":"low"}""" },
+            { _, _ -> true }, Dispatchers.Unconfined)
+        val caps = """{"models":{"current":"opaque"},"effort":{"levels":[{"id":"low"},{"id":"high"}]}}"""
+        replies["open"] = { attachment(id).replace("\"capabilities\":{}", "\"capabilities\":$caps") }
+        val catalog = CompletableDeferred<String>()
+        replies["agy-models"] = { catalog.await() }
+        controller.startNew(id)
+        assertTrue(chat.configuring)
+        pushes.tryEmit(events("""{"type":"effort.changed","effort":"high"}""", key = "$id/s1"))
+        catalog.complete("""{"models":[{"id":"opaque","label":"Neon"}]}""")
+        assertEquals("high", chat.capabilities.effort)
+        assertEquals(0, ops("effort"))
+        assertFalse(chat.configuring)
+        assertNull(controller.state.value.notice)
+    }
+
+    @Test fun missingAgyModelCannotSwitchAfterCatalogFailureOrTurnStart() {
+        val id = "acp:agy"
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { """{"model":"opaque","effort":"low"}""" },
+            { _, _ -> true }, Dispatchers.Unconfined)
+        replies["agy-models"] = { error("catalog unavailable") }
+        open(id)
+        assertEquals(AgentNotice.ConfigUnconfirmed(id, AgentSetting.MODEL), controller.state.value.notice)
+        assertFalse(chat.configuring)
+        val catalog = CompletableDeferred<String>()
+        replies["agy-models"] = { catalog.await() }
+        controller.startNew(id)
+        assertTrue(chat.configuring)
+        pushes.tryEmit(events("""{"type":"turn.start"}""", key = "$id/s1"))
+        catalog.complete("""{"models":[{"id":"opaque","label":"Orchestrator"}]}""")
+        assertEquals(2, ops("agy-models"))
+        assertEquals(0, ops("model"))
+        assertEquals(0, ops("effort"))
+        assertFalse(chat.configuring)
+    }
+
+    @Test fun genericLiveLabelNeedsCatalogBeforeApplyingStandaloneEffort() {
+        val id = "acp:agy"
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { """{"model":"opaque","effort":"low"}""" },
+            { _, _ -> true }, Dispatchers.Unconfined)
+        val caps = """{"models":{"current":"opaque","options":[{"id":"opaque","label":"Generic"}]},
+            "effort":{"levels":[{"id":"low"}]}}"""
+        replies["open"] = { attachment(id).replace("\"capabilities\":{}", "\"capabilities\":$caps") }
+        replies["agy-models"] = { error("catalog unavailable") }
+        controller.startNew(id)
+        assertEquals(AgentNotice.ConfigUnconfirmed(id, AgentSetting.EFFORT), controller.state.value.notice)
+        replies["agy-models"] = { """{"models":[{"id":"opaque","label":"Orchestrator (Neon)"}]}""" }
+        controller.startNew(id)
+        assertNull(controller.state.value.notice)
+        assertEquals(2, ops("agy-models"))
+        assertEquals(0, ops("effort"))
+        assertEquals(0, ops("model"))
+    }
+
+    @Test fun effortOnlyPreferenceUsesLivePairLabelAndKeepsOrdinaryEffortChecks() {
+        val id = "acp:agy"
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { """{"effort":"low"}""" },
+            { _, _ -> true }, Dispatchers.Unconfined)
+        val caps = """{"models":{"current":"opaque","options":[{"id":"opaque","label":"Orchestrator (Neon)"}]},
+            "effort":{"levels":[{"id":"low"}]}}"""
+        replies["open"] = { attachment(id).replace("\"capabilities\":{}", "\"capabilities\":$caps") }
+        controller.startNew(id)
+        assertEquals(0, ops("agy-models"))
+        assertEquals(0, ops("effort"))
+        assertNull(controller.state.value.notice)
+        val ordinary = caps.replace("opaque", "orchestrator2").replace("Orchestrator (Neon)", "Neon")
+        replies["open"] = { attachment(id).replace("\"capabilities\":{}", "\"capabilities\":$ordinary") }
+        replies["capabilities"] = { ordinary }
+        controller.startNew(id)
+        assertEquals(1, ops("effort"))
+        assertEquals(AgentNotice.ConfigUnconfirmed(id, AgentSetting.EFFORT), controller.state.value.notice)
+    }
+
     @Test fun agyUsesOnlyRoleEffortsForOrchestratorEvenWithAnOldStandalonePreference() {
         controller.modeDefaults = AgentModeDefaults("ssh.office", { """{"model":"gemini-pro-orchestrator","effort":"low"}""" },
             { _, _ -> true }, Dispatchers.Unconfined)
