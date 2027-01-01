@@ -10,9 +10,78 @@ import { test } from 'node:test';
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAFklEQVR4nGP8z8Dwn4GBgYGJAQrgDAAxOwIE7x6DkQAAAABJRU5ErkJggg==';
 const backendId = 'acp:pi';
 
+function frameWriter(output) {
+  const frames = [];
+  function pump() {
+    while (frames.length) {
+      const chunk = frames[0].next();
+      if (chunk.done) frames.shift();
+      else if (!output.write(chunk.value)) {
+        // write accepted this chunk. Keep the frame at the head until drain.
+        output.once('drain', pump);
+        return;
+      }
+    }
+  }
+  return chunks => {
+    if (frames.push(chunks[Symbol.iterator]()) === 1) pump();
+  };
+}
+
+test('fake Pi keeps responses behind a frame across repeated drains', () => {
+  const output = new EventEmitter();
+  const chunks = [];
+  output.write = chunk => { chunks.push(chunk); return false; };
+  const write = frameWriter(output);
+  write(['{"text":"', 'x', '"}\n']);
+  write(['{"type":"response"}\n']);
+  for (let n = 1; n <= 4; n++) {
+    assert.equal(chunks.length, n);
+    assert.equal(output.listenerCount('drain'), 1);
+    output.emit('drain');
+  }
+  assert.equal(output.listenerCount('drain'), 0);
+  assert.equal(chunks.join(''), '{"text":"x"}\n{"type":"response"}\n');
+});
+
+test('fake Pi queues reentrant writes and resumes FIFO after backpressure', () => {
+  const output = new EventEmitter();
+  const chunks = [];
+  const write = frameWriter(output);
+  output.write = chunk => {
+    chunks.push(chunk);
+    if (chunks.length === 1) write(['{"id":1}\n']);
+    return chunks.length !== 2;
+  };
+  write(['{"text":"', 'x', '"}\n']);
+  write(['{"id":2}\n']);
+  assert.deepEqual(chunks, ['{"text":"', 'x']);
+  output.emit('drain');
+  assert.equal(output.listenerCount('drain'), 0);
+  write(['{"id":3}\n']);
+  assert.equal(chunks.join(''), '{"text":"x"}\n{"id":1}\n{"id":2}\n{"id":3}\n');
+});
+
+test('fake Pi propagates a write failure on drain before sending queued responses', () => {
+  const output = new EventEmitter();
+  const failure = new Error('write failed');
+  const chunks = [];
+  output.write = chunk => {
+    chunks.push(chunk);
+    if (chunks.length === 2) throw failure;
+    return false;
+  };
+  const write = frameWriter(output);
+  write(['{', '}\n']);
+  write(['{"type":"response"}\n']);
+  assert.throws(() => output.emit('drain'), error => error === failure);
+  assert.deepEqual(chunks, ['{', '}\n']);
+  assert.equal(output.listenerCount('drain'), 0);
+});
+
 // Runs in its own process. The embedded marker may never reach events, model
 // choices, diagnostics or errors. No pi-acp executable is needed or started.
-function fakePi() {
+function fakePi(frameWriter) {
   const fs = require('node:fs'), path = require('node:path');
   const dir = process.env.PI_CODING_AGENT_DIR;
   if (process.argv.includes('--version')) {
@@ -34,7 +103,12 @@ function fakePi() {
   const a = { provider: 'sample', id: 'a', name: 'A', apiKey: 'PRIVATE_MARKER' };
   const b = { provider: 'sample', id: 'path/b', name: 'B' };
   let model = a, thinkingLevel = 'high', sessionName;
-  const say = data => process.stdout.write(JSON.stringify(data) + '\n');
+  process.stdout.on('error', error => {
+    if (error.code === 'EPIPE') process.exit(0);
+    throw error;
+  });
+  const write = frameWriter(process.stdout);
+  const say = data => write([JSON.stringify(data) + '\n']);
   const send = (type, data) => say({ type, ...data });
   const selected = message => send('message_end', { message });
   const secret = { role: 'system', content: 'PRIVATE_MARKER' };
@@ -132,17 +206,13 @@ function fakePi() {
         }
         if (message === 'large') {
           // One oversized JSONL frame, with bounded producer memory.
-          const block = 'x'.repeat(65536);
-          let remaining = 528;
-          process.stdout.on('error', () => process.exit(0));
-          process.stdout.write('{"type":"message_update","text":"PRIVATE_MARKER');
-          const pump = () => {
-            while (remaining-- > 0) {
-              if (!process.stdout.write(block)) return process.stdout.once('drain', pump);
-            }
-            process.stdout.write('"}\n');
-          };
-          return pump();
+          function* largeFrame() {
+            yield '{"type":"message_update","text":"PRIVATE_MARKER';
+            const block = 'x'.repeat(65536);
+            for (let i = 0; i < 528; i++) yield block;
+            yield '"}\n';
+          }
+          return write(largeFrame());
         }
         if (message === 'hold') return send('extension_ui_request', { method: 'notify', id: 'running', message: 'Holding' });
         if (message === 'stop-questions') {
@@ -190,7 +260,7 @@ async function profile(t, path, kind = 'rpc') {
   const dataRoot = join(dir, 'host');
   const project = join(dir, 'work');
   mkdirSync(project);
-  writeFileSync(exe, '#!/usr/bin/env node\n(' + fakePi.toString() + ')();\n', { mode: 0o700 });
+  writeFileSync(exe, '#!/usr/bin/env node\n(' + fakePi.toString() + ')(' + frameWriter.toString() + ');\n', { mode: 0o700 });
   const previous = new Map();
   const env = {
     HOME: dir, USERPROFILE: dir, PI_CODING_AGENT_DIR: dir, PI_CODING_AGENT_SESSION_DIR: undefined,
