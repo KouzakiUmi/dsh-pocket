@@ -10,6 +10,23 @@ internal data class ReasoningFragment(val text: String, val suffix: String, val 
 private const val limitsEndpoint = "cotTranslation/limits"
 private const val translateEndpoint = "cotTranslation/translate"
 
+internal class TranslationEndpointAbsent : Exception()
+
+private fun DshException.isAbsent(endpoint: String, kind: String): Boolean = when (this) {
+    is DshHttpException -> statusCode == 404
+    is DshCarrierRefusedException -> code in setOf("unavailable", "unsupported", "METHOD_NOT_ALLOWED")
+    is DshRemoteException -> {
+        val matches = details?.get("endpoint") == JsonPrimitive(endpoint)
+        when (code) {
+            "gateway/invocation-unavailable" -> matches
+            "gateway/lookup-not-found" -> details.isNullOrEmpty() || matches
+            "METHOD_NOT_ALLOWED" -> kind == "remote-relay" && matches && details?.get("remote") == JsonPrimitive(true)
+            else -> false
+        }
+    }
+    else -> false
+}
+
 /** Bound to a live session and the host's accepted provider. Reading limits never sends text. */
 class ReasoningTranslator(
     private val carrier: DshCarrier, private val id: String, private val language: String,
@@ -17,25 +34,38 @@ class ReasoningTranslator(
 ) {
     private suspend fun request(name: String, args: JsonObject = buildJsonObject {}) : JsonElement? {
         if (!current()) throw CancellationException()
-        val reply = carrier.call(name, args)
-        if (!current()) throw CancellationException()
-        return when (reply) {
-            is DshRpcResult.Ok -> reply.value
-            is DshRpcResult.Error -> throw reply.error
+        // Capabilities may change during a retry delay or before the next paragraph.
+        if (!carrier.allowsEndpoint(limitsEndpoint) || !carrier.allowsEndpoint(translateEndpoint)) {
+            throw TranslationEndpointAbsent()
+        }
+        try {
+            val reply = carrier.call(name, args)
+            if (!current()) throw CancellationException()
+            return when (reply) {
+                is DshRpcResult.Ok -> reply.value
+                is DshRpcResult.Error -> throw reply.error
+            }
+        } catch (error: DshException) {
+            if (!current()) throw CancellationException()
+            if (error.isAbsent(name, carrier.kind)) throw TranslationEndpointAbsent()
+            throw error
         }
     }
 
     internal suspend fun limits(): TranslationLimits? {
-        if (!carrier.allowsEndpoint(limitsEndpoint) || !carrier.allowsEndpoint(translateEndpoint)) return null
-        val doc = try { request(limitsEndpoint) as? JsonObject ?: return null }
-        catch (error: DshHttpException) {
-            if (error.statusCode == 404) return null
-            throw error
-        }
-        catch (error: DshRemoteException) {
-            val source = (error.details?.get("endpoint") as? JsonPrimitive)?.content
-            if (error.code in setOf("METHOD_NOT_ALLOWED", "gateway/invocation-unavailable", "gateway/lookup-not-found",
-                    "method-not-found") && (source == limitsEndpoint || error.details.isNullOrEmpty())) return null
+        // Only retry the content-free probe. A missing export must bypass startup retries.
+        val doc = try {
+            readWhenReady(current) { request(limitsEndpoint) } as? JsonObject ?: return null
+        } catch (_: TranslationEndpointAbsent) {
+            return null
+        } catch (error: DshException) {
+            if (!current()) throw CancellationException()
+            // An inconclusive startup probe can be repeated on the next expansion.
+            when (error) {
+                is DshTransportException, is DshProtocolException, is DshCarrierLostException -> return null
+                is DshHttpException -> if (error.statusCode in 502..504) return null
+                else -> Unit
+            }
             throw error
         }
         val accepted = doc["preferences"] as? JsonObject
