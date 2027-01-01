@@ -89,6 +89,33 @@ class AgentChatDefaultsStoreTest {
         assertEquals("high", store.load("acp:agy").effort)
     }
 
+    @Test fun orchestratorClearsStandaloneEffortOnlyOnSelectedRoute(): Unit = runBlocking {
+        var saved = """{"model":"official","effort":"low"}"""
+        val store = AgentChatDefaultsStore("ssh.box", { saved }, { _, next -> saved = next; true }, Dispatchers.Unconfined)
+        val route = AgentModelRoute.channel("work")
+        val id = "acp:agy"
+        assertTrue(store.savePick(id, model = "gemini-4-neon", effort = "high", route = route))
+        assertTrue(store.savePick(id, model = "gemini-pro-orchestrator-neon", effort = null, route = route))
+        assertEquals("gemini-pro-orchestrator-neon", store.load(id, route).model)
+        assertNull(store.newChat(id).picks(route).effort)
+        assertEquals("official", store.load(id).model)
+        assertEquals("low", store.load(id).effort)
+    }
+
+    @Test fun rolesKeepBareModelsAndUnknownCliSelectionsWithoutDuplicatingLabels() {
+        val catalog = AgyModelCatalog(listOf(
+            AgyModelEntry("gemini-carbon", "Carbon"),
+            AgyModelEntry("gemini-4-argon", "Argon"),
+            AgyModelEntry("gemini-4-hydrogen", "Hydrogen"),
+            AgyModelEntry("gemini-neon-orchestrator", "Orchestrator"),
+            AgyModelEntry("gemini-neon-pair", "Orchestrator (Neon)"),
+        ))
+        assertEquals(listOf("Carbon", "Argon"), agyOrchestratorChoices(catalog, "planner", " carbon ").map { it.label })
+        assertEquals(listOf("custom", "gemini-4-hydrogen"),
+            agyOrchestratorChoices(catalog, "executor", " custom ").map { it.id })
+        assertEquals("custom", agyOrchestratorChoices(null, "executor", "custom").single().id)
+    }
+
     @Test fun orchestratorChoicesFilterExpandAndRetainCustomCurrentValue() {
         val catalog = AgyModelCatalog(listOf(
             AgyModelEntry("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),

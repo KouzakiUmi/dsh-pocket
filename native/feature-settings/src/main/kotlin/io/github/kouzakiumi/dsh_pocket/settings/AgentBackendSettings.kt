@@ -1,7 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,6 +8,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -170,6 +170,7 @@ internal fun AgentBackendSettings(
     val signIn = backend.accountFor(channel)
     val prompt = signIn.offerSignIn && channel?.assigned != true
     val assigned = channel?.assigned == true && channel.check == ChannelCheck.Verified
+    val pairingSignInMissing = if (id == "acp:agy") signIn.signInMissing && !assigned else backend.signInMissing
     var confirmation by remember(controller, id, state.detection) { mutableStateOf<AgentMaintenance?>(null) }
     var manual by remember(controller, id, state.detection) { mutableStateOf(false) }
     val defaultsStore = controller.defaultsStore
@@ -213,15 +214,17 @@ internal fun AgentBackendSettings(
     LaunchedEffect(route, verifiedRoute) {
         if (!verifiedRoute && defaultsPicker in setOf("model", "effort", "pair")) defaultsPicker = null
     }
-    LaunchedEffect(controller, id, verified, state.detection, state.agySettingsSaving, signIn.signInMissing, assigned) {
-        if (verified && id == "acp:agy" && (!signIn.signInMissing || assigned) && state.detection > 0 &&
+    LaunchedEffect(controller, id, verified, state.detection, state.agySettingsSaving, pairingSignInMissing) {
+        if (verified && id == "acp:agy" && !pairingSignInMissing && state.detection > 0 &&
             controller.needsAgyLoad(state.detection)
         ) {
             controller.loadAgyConfig(reloadCatalog = state.agyCatalogFailed, detection = state.detection)
         }
     }
-    val modelOptions = remember(defaults, backend, route, state.agyCatalog) {
-        modelPreferences(backend, defaults, state.agyCatalog.takeIf { route == AgentModelRoute.Official })
+    val catalog = state.agyCatalog.takeIf { verifiedRoute && !state.agyCatalogFailed && !state.agyCatalogLoading }
+    val modelOptions = remember(defaults, backend, route, pairingSignInMissing, catalog) {
+        modelPreferences(backend, defaults, catalog,
+            signInMissing = pairingSignInMissing, allowOrdinaryCatalogModels = route == AgentModelRoute.Official)
     }
     val pairOptions = modelOptions.filter { it.isPair(id) }
     val modeOptions = defaults.modes.ifEmpty { agentKnownModes(id, s) }
@@ -315,10 +318,10 @@ internal fun AgentBackendSettings(
             onDismiss = { defaultsPicker = null },
         )
     }
-    agyPicker?.let { role ->
+    agyPicker?.takeUnless { pairingSignInMissing }?.let { role ->
         val currentValue = if (role == "planner") state.agySettings?.planner.orEmpty() else state.agySettings?.executor.orEmpty()
         val options = remember(state.agyCatalog, role, currentValue) {
-            agyOrchestratorChoices(state.agyCatalog, role)
+            agyOrchestratorChoices(state.agyCatalog, role, currentValue)
         }
         OptionPickerSheet(
             title = if (role == "planner") s.agentAgyPlannerModel else s.agentAgyExecutorModel,
@@ -331,8 +334,10 @@ internal fun AgentBackendSettings(
             onRefresh = { if (owns()) controller.loadAgyConfig(reloadCatalog = true) },
             onPick = { picked ->
                 agyPicker = null
-                if (!owns() || state.agySettings == null || state.agyCatalog !== controller.state.value.agyCatalog ||
-                    !state.agyCatalog.offersOrchestrator() || picked != null && options.none { it.id == picked }
+                val latest = controller.state.value
+                if (!owns() || latest.agySettings == null || latest.agyCatalogLoading || latest.agyCatalogFailed ||
+                    state.agyCatalog !== latest.agyCatalog || !latest.agyCatalog.offersOrchestrator() ||
+                    picked != null && options.none { it.id == picked }
                 ) return@OptionPickerSheet
                 val next = picked.orEmpty()
                 if (role == "planner") controller.saveAgySettings(planner = next)
@@ -525,6 +530,7 @@ internal fun AgentBackendSettings(
             AgentPairingSettings(
                 s, backend, state, pairOptions, defaults.model,
                 enabled = idle && !defaultsSaving,
+                signInMissing = pairingSignInMissing,
                 canSaveDefault = defaultsStore?.supports(id) == true && !defaults.unreadable && verifiedRoute,
                 onDefault = { if (owns() && ownsRoute()) defaultsPicker = "pair" },
                 onRole = { if (owns()) agyPicker = it },
@@ -595,7 +601,7 @@ private fun OptionPickerSheet(
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
             item(key = "__default__") {
                 Row(
-                    Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { onPick(null) }
+                    Modifier.fillMaxWidth().selectable(selected = selectedId == null, role = Role.RadioButton) { onPick(null) }
                         .heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -605,7 +611,7 @@ private fun OptionPickerSheet(
             }
             items(options.distinctBy { it.id }, key = { "option-${it.id}" }) { option ->
                 Row(
-                    Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { onPick(option.id) }
+                    Modifier.fillMaxWidth().selectable(selected = selectedId == option.id, role = Role.RadioButton) { onPick(option.id) }
                         .heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

@@ -125,8 +125,12 @@ fun agentKnownModes(backend: String, s: L10n): List<AgentOption> = when (backend
     else -> emptyList()
 }
 
+private val AGY_ORCHESTRATOR = Regex("""(?:^|[^a-z0-9])orchestrator(?:$|[^a-z0-9])""", RegexOption.IGNORE_CASE)
 private val AGY_PLANNER_FAMILIES = Regex("""^(?:gemini-(?:4-)?(?:neon|carbon|argon)|claude-opus)(?:-|$)""", RegexOption.IGNORE_CASE)
 private val AGY_EXECUTOR_FAMILIES = Regex("""^(?:gemini-(?:4-)?(?:helium|hydrogen|neon)|claude-sonnet)(?:-|$)""", RegexOption.IGNORE_CASE)
+
+fun isAgyOrchestrator(id: String, label: String) =
+    AGY_ORCHESTRATOR.containsMatchIn(id) || AGY_ORCHESTRATOR.containsMatchIn(label)
 
 /**
  * Expands `agy models` families into concrete variant IDs (`<id>-<effort>`) eligible
@@ -141,7 +145,8 @@ fun agyOrchestratorChoices(catalog: AgyModelCatalog?, role: String, currentValue
     // A catalog without any eligible models for this role is not permission to
     // use every model. In particular, an executor cannot become the planner.
     val source = catalog?.models.orEmpty().filter {
-        !it.id.contains("orchestrator", ignoreCase = true) && families.containsMatchIn(it.id)
+        families.containsMatchIn(it.id) && !it.id.contains("orchestrator", ignoreCase = true) &&
+            !AGY_ORCHESTRATOR.containsMatchIn(it.label)
     }
     val options = mutableListOf<AgentOption>()
     val seen = mutableSetOf<String>()
