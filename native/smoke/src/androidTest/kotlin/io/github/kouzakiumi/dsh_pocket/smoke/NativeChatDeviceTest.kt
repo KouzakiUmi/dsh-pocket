@@ -17,17 +17,19 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.core.util.Consumer
 import androidx.lifecycle.Lifecycle
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
@@ -38,6 +40,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.test.StandardTestDispatcher
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -51,9 +54,25 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestRule
 
 class NativeChatDeviceTest {
-    @get:Rule val compose = createAndroidComposeRule<NativeMainActivity>()
+    @Target(AnnotationTarget.FUNCTION)
+    private annotation class QueueComposeEffects
+
+    private lateinit var compose: AndroidComposeTestRule<ActivityScenarioRule<NativeMainActivity>, NativeMainActivity>
+
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val composeRule = TestRule { base, description ->
+        // Select before activity launch. Unconfined effects can resume on an IO worker
+        // and apply the Agent list's window insets there during the engine switch.
+        compose = if (description.getAnnotation(QueueComposeEffects::class.java) != null) {
+            createAndroidComposeRule<NativeMainActivity>(effectContext = StandardTestDispatcher())
+        } else {
+            createAndroidComposeRule<NativeMainActivity>()
+        }
+        compose.apply(base, description)
+    }
 
     // Match the activity's own language resolution instead of assuming English.
     private val strings: L10n
@@ -1717,6 +1736,7 @@ class NativeChatDeviceTest {
         return enabledNode(tag).performScrollTo().assertIsDisplayed()
     }
 
+    @QueueComposeEffects
     @Test fun choosingAnInstalledAgentFromTheDraftOpensItsListWithoutCreatingOrAttaching() {
         val host = AgentPickerHost("browseFixture")
         withAgentPickerPrefs(host) { prefs, engine ->
