@@ -31,9 +31,11 @@ internal fun draftTerminalFolder(
 }
 
 /** Read one fresh grant without restarting the chat or keeping a second drawer feed. */
-internal suspend fun DshCarrier.readTerminalWorkspace(): WorkspaceSnapshot? {
+internal suspend fun DshCarrier.readTerminalWorkspace(current: () -> Boolean = { true }): WorkspaceSnapshot? {
     if (!allowsEndpoint("workspace/follow")) return null
-    return withTimeoutOrNull(10_000) { workspaceFeed(this@readTerminalWorkspace).first() }
+    return withTimeoutOrNull(10_000) {
+        readWhenReady(current) { workspaceFeed(this@readTerminalWorkspace).first() }
+    }
 }
 
 internal suspend fun DraftTerminalFolder.open(
@@ -85,7 +87,7 @@ internal class DraftTerminalTarget(
         if (folder.id != null) {
             // The drawer's last snapshot is no longer an access grant. Each retry reads
             // a fresh baseline, and a removed or moved folder must never open the default.
-            val registry = carrier.readTerminalWorkspace()
+            val registry = carrier.readTerminalWorkspace(::active)
             currentCoroutineContext().ensureActive()
             check(active() && registry != null &&
                 folder.matches(model.chatView?.state?.prefs?.selected, registry.workspaces))

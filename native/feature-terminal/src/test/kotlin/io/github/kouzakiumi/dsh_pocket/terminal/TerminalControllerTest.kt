@@ -2,12 +2,15 @@ package io.github.kouzakiumi.dsh_pocket.terminal
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrierLostException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrierRefusedException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxFrameHandler
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLossHandler
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostReadDelay
 import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
@@ -25,6 +28,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /** An in-memory Host. No process, shell or socket is touched. */
@@ -572,5 +576,91 @@ class TerminalControllerTest {
         }
         assertEquals(HOST_TERMINAL_OWNER, terminal.owner)
         assertEquals(2, calls)
+    }
+
+    @Test fun agentTerminalFallsBackToLegacyOnMissingCapabilityVariantsWithoutStalling(): Unit = runBlocking {
+        val cases: List<Pair<String, suspend () -> DshRpcResult>> = listOf(
+            "fake" to { throw DshHttpException(404, "not found") },
+            "fake" to {
+                DshRpcResult.Error(
+                    DshRemoteException(
+                        "gateway/invocation-unavailable",
+                        "absent",
+                        buildJsonObject { put("endpoint", "hostTerminal/capabilities") },
+                    ),
+                )
+            },
+            "fake" to { DshRpcResult.Error(DshRemoteException("METHOD_NOT_FOUND", "absent")) },
+            "fake" to { throw DshCarrierRefusedException("METHOD_NOT_ALLOWED", "absent") },
+            "remote-relay" to {
+                DshRpcResult.Error(
+                    DshRemoteException(
+                        "METHOD_NOT_ALLOWED",
+                        "absent",
+                        buildJsonObject {
+                            put("remote", true)
+                            put("endpoint", "hostTerminal/capabilities")
+                        },
+                    ),
+                )
+            },
+        )
+        withContext(HostReadDelay { fail("unexpected retry wait") }) {
+            for ((carrierKind, reply) in cases) {
+                var calls = 0
+                var legacyCalls = 0
+                val carrier = object : DshCarrier {
+                    override val kind = carrierKind
+                    override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                        assertEquals("hostTerminal/capabilities", endpoint)
+                        calls++
+                        return reply()
+                    }
+                    override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected stream")
+                }
+                val terminal = agentTerminal(carrier, "/work", current = { true }) {
+                    legacyCalls++
+                    "legacy-session"
+                }
+                assertEquals("legacy-session", terminal.owner)
+                assertEquals(1, calls)
+                assertEquals(1, legacyCalls)
+            }
+            var disabledLegacyCalls = 0
+            val disabledCarrier = object : DshCarrier {
+                override val kind = "fake"
+                override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult =
+                    DshRpcResult.Error(DshRemoteException("TERMINAL_DISABLED", "disabled"))
+                override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected stream")
+            }
+            val refused = runCatching {
+                agentTerminal(disabledCarrier, "/work", current = { true }) {
+                    disabledLegacyCalls++
+                    "should-not-run"
+                }
+            }.exceptionOrNull()
+            assertEquals("TERMINAL_DISABLED", (refused as? DshRemoteException)?.code)
+            assertEquals(0, disabledLegacyCalls)
+        }
+    }
+
+    @Test fun terminalApiConnectedRetriesTransientLinkOpenFailure(): Unit = runBlocking {
+        var openAttempts = 0
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult =
+                error("Unexpected call: $endpoint")
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink {
+                if (++openAttempts == 1) {
+                    throw DshTransportException("connect", java.net.ConnectException())
+                }
+                return FakeCarrier.Link()
+            }
+        }
+        val stream = withContext(HostReadDelay { }) {
+            TerminalApi(carrier).retain(HOST_TERMINAL_OWNER, "t1")
+        }
+        stream.cancel()
+        assertEquals(2, openAttempts)
     }
 }

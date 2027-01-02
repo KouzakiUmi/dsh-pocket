@@ -1402,33 +1402,44 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     internal suspend fun terminalSession(source: DshCarrier, expected: Conversation?, current: () -> Boolean): String? {
         val owner = host?.takeIf { it.connection.hasDsh } ?: return null
         val grant = owner.agentDirectory
-        val attached = visible
-        val actions = workspaceActions
         fun valid() = host === owner && owns(source) && owner.agentDirectory === grant && current() &&
-            selection === expected && status != ChatHomeStatus.SignInRequired && visible == attached &&
-            source.allowsEndpoint("session/list") && source.allowsEndpoint("workspace/follow") &&
-            (!attached || actions != null && workspaceActions === actions && !workspaceFailed && status == ChatHomeStatus.Ready)
+            (expected == null || selection === expected) && status != ChatHomeStatus.SignInRequired &&
+            source.allowsEndpoint("session/list") && source.allowsEndpoint("workspace/follow")
         return owner.terminalLock.withLock {
             currentCoroutineContext().ensureActive()
             if (!valid()) return null
-            // Agent settings and standalone chats pause the main directory before navigation.
-            val registry = (if (attached) workspace else source.readTerminalWorkspace()) ?: return null
+            // Agent settings, standalone chats, and embedded Agent sessions while the DSH
+            // directory is still starting read a fresh workspace baseline instead of failing.
+            val registry = workspace.takeIf {
+                visible && workspaceActions != null && !workspaceFailed && status == ChatHomeStatus.Ready
+            } ?: source.readTerminalWorkspace(::valid) ?: return null
             currentCoroutineContext().ensureActive()
             if (!valid()) return null
             val directory = SessionDirectory.from(source) { check(valid()) }
-            val existing = expected?.id ?: owner.legacyTerminalOwner
+            if (expected != null) {
+                val rows = readWhenReady(::valid) { directory.listSessions() }
+                currentCoroutineContext().ensureActive()
+                if (!valid()) return null
+                val row = rows.singleOrNull { it.sessionId == expected.id }
+                if (expected.id.isNotBlank() && expected.id != HOST_TERMINAL_OWNER &&
+                    row != null && !row.isSubagent && expected.id !in registry.archivedIds
+                ) return expected.id
+            }
+            val existing = owner.legacyTerminalOwner
             val id = existing ?: run {
-                if (!source.allowsEndpoint("session/create") || directoryTask?.isActive == true) return null
+                val pending = directoryTask
+                if (pending?.isActive == true && directoryReadOnly) pending.join()
+                currentCoroutineContext().ensureActive()
+                if (!valid() || !source.allowsEndpoint("session/create") || directoryTask?.isActive == true) return null
                 val created = directory.createSession(cwd = owner.connection.defaultCwd)
                 currentCoroutineContext().ensureActive()
                 if (!valid() || created.sessionId == HOST_TERMINAL_OWNER) return null
                 owner.legacyTerminalOwner = created.sessionId
                 created.sessionId
             }
-            val rows = directory.listSessions()
+            val rows = readWhenReady(::valid) { directory.listSessions() }
             currentCoroutineContext().ensureActive()
             if (!valid() || id == HOST_TERMINAL_OWNER) return null
-            if (expected != null) return id.takeIf { canOpenSavedChat(it, rows, registry) }
             // Reuse only the blank owner allocated for this login's terminal. Never adopt a
             // different chat or attach to an owner that has since become a real conversation.
             val row = rows.singleOrNull { it.sessionId == id }
@@ -1438,7 +1449,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 return null
             }
             if (!row.blank) owner.legacyTerminalOwner = null
-            if (attached && existing == null) refresh()
+            if (visible && existing == null) refresh()
             id
         }
     }

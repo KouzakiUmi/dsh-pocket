@@ -426,11 +426,15 @@ class ManagedEngineTest {
         var legacy = false
         var mayRead = true
         var blank = true
+        var includeExisting = false
+        var hideExisting = false
+        var failWorkspace = false
         override fun allowsEndpoint(endpoint: String) = mayRead || endpoint != "workspace/follow"
         override val kind = "fake"
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?) = when (endpoint) {
             "session/list" -> DshRpcResult.Ok(buildJsonObject {
                 putJsonArray("items") {
+                    if (includeExisting && !hideExisting) addJsonObject { put("sessionId", "existing-chat"); put("blank", false) }
                     if (creates > 0) addJsonObject { put("sessionId", "terminal-owner"); put("blank", blank) }
                 }
             })
@@ -449,8 +453,17 @@ class ManagedEngineTest {
             private lateinit var receive: DshMuxFrameHandler
             override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { receive = onFrame }
             override fun open(streamId: String, endpoint: String, payload: JsonObject) {
-                check(endpoint == "workspace/follow")
+                if (endpoint != "workspace/follow") {
+                    check(includeExisting)
+                    return
+                }
                 directoryReads++
+                if (failWorkspace) {
+                    receive(Json.parseToJsonElement(
+                        """{"streamId":"$streamId","type":"error","error":{"code":"workspace/failed","message":"failed"}}""",
+                    ).jsonObject)
+                    return
+                }
                 receive(Json.parseToJsonElement("""{"streamId":"$streamId","type":"item","value":{
                     "type":"baseline","value":{"items":[
                      {"workspaceId":"a","title":"Alpha","path":"/alpha","sessionIds":[]},
@@ -539,6 +552,38 @@ class ManagedEngineTest {
             assertEquals(1, carrier.creates)
             assertNull(model.selection)
             assertNull(model.workspaceActions)
+        }
+
+    @Test fun legacyAgentTerminalWorksWhenDirectoryNotReadyAndFallsBackWhenSelectedChatIsArchived() =
+        withTerminalHost { model, carrier ->
+            fun awaitCondition(ready: () -> Boolean) {
+                val main = shadowOf(Looper.getMainLooper())
+                val deadline = System.nanoTime() + 5_000_000_000L
+                while (!ready() && System.nanoTime() < deadline) {
+                    main.idle()
+                    Thread.sleep(5)
+                }
+                assertTrue(ready())
+            }
+            carrier.legacy = true
+            carrier.includeExisting = true
+            model.refresh()
+            awaitCondition { model.sessions.any { it.sessionId == "existing-chat" } }
+            model.open("existing-chat")
+            awaitCondition { model.selection?.id == "existing-chat" }
+            val selected = checkNotNull(model.selection)
+            assertEquals("existing-chat", runBlocking { model.terminalSession(carrier, selected) { true } })
+            assertEquals(0, carrier.creates)
+
+            carrier.failWorkspace = true
+            model.followWorkspace()
+            awaitCondition { model.workspaceFailed }
+            val readsBefore = carrier.directoryReads
+            carrier.failWorkspace = false
+            carrier.hideExisting = true
+            assertEquals("terminal-owner", runBlocking { model.terminalSession(carrier, selected) { true } })
+            assertEquals(1, carrier.creates)
+            assertTrue(carrier.directoryReads > readsBefore)
         }
 
     @Test fun interruptedTransferDoesNotRetireTheOldLoginOrAcceptItsLateCallback() {

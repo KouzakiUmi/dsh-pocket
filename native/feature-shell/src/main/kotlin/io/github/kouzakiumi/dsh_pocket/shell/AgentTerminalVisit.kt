@@ -36,9 +36,11 @@ internal class AgentTerminalVisit(
     private val scope: CoroutineScope,
     private val current: () -> Boolean,
 ) {
+    private class FailedAttempt(val folder: String, val valid: () -> Boolean, val command: String?)
     private var target by mutableStateOf<AgentTerminal?>(null)
     private var opening by mutableStateOf(false)
     private var denied by mutableStateOf<Boolean?>(null)
+    private var retryAttempt by mutableStateOf<FailedAttempt?>(null)
     private var request: Any? = null
     val showing get() = target != null
     val available get() = carrier.canRequestAgentTerminal()
@@ -55,7 +57,10 @@ internal class AgentTerminalVisit(
         request = token
         var legacy = false
         var handedOff = false
-        fun active() = request === token && current() && scope.isActive && (!legacy || model.selection === selected)
+        denied = null
+        retryAttempt = null
+        fun active() = request === token && current() && scope.isActive &&
+            (handedOff || !legacy || selected == null || model.selection === selected)
         // Opening the terminal removes the composer. It must authorize the entire handshake,
         // then the terminal retains the same route/login owner until the user closes it.
         fun authorized() = active() && (handedOff || valid())
@@ -74,8 +79,15 @@ internal class AgentTerminalVisit(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (active() && valid()) denied = failure is DshRemoteException || failure is DshCarrierRefusedException ||
-                    failure is DshHttpException && failure.statusCode in setOf(401, 403)
+                if (active() && valid()) {
+                    val refused = failure is DshCarrierRefusedException ||
+                        failure is DshHttpException && failure.statusCode in setOf(401, 403) ||
+                        failure is DshRemoteException && failure.code in setOf(
+                            "TERMINAL_DISABLED", "METHOD_NOT_ALLOWED", "owner-required",
+                        )
+                    denied = refused
+                    retryAttempt = if (refused) null else FailedAttempt(folder, valid, command)
+                }
             } finally {
                 opening = false
             }
@@ -97,11 +109,23 @@ internal class AgentTerminalVisit(
     fun Notice(strings: L10n, onDismiss: () -> Unit = {}) {
         if (opening) LinearProgressIndicator()
         denied?.let { refused ->
+            val retry = if (!refused) retryAttempt?.takeIf { current() && it.valid() } else null
             AlertDialog(
-                onDismissRequest = { denied = null; onDismiss() },
+                onDismissRequest = { denied = null; retryAttempt = null; onDismiss() },
                 title = { Text(strings.terminalOpenFailed) },
                 text = { Text(if (refused) strings.stateTerminalDisabledOnHost else strings.botsTerminalDisconnected) },
-                confirmButton = { TextButton({ denied = null; onDismiss() }) { Text(strings.commonClose) } },
+                dismissButton = if (retry == null) null else ({
+                    TextButton({ denied = null; retryAttempt = null; onDismiss() }) { Text(strings.commonClose) }
+                }),
+                confirmButton = if (retry != null) ({
+                    TextButton({
+                        denied = null
+                        retryAttempt = null
+                        open(retry.folder, retry.valid, retry.command)
+                    }) { Text(strings.commonRetry) }
+                }) else ({
+                    TextButton({ denied = null; retryAttempt = null; onDismiss() }) { Text(strings.commonClose) }
+                }),
             )
         }
     }

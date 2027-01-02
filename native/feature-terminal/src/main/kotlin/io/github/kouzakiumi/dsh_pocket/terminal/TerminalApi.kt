@@ -160,7 +160,7 @@ class TerminalApi(private val carrier: DshCarrier, private val current: () -> Bo
             if (closed) throw DshClosedException("terminal closed")
             link
         }?.let { return@withLock it }
-        val created = carrier.openLink()
+        val created = readWhenReady({ synchronized(lock) { !closed } && current() }) { carrier.openLink() }
         val accepted = synchronized(lock) {
             if (!closed) link = created
             !closed
