@@ -317,7 +317,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
             CALL_ENDPOINT,
             buildJsonObject { put("request", request) },
             timeout,
-        ).unwrap(startupRead = op == "list" || op == "capabilities").let(::parseReply)
+        ).unwrap(startupRead = isReadOnlyAgentOp(op, args)).let(::parseReply)
     }
 
     private fun parseReply(value: JsonElement?): JsonElement? {
@@ -801,10 +801,19 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         putJsonObject("request") { put("node", node) }
     }
 
+    private fun isReadOnlyAgentOp(op: String, args: JsonObject): Boolean =
+        op in READ_ONLY_AGENT_OPS || ((op == "settings" || op == "agy-settings") && args.isEmpty())
+
     private companion object {
         const val CALL_ENDPOINT = "agentBackends/call"
         const val WATCH_ENDPOINT = "agentBackends/watch"
         const val IMAGE_ENDPOINT = "agentBackends/image"
+        val READ_ONLY_AGENT_OPS = setOf(
+            "list", "capabilities", "channels", "agy-models", "api-keys", "inventory",
+            "sessions", "preview", "account", "account-quota", "context", "instruction-file",
+            "task-output", "subagent-history", "commands", "custom-agents", "codex-fork-offer",
+            "room-file", "room-made",
+        )
         val LINK_TIMEOUT = 90.seconds
         val IMAGE_TIMEOUT = 60.seconds
         val FRAME_TIMEOUT = 30.seconds

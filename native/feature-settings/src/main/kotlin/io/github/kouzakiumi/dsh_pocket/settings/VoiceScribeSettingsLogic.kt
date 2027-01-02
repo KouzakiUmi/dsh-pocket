@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.VoiceScribeInactive
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
@@ -54,7 +55,7 @@ internal interface ScribeTransport {
 
 internal class DirectScribeTransport(private val carrier: HttpWsCarrier, private val entry: String) : ScribeTransport {
     override suspend fun read(current: () -> Boolean) =
-        parseScribe(checkNotNull(carrier.voiceScribeSettings(entry, current = current)))
+        parseScribe(checkNotNull(readWhenReady(current) { carrier.voiceScribeSettings(entry, current = current) }))
 
     override suspend fun write(field: ScribeField, value: String, current: () -> Boolean) {
         when (field) {

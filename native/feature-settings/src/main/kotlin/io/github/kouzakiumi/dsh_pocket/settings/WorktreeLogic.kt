@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import io.github.kouzakiumi.dsh_pocket.core.protocol.worktreeFrames
 import kotlinx.serialization.json.*
 
@@ -84,7 +85,7 @@ internal class WorktreeClient(val host: PresetHost, private val sessionId: Strin
     suspend fun supported(): Boolean {
         if (!host.allows("worktreeUi/follow")) return false
         val catalog = CarrierPluginSettingsGateway(host.carrier, host::live)
-        return catalog.capabilities().canListBundles && catalog.listBundles().ownsWorktreeUi()
+        return catalog.capabilities().canListBundles && readWhenReady(host::live) { catalog.listBundles() }.ownsWorktreeUi()
     }
 
     suspend fun follow(update: (WorktreeReading) -> Unit) {
@@ -95,13 +96,13 @@ internal class WorktreeClient(val host: PresetHost, private val sessionId: Strin
         }
     }
 
-    suspend fun bases(query: String) = worktreeBases(host.request("worktreeUi/worktreeBases", buildJsonObject {
+    suspend fun bases(query: String) = worktreeBases(host.read("worktreeUi/worktreeBases", buildJsonObject {
         put("sessionId", sessionId)
         put("query", query)
     }))
 
     suspend fun worktreeCleanup(sessionId: String, revision: Int? = null): WorktreeCleanup? {
-        val data = host.request("worktreeUi/worktreeCleanup", buildJsonObject {
+        val data = host.read("worktreeUi/worktreeCleanup", buildJsonObject {
             put("sessionId", sessionId)
             if (revision != null) put("revision", revision)
         }) as? JsonObject ?: return null

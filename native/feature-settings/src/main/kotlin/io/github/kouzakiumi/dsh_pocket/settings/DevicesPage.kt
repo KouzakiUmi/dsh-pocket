@@ -97,15 +97,24 @@ private fun DevicesContent(
                 snapshotFlow { active() && confirmation == null && signingOut == null }.first { it }
                 loading = true
                 failed = false
-                val result = try { carrier.signedDevices(::active) }
-                catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { if (active()) failed = true; null }
-                ensureActive()
-                if (!active()) continue
-                if (directory?.host != result?.host) removed = emptySet()
-                if (confirmation?.list !== result) confirmation = null
-                directory = result
-                loading = false
+                var result: SignedDevices? = null
+                try {
+                    result = try { carrier.signedDevices(::active) }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { if (active()) failed = true; null }
+                    ensureActive()
+                    if (!active()) continue
+                    if (result != null) {
+                        if (directory?.host != result.host) removed = emptySet()
+                        if (confirmation?.list !== result) confirmation = null
+                        directory = result
+                    } else if (!failed) {
+                        if (confirmation?.list !== null) confirmation = null
+                        directory = null
+                    }
+                } finally {
+                    loading = false
+                }
                 if (result == null) break
                 delay(result.intervalMs)
             }
@@ -118,22 +127,22 @@ private fun DevicesContent(
         confirmation = null
         signingOut = row
         scope.launch {
-            if (!active() || directory !== ticket.list) {
-                signingOut = null
-                return@launch
-            }
-            val outcome = try { ticket.list.signOut(row) }
-            catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { DeviceSignOut.Failed }
-            ensureActive()
-            signingOut = null
-            if (owns() && directory === ticket.list) {
-                if (outcome == DeviceSignOut.Completed) removed = removed + row.id
-                // An issuer may have revoked part of the login even on a failed receipt.
-                // Always re-read. Never replay the sign-out itself.
-                revision++
-                notices.currentSnackbarData?.dismiss()
-                notices.showSnackbar(outcome.message(s, row.label(s)))
+            try {
+                if (!active() || directory !== ticket.list) return@launch
+                val outcome = try { ticket.list.signOut(row) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { DeviceSignOut.Failed }
+                ensureActive()
+                if (owns() && directory === ticket.list) {
+                    if (outcome == DeviceSignOut.Completed) removed = removed + row.id
+                    // An issuer may have revoked part of the login even on a failed receipt.
+                    // Always re-read. Never replay the sign-out itself.
+                    revision++
+                    notices.currentSnackbarData?.dismiss()
+                    notices.showSnackbar(outcome.message(s, row.label(s)))
+                }
+            } finally {
+                if (signingOut === row) signingOut = null
             }
         }
     }
@@ -152,7 +161,11 @@ private fun DevicesContent(
         }
         when {
             snapshot != null -> {
-                if (rows.isEmpty()) item { DshSettingsSection(title = host) { Spacer(Modifier.height(1.dp)) } }
+                if (rows.isEmpty()) item {
+                    DshSettingsSection(title = host) {
+                        DshSettingsRow(s.commonNoResults)
+                    }
+                }
                 // Keep the identity private. Both semantics and lazy-list keys are positional.
                 itemsIndexed(rows, contentType = { _, row -> row }) { index, row ->
                     val self = row.id == snapshot.currentId
@@ -208,17 +221,17 @@ private fun DevicesContent(
     val ticket = confirmation.takeIf { owns() }
     if (ticket != null) key(ticket) {
         fun cancel() { if (confirmation === ticket) confirmation = null }
-        AlertDialog(
-            onDismissRequest = ::cancel,
-            title = { Text(s.devicesSignOutTitle(ticket.device.label(s))) },
-            text = { Text(s.devicesSignOutBody) },
-            confirmButton = {
-                Button(onClick = { confirm(ticket) }, enabled = accepts(ticket.list, ticket.device),
-                    modifier = Modifier.testTag("devices-confirm")) { Text(s.devicesSignOut) }
-            },
-            dismissButton = {
-                TextButton(onClick = ::cancel, modifier = Modifier.testTag("devices-cancel")) { Text(s.commonCancel) }
-            },
+        DshConfirmDialog(
+            title = s.devicesSignOutTitle(ticket.device.label(s)),
+            message = s.devicesSignOutBody,
+            confirmLabel = s.devicesSignOut,
+            dismissLabel = s.commonCancel,
+            destructive = true,
+            confirmEnabled = accepts(ticket.list, ticket.device),
+            confirmModifier = Modifier.testTag("devices-confirm"),
+            dismissModifier = Modifier.testTag("devices-cancel"),
+            onConfirm = { confirm(ticket) },
+            onDismiss = ::cancel,
         )
     }
 }

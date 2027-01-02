@@ -1,11 +1,13 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
@@ -215,8 +217,9 @@ internal fun ColumnScope.ChildTimeline(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    loading = false
                     failed = true
+                } finally {
+                    loading = false
                 }
             }
         }
@@ -233,10 +236,13 @@ internal fun ColumnScope.ChildTimeline(
         }
         content
     }
+    val context = LocalContext.current
     val uris = LocalUriHandler.current
     fun openWebPage(url: String) {
         if ((url.startsWith("https://") || url.startsWith("http://")) && ChatMarkdownParser.isSafeLinkUrl(url)) {
-            runCatching { uris.openUri(url) }
+            runCatching { uris.openUri(url) }.onFailure {
+                Toast.makeText(context, strings.stateLinkOpenFailed, Toast.LENGTH_SHORT).show()
+            }
         }
     }
     Box(Modifier.fillMaxWidth().weight(1f)) {

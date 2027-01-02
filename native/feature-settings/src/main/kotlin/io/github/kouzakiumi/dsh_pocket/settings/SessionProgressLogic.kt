@@ -154,7 +154,7 @@ internal class SessionProgressClient(private val host: PresetHost, private val s
     private suspend fun projection(): SessionProgress {
         host.verify()
         if (!host.allows(SessionDirectory.ENDPOINT_SESSION_PROJECTIONS)) presetFail(PresetIssue.Unavailable)
-        val next = directory.projections(sessionId) ?: presetFail(PresetIssue.Changed)
+        val next = readWhenReady(host::live) { directory.projections(sessionId) } ?: presetFail(PresetIssue.Changed)
         host.verify()
         val previous = latest
         val source = if (previous != null && next.asOfSeq < previous.asOfSeq) previous else next
@@ -188,7 +188,7 @@ internal class SessionProgressClient(private val host: PresetHost, private val s
         if (goal.phase != "active" || goal.ref == null || !host.allows("goals/get")) return null
         // Activation is process-local. Older hosts expose mutations without goals/get.
         val response = try {
-            host.request("goals/get", buildJsonObject { put("agentId", sessionId) })
+            host.read("goals/get", buildJsonObject { put("agentId", sessionId) }, optionalRoute = true)
         } catch (failure: DshRemoteException) {
             if (failure.code != "gateway/invocation-unavailable") throw failure
             return null

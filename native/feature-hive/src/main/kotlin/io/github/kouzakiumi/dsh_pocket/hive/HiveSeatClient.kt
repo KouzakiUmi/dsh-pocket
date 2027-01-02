@@ -8,6 +8,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -149,12 +150,13 @@ internal class HiveSeatClient(
 
     suspend fun stop() = prepareStop().send()
 
-    suspend fun read(): HiveSeatCatalog {
-        val caps = operations.capabilities(checkNotNull(target.key)).let {
+    suspend fun read(retryStartup: Boolean = true): HiveSeatCatalog {
+        val caps = (if (retryStartup) readWhenReady({ true }) { operations.capabilities(checkNotNull(target.key)) }
+            else operations.capabilities(checkNotNull(target.key))).let {
             it.copy(models = it.models.validOptions(), efforts = it.efforts.validOptions())
         }
         if (target.agent != AGY) return HiveSeatCatalog(this, caps)
-        val channels = optional("channels", 12.seconds) ?: return HiveSeatCatalog(this, caps)
+        val channels = optional("channels", 12.seconds, retryStartup) ?: return HiveSeatCatalog(this, caps)
         val active = channels.rows("targets").singleOrNull {
             (it.field("backend") ?: it.field("id")) == AGY
         }?.field("active")
@@ -170,8 +172,8 @@ internal class HiveSeatClient(
         val ids = listOfNotNull((route?.get("modelSlots") as? JsonObject)?.field("default")) +
             route?.strings("models").orEmpty()
         val directory = ids.filter { it.isNotBlank() }.distinct().map { AgentOption(it, it) }
-            .ifEmpty { agyDirectory(caps) }
-        val session = liveSession()
+            .ifEmpty { agyDirectory(caps, retryStartup) }
+        val session = if (retryStartup) readWhenReady({ true }) { liveSession() } else liveSession()
         val restart = session.viaGateway != null && (session.activeChannel?.field("id") != routeId ||
             route != null && session.viaGateway != (route.field("transport") == "gateway"))
         val offered = caps.models.associateBy { it.id }
@@ -184,8 +186,8 @@ internal class HiveSeatClient(
 
     // AGY may advertise a new route while a live session still offers the old channel's models.
     // A CLI model and effort become one id only on sessions actually advertising that combination.
-    private suspend fun agyDirectory(caps: AgentSessionCapabilities): List<AgentOption> {
-        val data = optional("agy-models", 15.seconds) ?: return caps.models
+    private suspend fun agyDirectory(caps: AgentSessionCapabilities, retryStartup: Boolean): List<AgentOption> {
+        val data = optional("agy-models", 15.seconds, retryStartup) ?: return caps.models
         val offered = caps.models.mapTo(mutableSetOf()) { it.id }
         val options = data.rows("models").flatMap { row ->
             val option = AgentOption.fromJson(row)
@@ -198,8 +200,9 @@ internal class HiveSeatClient(
         return options
     }
 
-    private suspend fun optional(op: String, timeout: Duration): JsonObject? = try {
-        bound.request(op, buildJsonObject {}, timeout) as? JsonObject
+    private suspend fun optional(op: String, timeout: Duration, retryStartup: Boolean): JsonObject? = try {
+        val call: suspend () -> Any? = { bound.request(op, buildJsonObject {}, timeout) }
+        (if (retryStartup) readWhenReady({ true }, optionalRoute = true) { call() } else call()) as? JsonObject
             ?: throw DshProtocolException("Missing $op response")
     } catch (error: DshRemoteException) {
         if (error.code !in unsupportedOperations) throw error
@@ -209,7 +212,7 @@ internal class HiveSeatClient(
     suspend fun change(previous: HiveSeatCatalog, pick: HiveSeatChoice): HiveSeatResult {
         val key = checkNotNull(target.key)
         require(previous.source === this && previous.canPick(pick))
-        val fresh = read()
+        val fresh = read(retryStartup = false)
         if (fresh.restart || fresh.channelId != previous.channelId) {
             return HiveSeatResult(fresh, HiveSeatIssue.Refused)
         }

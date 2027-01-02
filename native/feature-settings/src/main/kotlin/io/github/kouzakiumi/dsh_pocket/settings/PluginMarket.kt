@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
@@ -165,7 +166,7 @@ internal fun PluginMarket(
     ) {
         if (accepted == null) {
             if (linked == null) item { PluginTabs(strings, market = true, onInstalled) }
-            item { DshSettingsRow(pluginsMarketLoading, trailing = { CircularProgressIndicator() }) }
+            item { DshSettingsRow(pluginsMarketLoading, trailing = { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }) }
             return@DshSettingsScaffold
         }
         if (accepted == false) {
@@ -215,18 +216,22 @@ internal fun PluginMarket(
         }
         when {
             catalog == null && failed -> item { DshSettingsRow(pluginsMarketLoadFailed, value = commonRetry, onClick = { refresh++ }) }
-            catalog == null -> item { DshSettingsRow(pluginsMarketLoading, trailing = { CircularProgressIndicator() }) }
+            catalog == null -> item { DshSettingsRow(pluginsMarketLoading, trailing = { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }) }
             entries.isEmpty() -> item {
-                DshSettingsRow(if (linked == null) marketNoFilteredPlugins else marketLinkNotFound(linked))
+                DshSettingsSection {
+                    DshSettingsRow(if (linked == null) marketNoFilteredPlugins else marketLinkNotFound(linked))
+                }
             }
             else -> items(entries, key = { it.name }) { entry ->
-                val metrics = marketMetrics(stats[entry.name], choices?.get("plugin:" + entry.name)?.liked == true)
-                DshSettingsRow(
-                    title = entry.title, value = label(entry),
-                    leading = { PluginAvatar(entry.name, entry.title, entry.icon ?: installed[entry.name]?.meta?.icon, 40) },
-                    subtitle = listOfNotNull(metrics, entry.name + " · " + entry.summary).joinToString("\n"),
-                    modifier = Modifier.testTag("market-row:" + entry.name), onClick = { details = entry.name },
-                )
+                DshSettingsSection(Modifier.padding(vertical = 4.dp)) {
+                    val metrics = marketMetrics(stats[entry.name], choices?.get("plugin:" + entry.name)?.liked == true)
+                    DshSettingsRow(
+                        title = entry.title, value = label(entry),
+                        leading = { PluginAvatar(entry.name, entry.title, entry.icon ?: installed[entry.name]?.meta?.icon, 40) },
+                        subtitle = listOfNotNull(metrics, entry.name + " · " + entry.summary).joinToString("\n"),
+                        modifier = Modifier.testTag("market-row:" + entry.name), onClick = { details = entry.name },
+                    )
+                }
             }
         }
     }

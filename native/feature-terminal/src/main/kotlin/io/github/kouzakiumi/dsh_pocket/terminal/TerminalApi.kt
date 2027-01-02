@@ -6,6 +6,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -59,18 +60,18 @@ class TerminalApi(private val carrier: DshCarrier, private val current: () -> Bo
     }
 
     suspend fun environment(owner: String): TerminalEnvironment =
-        TerminalEnvironment.fromJson(call(operation(owner, "environment"), ownerArgs(owner)))
+        TerminalEnvironment.fromJson(readWhenReady(current) { call(operation(owner, "environment"), ownerArgs(owner)) })
 
     /** Installed shells, the default first; the Host's own terminals offer no choice. */
     suspend fun shells(owner: String): List<TerminalShell> = if (owner == HOST_TERMINAL_OWNER) {
         emptyList()
     } else {
-        (call("terminal/shells", ownerArgs(owner)) as? JsonArray).orEmpty().mapNotNull { TerminalShell.fromJson(it) }
+        (readWhenReady(current) { call("terminal/shells", ownerArgs(owner)) } as? JsonArray).orEmpty().mapNotNull { TerminalShell.fromJson(it) }
     }
 
     /** Terminals the Host keeps, exited ones included. Does not wake the Agent. */
     suspend fun list(owner: String): List<TerminalInfo> =
-        TerminalInfo.listFromJson(call(operation(owner, "list"), ownerArgs(owner, "sessionId")))
+        TerminalInfo.listFromJson(readWhenReady(current) { call(operation(owner, "list"), ownerArgs(owner, "sessionId")) })
 
     /** Idempotent for an open [id]; a closed id can never be created again. */
     suspend fun create(

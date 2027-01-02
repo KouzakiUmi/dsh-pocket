@@ -102,7 +102,9 @@ internal fun WebHomeRoute(
                     model.followWorkspace()
                 }
             }) else null,
-            saveFailed = failed, draft = draft, onDraftResult = { item, error ->
+            saveFailed = failed,
+            onRetrySave = { if (model.owns(carrier)) shell.change { interfaceMode(false) } },
+            draft = draft, onDraftResult = { item, error ->
                 if (item === draft) {
                     draft = null
                     issue = error

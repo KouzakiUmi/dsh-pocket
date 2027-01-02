@@ -326,7 +326,9 @@ private fun HiveWords(line: HiveLine, to: HiveRoomSeat?, quoted: String?, string
     val uris = LocalUriHandler.current
     fun openWebPage(url: String) {
         if ((url.startsWith("https://") || url.startsWith("http://")) && ChatMarkdownParser.isSafeLinkUrl(url)) {
-            runCatching { uris.openUri(url) }
+            runCatching { uris.openUri(url) }.onFailure {
+                Toast.makeText(context, strings.stateLinkOpenFailed, Toast.LENGTH_SHORT).show()
+            }
         }
     }
     val headline = remember(line.text) { hiveHeadline(line.text) }

@@ -407,7 +407,20 @@ private fun L10n.mediaSettings(
     if (embedded) return {
         Column(modifier.fillMaxWidth().testTag(if (launch) "appearance-launch-inline" else "appearance-wallpaper-inline")) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            error?.let { message -> Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) }
+            error?.let { message ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
+                    if ((broken && current == null) || saveError) {
+                        TextButton(onClick = ::save, enabled = !busy) {
+                            Text(if (broken && current == null) shellRestoreDefaults else commonRetry)
+                        }
+                    }
+                }
+            }
             choiceRows()
             if (current != null && current.on) {
                 DshSettingsDivider()

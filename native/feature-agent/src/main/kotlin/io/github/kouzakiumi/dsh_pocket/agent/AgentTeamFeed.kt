@@ -131,7 +131,7 @@ internal suspend fun observeTeam(
         seedJob = launch {
             if (!current()) return@launch
             try {
-                val result = directory.projections(lead)
+                val result = readWhenReady(current) { directory.projections(lead) }
                 ensureActive()
                 if (current() && projection.seed(ticket, result)) publish()
             } catch (cancelled: CancellationException) {
@@ -152,7 +152,7 @@ internal suspend fun observeTeam(
             if (!current() || !carrier.allowsEndpoint("session/list")) return@launch
             val cut = revision
             try {
-                val rows = directory.listSessions()
+                val rows = readWhenReady(current) { directory.listSessions() }
                 ensureActive()
                 if (cut == revision && current()) {
                     pendingDirectory = false

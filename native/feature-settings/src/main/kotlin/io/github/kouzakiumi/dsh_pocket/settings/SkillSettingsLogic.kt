@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -73,7 +74,7 @@ internal class CarrierHostSkillsGateway(
 ) : HostSkillsGateway {
     private val directory = SessionDirectory.from(carrier)
 
-    override suspend fun listSessions(): List<SessionSummary> = directory.listSessions()
+    override suspend fun listSessions(): List<SessionSummary> = readWhenReady({ true }) { directory.listSessions() }
 
     override suspend fun listSkills(sessionId: String): List<HostSkillInfo> {
         val args = buildJsonObject {
@@ -81,7 +82,7 @@ internal class CarrierHostSkillsGateway(
                 put("sessionId", sessionId)
             }
         }
-        return when (val result = carrier.call("skills/list", args)) {
+        return when (val result = readWhenReady({ true }) { carrier.call("skills/list", args) }) {
             is DshRpcResult.Ok -> parseHostSkills(result.value)
             is DshRpcResult.Error -> throw result.error
         }

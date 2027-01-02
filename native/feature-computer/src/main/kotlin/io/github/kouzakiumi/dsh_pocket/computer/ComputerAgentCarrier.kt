@@ -192,7 +192,7 @@ internal class ComputerAgentCarrier(
             checkLive()
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    continuation.resumeWith(Result.failure(DshTransportException("Agent Host unavailable")))
+                    continuation.resumeWith(Result.failure(DshTransportException("Agent Host unavailable", e)))
                 }
                 override fun onResponse(call: Call, response: Response) {
                     continuation.resumeWith(runCatching {

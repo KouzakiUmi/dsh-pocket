@@ -424,7 +424,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.hostSkillListItems(
         item(key = "host-error") {
             DshSettingsSection(
                 modifier = Modifier
-                    .padding(horizontal = DshSpace.md)
                     .testTag(SkillSettingsTags.Error),
             ) {
                 Column(
@@ -459,7 +458,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.hostSkillListItems(
         item(key = "host-empty") {
             DshSettingsSection(
                 modifier = Modifier
-                    .padding(horizontal = DshSpace.md)
                     .testTag(SkillSettingsTags.Empty),
             ) {
                 Column(
@@ -507,7 +505,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.hostSkillListItems(
     item(key = "host-list") {
         DshSettingsSection(
             footer = strings.featuresSkillsSourceHint,
-            modifier = Modifier.padding(horizontal = DshSpace.md),
         ) {
             if (shown.isEmpty()) {
                 Text(
@@ -589,7 +586,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.hostSkillDetailItems(
         DshSettingsSection(
             title = strings.featuresSkillsCallHint,
             footer = strings.featuresSkillsSourceHint,
-            modifier = Modifier.padding(horizontal = DshSpace.md),
         ) {
             Column(
                 modifier = Modifier
@@ -670,7 +666,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillListItems(
         item(key = "local-unavailable") {
             DshSettingsSection(
                 modifier = Modifier
-                    .padding(horizontal = DshSpace.md)
                     .testTag(SkillSettingsTags.LocalUnavailable),
             ) {
                 Column(
@@ -715,7 +710,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillListItems(
         item(key = "local-error") {
             DshSettingsSection(
                 modifier = Modifier
-                    .padding(horizontal = DshSpace.md)
                     .testTag(SkillSettingsTags.Error),
             ) {
                 Column(
@@ -747,7 +741,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillListItems(
     }
 
     item(key = "local-learn") {
-        DshSettingsSection(modifier = Modifier.padding(horizontal = DshSpace.md)) {
+        DshSettingsSection {
             DshSettingsSwitchRow(
                 title = strings.phoneSkillsLearn,
                 subtitle = if (state.localLearn) strings.phoneSkillsLearnHint else strings.phoneSkillsLearnOffHint,
@@ -763,7 +757,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillListItems(
         item(key = "local-drafts") {
             DshSettingsSection(
                 title = strings.phoneSkillsTabDrafts(state.localDrafts.size.toLong()),
-                modifier = Modifier.padding(horizontal = DshSpace.md),
             ) {
                 state.localDrafts.forEachIndexed { idx, draft ->
                     if (idx > 0) DshSettingsDivider()
@@ -832,7 +825,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillListItems(
         val shown = state.filteredLocalSkills
         DshSettingsSection(
             title = strings.phoneSkillsTabMine,
-            modifier = Modifier.padding(horizontal = DshSpace.md),
         ) {
             if (shown.isEmpty()) {
                 Text(
@@ -899,7 +891,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillDetailItems
     val detail = state.selectedLocalDetail
 
     item(key = "local-detail-header") {
-        DshSettingsSection(modifier = Modifier.padding(horizontal = DshSpace.md)) {
+        DshSettingsSection {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -931,7 +923,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillDetailItems
         item(key = "local-detail-when") {
             DshSettingsSection(
                 title = strings.phoneSkillFieldWhen,
-                modifier = Modifier.padding(horizontal = DshSpace.md),
             ) {
                 Text(
                     text = summary.whenToUse,
@@ -955,7 +946,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillDetailItems
         }
     } else if (state.localDetailError != null && detail == null) {
         item(key = "local-detail-error") {
-            DshSettingsSection(modifier = Modifier.padding(horizontal = DshSpace.md)) {
+            DshSettingsSection {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -986,7 +977,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillDetailItems
                 item(key = "section-$title") {
                     DshSettingsSection(
                         title = title,
-                        modifier = Modifier.padding(horizontal = DshSpace.md),
                     ) {
                         SelectionContainer {
                             Text(
@@ -1002,7 +992,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillDetailItems
     }
 
     item(key = "local-detail-actions") {
-        DshSettingsSection(modifier = Modifier.padding(horizontal = DshSpace.md)) {
+        DshSettingsSection {
             if (detail != null && detail.history.isNotEmpty()) {
                 TextButton(
                     onClick = { onRequestRestore(summary, detail.history.firstOrNull()) },

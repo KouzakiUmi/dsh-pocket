@@ -660,7 +660,9 @@ class AgentController(
         }
         scope.launch {
             val history = try {
-                val rows = operations.sessions(query.backendId, cwd = cwd, lang = lang, catalogScope = expected)
+                val rows = readWhenReady({ current() }) {
+                    operations.sessions(query.backendId, cwd = cwd, lang = lang, catalogScope = expected)
+                }
                 if (!current() || !isActive) return@launch
                 val filtered = if (cwd == null) rows else rows.filter {
                     it.cwd.isNotBlank() && it.cwd.trimEnd('/', '\\') == cwd.trimEnd('/', '\\')
@@ -1113,7 +1115,9 @@ class AgentController(
             try {
                 if (!owns(pending)) return@launch
                 if (action == CodexCopyAction.Request) {
-                    val offer = operations.codexForkOffer(source, shown.cwd, shown.catalogScope)
+                    val offer = readWhenReady({ owns(pending) }) {
+                        operations.codexForkOffer(source, shown.cwd, shown.catalogScope)
+                    }
                     if (owns(pending)) finish(CodexCopyState(CopyPhase.Confirm, offer))
                 } else {
                     val copy = operations.codexFork(checkNotNull(previous.offer))
@@ -2305,8 +2309,10 @@ class AgentController(
         }
         if (!current()) return
         val transcript = try {
-            val preview = operations.preview(original.backendId, sessionId, original.cwd.ifBlank { null },
-                limit = limit, catalogScope = original.catalogScope)
+            val preview = readWhenReady({ current() }) {
+                operations.preview(original.backendId, sessionId, original.cwd.ifBlank { null },
+                    limit = limit, catalogScope = original.catalogScope)
+            }
             if (!current()) return
             AgentTimeline(strings = strings).apply { apply(preview?.events.orEmpty(), original.backendId) }.snapshot().readOnly()
         } catch (cancelled: CancellationException) {
@@ -2391,7 +2397,7 @@ class AgentController(
         suspend fun catalogPair(id: String, setting: AgentSetting): Boolean? {
             if (!stillOwns()) return null
             val catalog = try {
-                operations.agyModels()
+                readWhenReady({ stillOwns() }) { operations.agyModels() }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -2902,7 +2908,7 @@ class AgentController(
         scope.launch {
             if (!current()) return@launch
             val rows = try {
-                operations.commands(key)
+                readWhenReady(::current) { operations.commands(key) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

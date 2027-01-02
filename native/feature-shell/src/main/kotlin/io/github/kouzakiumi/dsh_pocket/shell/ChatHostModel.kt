@@ -152,7 +152,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             host === this && connection.hasDsh && current() && status != ChatHomeStatus.SignInRequired
         }) {
             check(carrier.allowsEndpoint("models/catalog"))
-            directory.listModels()
+            readWhenReady({
+                host === this && connection.hasDsh && current() && status != ChatHomeStatus.SignInRequired
+            }) { directory.listModels() }
         }
         var catalog by mutableStateOf(newCatalog())
             private set
@@ -1503,7 +1505,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 if (source !== directoryHost || inbox?.current !== delivery) return@launchDirectoryTask
                 delivery.createdId = checkNotNull(created)
             }
-            var all = source.directory.listSessions()
+            var all = readWhenReady({ source === directoryHost && source.current() }) { source.directory.listSessions() }
             var rows = all.filterNot { it.isSubagent }
             ensureActive()
             if (source !== directoryHost) return@launchDirectoryTask
@@ -1511,7 +1513,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             sessions = rows
             while (refreshQueued && source === directoryHost) {
                 refreshQueued = false
-                all = source.directory.listSessions()
+                all = readWhenReady({ source === directoryHost && source.current() }) { source.directory.listSessions() }
                 rows = all.filterNot { it.isSubagent }
                 ensureActive()
                 if (source !== directoryHost) return@launchDirectoryTask

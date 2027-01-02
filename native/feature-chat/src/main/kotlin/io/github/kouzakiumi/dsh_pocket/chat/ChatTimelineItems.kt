@@ -1,6 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -326,8 +331,7 @@ private fun AssistantMessage(
             ProcessCard(itemKey, item.reasoning, !hasText && item.streaming, labels,
                 onLink, onImage)
         } else if (!hasText && item.streaming) {
-            Text(labels.visualStrings?.chatReplying ?: labels.streaming, style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ChatTypingIndicator(labels.visualStrings?.chatReplying ?: labels.streaming)
         }
         if (hasText) {
             val style = DshThemeTokens.style
@@ -1109,6 +1113,41 @@ private fun FileAttachmentTile(
             )
             file.bytes?.let { bytes ->
                 Text(text = bytes.toString(), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatTypingIndicator(label: String) {
+    val animated = LocalChatPreferences.current.animations && systemMotionAllowed()
+    val dotColor = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = Modifier
+            .padding(vertical = 8.dp, horizontal = 4.dp)
+            .semantics(mergeDescendants = true) { contentDescription = label },
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (animated) {
+            val transition = rememberInfiniteTransition(label = "typing")
+            val phase by transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1200, easing = LinearEasing),
+                ),
+                label = "typingPhase",
+            )
+            repeat(3) { index ->
+                val wave = ((phase - index * 0.18f + 1f) % 1f)
+                val alpha = if (wave < 0.5f) 0.3f + (wave * 2f) * 0.7f else 1f - ((wave - 0.5f) * 2f) * 0.7f
+                Box(Modifier.size(7.dp).background(dotColor.copy(alpha = alpha), androidx.compose.foundation.shape.CircleShape))
+            }
+        } else {
+            repeat(3) { index ->
+                val alpha = 0.45f + index * 0.2f
+                Box(Modifier.size(7.dp).background(dotColor.copy(alpha = alpha), androidx.compose.foundation.shape.CircleShape))
             }
         }
     }

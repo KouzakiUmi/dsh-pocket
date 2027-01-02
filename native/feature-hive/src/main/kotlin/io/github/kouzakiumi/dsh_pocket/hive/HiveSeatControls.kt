@@ -248,8 +248,9 @@ private fun HiveSeatModeSheet(
     val modes = hiveModes(agent, localDsh, advertised)
     val effective = current?.takeIf { it in modes } ?: hiveDefaultMode(agent)
     var risk by remember(current, enabled, modes) { mutableStateOf<String?>(null) }
+    val canDismiss by rememberUpdatedState(!writing)
     val sheet = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true, confirmValueChange = { !writing || it != SheetValue.Hidden },
+        skipPartiallyExpanded = true, confirmValueChange = { canDismiss || it != SheetValue.Hidden },
     )
     DshBottomSheet(
         onDismissRequest = { if (!writing) onDismiss() }, title = strings.hiveSeatModeTitle(name),

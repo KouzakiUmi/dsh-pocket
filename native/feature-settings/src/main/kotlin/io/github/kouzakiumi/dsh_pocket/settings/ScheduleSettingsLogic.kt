@@ -81,6 +81,7 @@ import java.time.Instant
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -993,7 +994,7 @@ internal class CarrierScheduleSettingsGateway(
         task.usesTargetProtocol && !task.isEnded && carrier.allowsEndpoint("schedule/edit")
 
     override suspend fun listCatalog(): List<ScheduleTask> {
-        val value = unwrapResult(carrier.call("schedule/catalog"))
+        val value = unwrapResult(readWhenReady({ true }) { carrier.call("schedule/catalog") })
         val list = value as? JsonArray ?: return emptyList()
         return list.mapNotNull(ScheduleTask::fromJson)
     }
@@ -1009,7 +1010,7 @@ internal class CarrierScheduleSettingsGateway(
                 if (before != null) put("before", before)
             }
         }
-        val value = unwrapResult(carrier.call("schedule/history", args)) as? JsonObject ?: JsonObject(emptyMap())
+        val value = unwrapResult(readWhenReady({ true }) { carrier.call("schedule/history", args) }) as? JsonObject ?: JsonObject(emptyMap())
         val code = value.scheduleStr("code")
         if (code != null) return ScheduleHistory(missing = code)
         val retention = value.scheduleObj("retention")

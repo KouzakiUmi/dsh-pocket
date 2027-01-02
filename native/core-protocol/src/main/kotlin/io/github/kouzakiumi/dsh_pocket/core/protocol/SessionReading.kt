@@ -71,6 +71,10 @@ private data class ReadingEvent(val stream: String, val epoch: Long, val data: J
  * on the same connection. Invalidate the last grant in the socket callback, even if a UI
  * frame or a queued baseline has yet to run. Never replay a mark on another connection.
  */
+private val READING_STARTUP_RETRY_CODES = setOf(
+    "gateway/not-ready", "gateway/service-unavailable", "gateway/unavailable", "unavailable", "not-ready",
+)
+
 fun sessionReadingBoards(carrier: DshCarrier, current: () -> Boolean): Flow<SessionReadingBoard?> = flow {
     if (!carrier.allowsEndpoint(ACCESS) || !carrier.allowsEndpoint(READING)) return@flow
     while (current()) {
@@ -79,6 +83,12 @@ fun sessionReadingBoards(carrier: DshCarrier, current: () -> Boolean): Flow<Sess
         } catch (lost: DshCarrierLostException) {
             emit(null)
         } catch (lost: DshTransportException) {
+            emit(null)
+        } catch (http: DshHttpException) {
+            if (http.statusCode !in 502..504) throw http
+            emit(null)
+        } catch (remote: DshRemoteException) {
+            if (remote.code !in READING_STARTUP_RETRY_CODES) throw remote
             emit(null)
         }
         delay(500)

@@ -65,6 +65,28 @@ internal class McpHostPage(private val host: PresetHost, private val scope: Coro
         update { api.write(form.before, name, value) }
     }
 
+    fun reloadEditor(form: McpHostEditor) {
+        if (busy || editor !== form || !scope.isActive || !host.live()) return
+        busy = true
+        issue = null
+        scope.launch {
+            try {
+                val loaded = api.read()
+                host.verify()
+                snapshot = loaded
+                val freshRow = form.row?.let { original -> loaded?.rows?.singleOrNull { it.name == original.name } }
+                if (loaded != null && (form.row == null || freshRow != null)) {
+                    editor = McpHostEditor(loaded, freshRow).apply { draft = form.draft }
+                } else {
+                    editor = null
+                }
+            } catch (error: Exception) {
+                val failure = error.presetIssue()
+                if (host.live()) issue = failure
+            } finally { busy = false }
+        }
+    }
+
     private fun update(block: suspend () -> McpHostSnapshot?) {
         if (busy || !scope.isActive || !host.live()) return
         busy = true
@@ -78,7 +100,7 @@ internal class McpHostPage(private val host: PresetHost, private val scope: Coro
             } catch (error: Exception) {
                 val failure = error.presetIssue()
                 if (host.live()) {
-                    if (editor == null) snapshot = null
+                    if (editor == null && failure == PresetIssue.Changed) snapshot = null
                     if (failure != PresetIssue.Unavailable || editor != null) issue = failure
                 }
             } finally { busy = false }
@@ -126,8 +148,9 @@ internal fun McpHostForm(
     BackHandler { back() }
     DshSettingsScaffold(
         title = original?.name ?: s.mcpHostAdd,
-        modifier = modifier.testTag("mcp-host-form"),
+        modifier = modifier.imePadding().testTag("mcp-host-form"),
         onNavigateBack = ::back,
+        backEnabled = !busy,
         backContentDescription = s.commonBack,
         actions = {
             if (writable) TextButton(::save, Modifier.testTag("mcp-host-save"), enabled = enabled) { Text(s.commonSave) }
@@ -148,7 +171,24 @@ internal fun McpHostForm(
                     null -> null
                     else -> s.connectorsFailed
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                val needsReload = page.issue in setOf(PresetIssue.Conflict, PresetIssue.Unconfirmed)
+                error?.let { message ->
+                    if (needsReload) Surface(
+                        Modifier.fillMaxWidth(),
+                        shape = DshThemeTokens.style.cardShape(),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall)
+                            TextButton({ page.reloadEditor(editor) }, enabled = !busy,
+                                modifier = Modifier.testTag("mcp-host-reload")) { Text(s.commonRetry) }
+                        }
+                    } else Text(message, color = MaterialTheme.colorScheme.error)
+                }
                 if (original == null) OutlinedTextField(draft.name, { editor.draft = draft.copy(name = it) },
                     Modifier.fillMaxWidth().testTag("mcp-host-name"), enabled = enabled, singleLine = true,
                     label = { Text(s.mcpNameHint) })

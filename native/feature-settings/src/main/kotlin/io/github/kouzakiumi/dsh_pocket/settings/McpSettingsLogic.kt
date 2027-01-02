@@ -5,6 +5,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -379,7 +380,7 @@ internal class CarrierMcpSettingsGateway(
         // Rechecking an uncertain import must be read-only, even if Connectors disappeared.
         val list = if (allowEnable) enable() else listCustomServers()
         if (list?.available != true) invalidMcp()
-        val value = call(EP_SCAN, buildJsonObject {})
+        val value = readWhenReady({ current() && canImport }) { call(EP_SCAN, buildJsonObject {}) }
         currentCoroutineContext().ensureActive()
         if (!current() || !canImport) throw DshClosedException()
         return McpImportPlan.fromJson(value).also { preview = it }
@@ -415,7 +416,7 @@ internal class CarrierMcpSettingsGateway(
     override suspend fun canEnable(): Boolean {
         val caps = plugins.capabilities()
         return caps.canListBundles && caps.canToggleBundles && capabilities().canListCustom &&
-            plugins.listBundles().any { it.name == CONNECTORS && it.availability != "missing" }
+            readWhenReady(current) { plugins.listBundles() }.any { it.name == CONNECTORS && it.availability != "missing" }
     }
 
     override suspend fun enable(): CustomMcpServerList? {

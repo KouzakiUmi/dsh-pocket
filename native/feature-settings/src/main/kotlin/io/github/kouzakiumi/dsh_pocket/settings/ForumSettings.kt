@@ -64,6 +64,7 @@ fun ForumSettings(
     var returnAfterLogin by remember { mutableStateOf<Pair<String, ForumLink>?>(null) }
     var waiting by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var restored by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<ForumConfirm?>(null) }
     var address by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
@@ -91,6 +92,7 @@ fun ForumSettings(
         // Never leave the previous site's login active if a new vault entry is unreadable.
         api = null
         api = ForumApi(base, if (forumTransportAllowed(base)) auth.session(base) else null)
+        restored = true
     }
 
     fun execute(error: String, block: suspend () -> Unit) {
@@ -168,7 +170,7 @@ fun ForumSettings(
     if (host == null) {
         DshSettingsScaffold(s.remoteForum, onNavigateBack = onBack, backContentDescription = s.commonBack) {
             item {
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (busy || (!restored && welcome == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else DshSettingsSection {
                     DshSettingsRow(s.commonRetry, subtitle = welcome,
                         onClick = { execute(s.remoteForumErrOpen) { restore() } })

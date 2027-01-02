@@ -23,6 +23,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import java.time.Instant
 
 /** Owned by one shell login, engine visit and selected workspace. The embedded route
@@ -124,8 +125,10 @@ class AgentDrawerBinding(
             suspend fun sessions(folder: String?): List<AgentSessionSummary> {
                 check(owns() && !detecting && !unavailable)
                 return try {
-                    AgentOperations(channel).sessions(backendId, cwd = folder, lang = strings.locale.tag,
-                        catalogScope = if (catalog == null) backend?.catalogScope else snapshots?.catalogScope).also {
+                    readWhenReady({ owns() && !detecting && !unavailable }) {
+                        AgentOperations(channel).sessions(backendId, cwd = folder, lang = strings.locale.tag,
+                            catalogScope = if (catalog == null) backend?.catalogScope else snapshots?.catalogScope)
+                    }.also {
                         if (owns()) {
                             retriedCatalog = false
                             controller.confirmSaved(backendId, it)

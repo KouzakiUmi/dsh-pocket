@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlin.time.Duration
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -120,6 +121,67 @@ class PermissionSettingsLogicTest {
             api.apply(page, PermissionAction.Reset)
         }.exceptionOrNull()?.presetIssue())
         assertEquals(1, carrier.calls.count { it == "settings/mutate" })
+    }
+
+    @Test fun readRetriesStartupUnavailableWhileApplyDoesNotRetryMutations(): Unit = runBlocking {
+        var catalogReads = 0
+        var mutateCalls = 0
+        var commandCalls = 0
+        var failCatalog = true
+        var failMutate = false
+        var failCommand = false
+        val carrier = PresetTestCarrier { endpoint, _ ->
+            when (endpoint) {
+                "settings/describe" -> Json.parseToJsonElement(
+                    """{"namespaces":[{"ns":"permission","revision":3,"value":{"defaultPreset":"read-only"}}]}""",
+                )
+                "permissionPresets/catalog" -> {
+                    catalogReads++
+                    if (failCatalog && catalogReads == 1) {
+                        throw DshRemoteException("gateway/invocation-unavailable", "starting")
+                    }
+                    Json.parseToJsonElement("""{"options":[{"value":"read-only"},{"value":"workspace-write"}]}""")
+                }
+                "session/projections" -> Json.parseToJsonElement(
+                    """{"values":{"permissions":{"currentValue":"read-only"}}}""",
+                )
+                "settings/mutate" -> {
+                    mutateCalls++
+                    if (failMutate) throw DshRemoteException("gateway/invocation-unavailable", "starting")
+                    null
+                }
+                "commands/execute" -> {
+                    commandCalls++
+                    if (failCommand) throw DshRemoteException("gateway/invocation-unavailable", "starting")
+                    Json.parseToJsonElement("""{"result":{"kind":"success"}}""")
+                }
+                else -> error(endpoint)
+            }
+        }
+        val api = PermissionSettingsApi(PresetHost(carrier) { true }, "s", null)
+        val loaded = withContext(HostReadDelay { }) { api.read() }
+        assertEquals(2, catalogReads)
+        assertEquals(listOf("read-only", "workspace-write"), loaded.options.map { it.id })
+        failCatalog = false
+
+        failCommand = true
+        val sessionErr = runCatching {
+            withContext(HostReadDelay { }) {
+                api.apply(loaded, PermissionAction.Session(loaded.options.last()))
+            }
+        }.exceptionOrNull()
+        assertEquals(PresetIssue.Unavailable, sessionErr?.presetIssue())
+        assertEquals(1, commandCalls)
+
+        failCommand = false
+        failMutate = true
+        val defaultErr = runCatching {
+            withContext(HostReadDelay { }) {
+                api.apply(loaded, PermissionAction.Default(loaded.options.last()))
+            }
+        }.exceptionOrNull()
+        assertEquals(PresetIssue.Unavailable, defaultErr?.presetIssue())
+        assertEquals(1, mutateCalls)
     }
 
     @Test fun targetedRepairKeepsSiblingSettingsAndIgnoresUnsupportedInput() {

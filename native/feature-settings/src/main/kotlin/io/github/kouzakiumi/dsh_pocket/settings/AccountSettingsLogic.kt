@@ -168,6 +168,11 @@ internal class AccountService(
         return host.request(endpoint, args, 15.seconds)
     }
 
+    private suspend fun readRpc(endpoint: String, args: JsonObject = JsonObject(emptyMap())): JsonElement? {
+        if (!supported) presetFail(PresetIssue.Unavailable)
+        return host.read(endpoint, args, 15.seconds)
+    }
+
     private fun clientArgs() = buildJsonObject {
         putJsonObject("client") {
             put("version", version)
@@ -176,7 +181,8 @@ internal class AccountService(
         }
     }
 
-    suspend fun state() = AccountView.parse(rpc("account/getState"))
+    suspend fun state(retryStartup: Boolean = true) =
+        AccountView.parse(if (retryStartup) readRpc("account/getState") else rpc("account/getState"))
     suspend fun start() = AccountView.parse(rpc("account/startSignIn", buildJsonObject {
         put("client", clientArgs().getValue("client"))
         put("callbackOrigin", origin)
@@ -188,27 +194,29 @@ internal class AccountService(
         return AccountView.parse(rpc("account/cancelSignIn", buildJsonObject { put("attemptId", view.attempt) }))
     }
 
-    suspend fun profile(): AccountProfile? = host.optional {
-        val reply = rpc("account/getProfile", clientArgs()).presetObject()
+    suspend fun profile(retryStartup: Boolean = true): AccountProfile? = host.optional {
+        val reply = (if (retryStartup) readRpc("account/getProfile", clientArgs()) else rpc("account/getProfile", clientArgs())).presetObject()
         requirePreset(reply.textField("status") == "ready")
         val user = reply["value"].presetObject()
         AccountProfile(user.textField("id"), user.textField("name")?.trim(),
             user.textField("contact")?.trim()?.takeIf { '*' in it }, avatarUrl(user.textField("avatarUrl", 4096)?.trim()))
     }
 
-    suspend fun balance(): AccountWallets? = host.optional {
-        val reply = rpc("account/getBalance", clientArgs()).presetObject()
+    suspend fun balance(retryStartup: Boolean = true): AccountWallets? = host.optional {
+        val reply = (if (retryStartup) readRpc("account/getBalance", clientArgs()) else rpc("account/getBalance", clientArgs())).presetObject()
         requirePreset(reply.textField("status") == "ready")
         accountWallets(reply["value"], reply["bonusWallets"])
     }
 
-    suspend fun running(): Boolean? = host.optional { rpc("account/hasRunningAccountTasks").presetFlag() }
+    suspend fun running(retryStartup: Boolean = true): Boolean? = host.optional {
+        (if (retryStartup) readRpc("account/hasRunningAccountTasks") else rpc("account/hasRunningAccountTasks")).presetFlag()
+    }
 
     suspend fun signOut(expectedId: String?, wasRunning: Boolean?, current: () -> Boolean): AccountView {
-        if (!current() || !state().signedIn || expectedId != profile()?.id ||
-            (wasRunning == false && running() != false) || !current()) presetFail(PresetIssue.Conflict)
+        if (!current() || !state(retryStartup = false).signedIn || expectedId != profile(retryStartup = false)?.id ||
+            (wasRunning == false && running(retryStartup = false) != false) || !current()) presetFail(PresetIssue.Conflict)
         val result = AccountView.parse(rpc("account/signOut", clientArgs()))
-        if (result.signedIn || state().signedIn) presetFail(PresetIssue.Unconfirmed)
+        if (result.signedIn || state(retryStartup = false).signedIn) presetFail(PresetIssue.Unconfirmed)
         return result
     }
 

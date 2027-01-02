@@ -496,6 +496,7 @@ fun WebHome(
     adapt: Boolean, s: L10n, current: () -> Boolean, onSession: (String?) -> Unit,
     onNative: () -> Unit, onSettings: () -> Unit, onHost: () -> Unit, onBack: () -> Unit,
     pending: Boolean = false, retry: (() -> Unit)? = null, saveFailed: Boolean = false,
+    onRetrySave: (() -> Unit)? = null,
     draft: WebHomeDraft? = null, onDraftResult: (WebHomeDraft, String?) -> Unit = { _, _ -> },
     restore: () -> String? = { initial },
     launch: WebLaunch? = null, onLaunched: (WebLaunch) -> Unit = {},
@@ -526,7 +527,7 @@ fun WebHome(
     }
     var sheet by remember(bridge) { mutableStateOf(false) }
     WebPage(bridge, s, local, onBack, handle = { sheet = true }, backEnabled = !sheet, relay = relay,
-        sidebar = host != null && !pending && retry == null, saveFailed = saveFailed) {
+        sidebar = host != null && !pending && retry == null, saveFailed = saveFailed, onRetrySave = onRetrySave) {
         when {
             relay && remote != null -> remote(current, null)
             pending -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -543,7 +544,7 @@ fun WebHome(
         }
     }
     if (sheet) DshBottomSheet({ sheet = false }, title = "DSH", closeContentDescription = s.commonClose) {
-        DshSettingsSection(Modifier.padding(horizontal = 16.dp)) {
+        DshSettingsSection {
             DshSettingsRow(s.webSwitchToNative, leading = { ChatGlyph(0xe011) }, showChevron = false,
                 onClick = { sheet = false; onNative() })
             DshSettingsRow(s.webAppSettings, leading = { ChatGlyph(0xe03c) }, onClick = { sheet = false; onSettings() })
@@ -559,6 +560,7 @@ fun WebHome(
 internal fun WebPage(
     bridge: WebHomeBridge, s: L10n, local: Boolean, onBack: () -> Unit, handle: (() -> Unit)? = null,
     backEnabled: Boolean = true, relay: Boolean = false, sidebar: Boolean = true, saveFailed: Boolean = false,
+    onRetrySave: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -599,7 +601,12 @@ internal fun WebPage(
             key(bridge) { Box(Modifier.fillMaxSize(), content = content) }
             val snackBottom = (maxOf(viewport.keyboard.toFloat(), bottom)).coerceAtLeast(12f)
             val messageBox = Modifier.align(Alignment.BottomCenter).padding(bottom = snackBottom.dp)
-            if (saveFailed) Snackbar(messageBox) { Text(s.commonSaveFailedRetry) }
+            if (saveFailed) Snackbar(
+                modifier = messageBox,
+                action = onRetrySave?.let { action ->
+                    { TextButton(onClick = action) { Text(s.commonRetry) } }
+                },
+            ) { Text(s.commonSaveFailedRetry) }
             else SnackbarHost(messages, messageBox)
             if (chrome != WebChrome.Compact && !(chrome == WebChrome.Seat && bridge.covered)) {
                 WebControls(

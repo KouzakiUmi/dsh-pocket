@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -15,6 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,6 +39,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAccountQuota
 import kotlinx.coroutines.CancellationException
@@ -235,12 +238,22 @@ internal fun AgentPanelBack(title: String, strings: L10n, onBack: () -> Unit, ac
 
 @Composable
 internal fun AgentReadError(message: String, strings: L10n, retry: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = DshSheetGutter),
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = DshSheetGutter, vertical = 4.dp),
+        shape = DshThemeTokens.style.cardShape(),
+        color = MaterialTheme.colorScheme.errorContainer,
     ) {
-        Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
-        TextButton(retry, Modifier.testTag(AgentActivityTags.Retry)) { Text(strings.commonRetry) }
+        Row(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(DshIcons.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(18.dp))
+            Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer)
+            TextButton(retry, Modifier.testTag(AgentActivityTags.Retry)) { Text(strings.commonRetry) }
+        }
     }
 }
 

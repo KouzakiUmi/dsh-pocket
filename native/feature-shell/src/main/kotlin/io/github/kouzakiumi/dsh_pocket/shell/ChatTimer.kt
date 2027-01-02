@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
@@ -23,6 +24,7 @@ internal fun rememberChatTimer(chat: Conversation, host: String?, strings: L10n)
             explain = false
             runCatching { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
+                .onFailure { Toast.makeText(context, strings.stateLinkOpenFailed, Toast.LENGTH_SHORT).show() }
         }) { Text(strings.viewTimerAlarmSettings) } })
     return remember(chat, host, app) {
         { alarm: VisualTimerAlarm ->

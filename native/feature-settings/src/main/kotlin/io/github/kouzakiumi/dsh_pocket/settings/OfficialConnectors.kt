@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
@@ -85,7 +86,7 @@ internal class OfficialConnectors(
                     check(result.succeeded)
                     restart = result.needsRestart
                 }
-                val rows = gateway.listBundles()
+                val rows = if (before == null) readWhenReady(current) { gateway.listBundles() } else gateway.listBundles()
                 ensureActive()
                 if (!current()) return@launch
                 bundles = rows

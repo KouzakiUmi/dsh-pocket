@@ -100,8 +100,8 @@ internal class PairingAccount(
         if (this["type"].text() in setOf("snapshot", "credentials-changed")) this["state"].obj() else this
 
     suspend fun profile(): String? {
-        if (call("getState").state().str("status") != "credential-stored") return null
-        val result = call("getProfile", buildJsonObject { put("client", metadata) })
+        if (readWhenReady({ true }) { call("getState") }.state().str("status") != "credential-stored") return null
+        val result = readWhenReady({ true }) { call("getProfile", buildJsonObject { put("client", metadata) }) }
         if (result["status"].text() != "ready") throw RelayFailure("LOCAL_REQUIRED")
         return result["value"].obj().str("id", 256).trim().takeIf { it.isNotEmpty() }
     }

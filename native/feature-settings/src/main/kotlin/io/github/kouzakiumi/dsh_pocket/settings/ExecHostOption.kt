@@ -74,7 +74,7 @@ internal class ExecHostOption(
         latest = null
         if (!owner.allows(STATE)) return null
         val body = try {
-            owner.request(STATE, args).presetObject()
+            owner.read(STATE, args, optionalRoute = true).presetObject()
         } catch (error: DshHttpException) {
             if (error.statusCode == 404) return null
             throw error
@@ -105,7 +105,7 @@ internal class ExecHostOption(
         require(path == null || path.length in 1..4096 && path.isNotBlank() && path.none(Char::isISOControl))
         val ticket = ++generation
         listing = null
-        val body = owner.request(LIST, buildJsonObject {
+        val body = owner.read(LIST, buildJsonObject {
             put("handle", host.handle)
             if (path != null) put("path", path)
         }).presetObject()

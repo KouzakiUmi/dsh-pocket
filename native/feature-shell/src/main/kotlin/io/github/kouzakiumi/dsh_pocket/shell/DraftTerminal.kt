@@ -51,7 +51,7 @@ internal suspend fun DraftTerminalFolder.open(
         created.sessionId
     }
     check(current() && !draft.busy && draft.effectivePreset() == preset)
-    val row = directory.listSessions().singleOrNull { it.sessionId == session }
+    val row = readWhenReady(current) { directory.listSessions() }.singleOrNull { it.sessionId == session }
     currentCoroutineContext().ensureActive()
     check(current() && row != null && !row.isSubagent && (cwd == null || row.cwd == cwd))
     session

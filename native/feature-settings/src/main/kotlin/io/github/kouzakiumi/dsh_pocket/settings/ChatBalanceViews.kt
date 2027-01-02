@@ -178,12 +178,17 @@ internal fun BalanceCard(s: L10n, title: Boolean = true) {
                         }
                         TopUp(s)
                     }
-                } else Text(when {
-                    state.status == BalanceStatus.Invalid -> s.viewBalanceKeyInvalid
-                    state.status == BalanceStatus.NoKey -> s.viewBalanceKeyRequired
-                    state.loading || state.status == BalanceStatus.Unknown -> s.viewBalanceChecking
-                    else -> s.viewBalanceCheckFailed
-                }, color = color)
+                } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(when {
+                        state.status == BalanceStatus.Invalid -> s.viewBalanceKeyInvalid
+                        state.status == BalanceStatus.NoKey -> s.viewBalanceKeyRequired
+                        state.loading || state.status == BalanceStatus.Unknown -> s.viewBalanceChecking
+                        else -> s.viewBalanceCheckFailed
+                    }, Modifier.weight(1f), color = color)
+                    if (state.status == BalanceStatus.Failed && !state.loading) {
+                        TextButton({ owner.refresh() }, Modifier.testTag("balance-retry")) { Text(s.commonRetry) }
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s.viewBalanceAlert, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     Box {

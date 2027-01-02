@@ -18,12 +18,12 @@ import org.junit.Test
 class WorkspaceExecHostsTest {
  @get:Rule val rule=createComposeRule()
  private val en=L10n.of(L10nLocale.En); private val picked=mutableListOf<String>(); private val opened=mutableListOf<Triple<String,String,JsonObject>>()
- private class Fake(val owner:WorkspaceExecHostsTest,val allowed:Boolean=true,val gate:CompletableDeferred<Unit>?=null,val connectError:Boolean=false,val listError:Boolean=false,val createError:Boolean=false):DshCarrier {
-  override val kind="test"; val calls=mutableListOf<Pair<String,JsonObject>>(); var listCount=0; var attempts=0
+ private class Fake(val owner:WorkspaceExecHostsTest,val allowed:Boolean=true,val gate:CompletableDeferred<Unit>?=null,val connectError:Boolean=false,val listError:Boolean=false,val createError:Boolean=false,var watchErrorOnce:Boolean=false):DshCarrier {
+  override val kind="test"; val calls=mutableListOf<Pair<String,JsonObject>>(); var listCount=0; var attempts=0; var watchCount=0
   override fun allowsEndpoint(e:String)=if(e.startsWith("execHostOption/")) allowed else true
   override suspend fun openLink(options:DshMuxOptions)=Link(this)
   override suspend fun call(e:String,a:JsonObject,timeout:Duration?):DshRpcResult { calls+=e to a; if(e.endsWith("listDirectories")){listCount++;attempts++;if(listError&&attempts==1)return DshRpcResult.Error(DshRemoteException("x","bad"));return DshRpcResult.Ok(buildJsonObject{put("path",a["path"]?.jsonPrimitive?.content?:"/remote");put("root","/");put("home","/remote");putJsonArray("crumbs"){};putJsonArray("directories"){add(buildJsonObject{put("name","project");put("path","/remote/project")})}})};if(e.endsWith("createWorkspace"))return if(createError)DshRpcResult.Error(DshRemoteException("x","bad")) else DshRpcResult.Ok(buildJsonObject{put("path","/stand-in/project")});return DshRpcResult.Ok(JsonObject(emptyMap())) }
-  inner class Link(val f:Fake):DshMuxLink {var cb:DshMuxFrameHandler?=null;override fun start(h:DshMuxFrameHandler,l:DshMuxLossHandler){cb=h};override fun open(id:String,e:String,p:JsonObject){owner.opened+=Triple(e,id,p);if(e.endsWith("watchHosts")){item(id,buildJsonObject{putJsonArray("hosts"){add(buildJsonObject{put("handle","ssh:work");put("displayName","Work")})}});end(id)}else if(e.endsWith("connect")){if(f.connectError)cb?.invoke(buildJsonObject{put("streamId",id);put("type","error");putJsonObject("error"){put("code","x");put("message","no")}})else{item(id,buildJsonObject{put("kind","stage");put("stage","authenticating")});if(f.gate==null)end(id)else f.gate.invokeOnCompletion{end(id)}}}};private fun item(id:String,v:JsonObject){cb?.invoke(buildJsonObject{put("streamId",id);put("type","item");put("value",v)})};private fun end(id:String){cb?.invoke(buildJsonObject{put("streamId",id);put("type","end")})};override fun sendItem(s:String,v:JsonElement?){};override fun endUplink(s:String){};override fun cancel(s:String){};override suspend fun close(c:Int,r:String){}}
+  inner class Link(val f:Fake):DshMuxLink {var cb:DshMuxFrameHandler?=null;override fun start(h:DshMuxFrameHandler,l:DshMuxLossHandler){cb=h};override fun open(id:String,e:String,p:JsonObject){owner.opened+=Triple(e,id,p);if(e.endsWith("watchHosts")){f.watchCount++;if(f.watchErrorOnce){f.watchErrorOnce=false;cb?.invoke(buildJsonObject{put("streamId",id);put("type","error");putJsonObject("error"){put("code","x");put("message","watch-bad")}})}else{item(id,buildJsonObject{putJsonArray("hosts"){add(buildJsonObject{put("handle","ssh:work");put("displayName","Work")})}});end(id)}}else if(e.endsWith("connect")){if(f.connectError)cb?.invoke(buildJsonObject{put("streamId",id);put("type","error");putJsonObject("error"){put("code","x");put("message","no")}})else{item(id,buildJsonObject{put("kind","stage");put("stage","authenticating")});if(f.gate==null)end(id)else f.gate.invokeOnCompletion{end(id)}}}};private fun item(id:String,v:JsonObject){cb?.invoke(buildJsonObject{put("streamId",id);put("type","item");put("value",v)})};private fun end(id:String){cb?.invoke(buildJsonObject{put("streamId",id);put("type","end")})};override fun sendItem(s:String,v:JsonElement?){};override fun endUplink(s:String){};override fun cancel(s:String){};override suspend fun close(c:Int,r:String){}}
  }
  private lateinit var carrier:Fake
  @Before fun reset(){picked.clear();opened.clear()}
@@ -55,5 +55,29 @@ class WorkspaceExecHostsTest {
   assertEquals(emptyList<String>(), picked)
  }
  @Test fun unsupportedHidesExecHostsAndKeepsLocalLocations(){carrier=Fake(this,allowed=false);rule.setContent{DshTheme(darkTheme=false){WorkspaceFolderPicker(carrier,en,{}, {picked+=it;null},{},managedLocal=false,locationsFirst=true)}};rule.waitUntil(5_000){rule.onAllNodesWithTag("folder-location-home").fetchSemanticsNodes().isNotEmpty()};n("exec-hosts").assertDoesNotExist();n("folder-location-home").assertExists()}
+ @Test fun backStepsUpDirectoryThenLeavesHostAndWatchErrorOffersRetry() {
+  val c = Fake(this, watchErrorOnce = true)
+  carrier = c
+  rule.setContent {
+   DshTheme(darkTheme = false) {
+    val visible = remember { mutableStateOf(true) }
+    if (visible.value) WorkspaceFolderPicker(c, en, { visible.value = false }, { picked += it; null }, {}, locationsFirst = true)
+   }
+  }
+  rule.waitUntil(5_000) { rule.onAllNodesWithTag("exec-host-watch-retry").fetchSemanticsNodes().isNotEmpty() }
+  n("exec-host-watch-retry").performClick()
+  rule.waitUntil(5_000) { rule.onAllNodesWithTag("exec-host-ssh:work").fetchSemanticsNodes().isNotEmpty() }
+  assertEquals(2, c.watchCount)
+  n("exec-host-ssh:work").performClick()
+  rule.waitUntil(5_000) { rule.onAllNodesWithTag("exec-host-child-project").fetchSemanticsNodes().isNotEmpty() }
+  n("exec-host-child-project").performClick()
+  rule.waitUntil(5_000) { c.listCount == 2 }
+  n("exec-host-path").assertTextEquals("/remote/project")
+  n("exec-host-back").performClick()
+  rule.waitUntil(5_000) { c.listCount == 3 }
+  n("exec-host-path").assertTextEquals("/remote")
+  n("exec-host-back").performClick()
+  rule.waitUntil(5_000) { rule.onAllNodesWithTag("exec-host-ssh:work").fetchSemanticsNodes().isNotEmpty() }
+ }
 }
 

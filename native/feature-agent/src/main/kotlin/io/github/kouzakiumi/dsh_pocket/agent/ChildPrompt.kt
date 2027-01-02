@@ -130,7 +130,9 @@ internal class ChildVisit(
     }
 
     suspend fun loadOlder(window: ChildWindow) {
-        val page = childPage(carrier, parent, child, "continuable", window) { !disposed.get() && current() }
+        val page = readWhenReady({ !disposed.get() && current() }) {
+            childPage(carrier, parent, child, "continuable", window) { !disposed.get() && current() }
+        }
         if (!disposed.get() && current()) incoming.send(ChildChange.Prefix(window, page))
     }
 

@@ -137,6 +137,7 @@ private fun MediaGroup(
             { "${it.title} · ${it.profile}" }) { editing = it }
     }
     section["defaults"]?.let { defaults ->
+        Spacer(Modifier.height(DshSpace.lg))
         val kinds = "imageServiceId" in defaults.spec.members
         val prefixes = if (kinds) listOf("image", "video", "") else listOf("")
         DshSettingsSection(title = s.mediaSettingsDefaults,
@@ -167,9 +168,12 @@ private fun MediaGroup(
     }
     for (group in listOf("budget", "limits")) {
         val fields = section.fields.filter { it.group == group && s.mediaLabel(it.name) != null }
-        if (fields.isNotEmpty()) DshSettingsSection(title = if (group == "budget") s.mediaSettingsBudget else s.mediaSettingsLimits) {
-            for (field in fields) DshSettingsRow(s.mediaLabel(field.name).orEmpty(), value = s.engineValue(field),
-                enabled = state.canEdit(data, section, field), onClick = { state.edit = EngineEdit(data, section, field) })
+        if (fields.isNotEmpty()) {
+            Spacer(Modifier.height(DshSpace.lg))
+            DshSettingsSection(title = if (group == "budget") s.mediaSettingsBudget else s.mediaSettingsLimits) {
+                for (field in fields) DshSettingsRow(s.mediaLabel(field.name).orEmpty(), value = s.engineValue(field),
+                    enabled = state.canEdit(data, section, field), onClick = { state.edit = EngineEdit(data, section, field) })
+            }
         }
     }
     editing?.let { service ->

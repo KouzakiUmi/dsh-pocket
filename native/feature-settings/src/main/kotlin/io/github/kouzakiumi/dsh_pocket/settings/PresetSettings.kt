@@ -100,9 +100,10 @@ fun PresetSettings(
         }
     }
     fun refresh() = runAction(s.featuresPresetsReadFailed) {
+        val loaded = withContext(Dispatchers.IO) { api.read() }
+        host.verify()
         closeDetail()
-        catalog = null
-        catalog = withContext(Dispatchers.IO) { api.read() }
+        catalog = loaded
     }
 
     DisposableEffect(host) { onDispose { host.retire() } }

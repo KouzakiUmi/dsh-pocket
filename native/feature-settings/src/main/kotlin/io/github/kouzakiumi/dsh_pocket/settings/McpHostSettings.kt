@@ -21,9 +21,9 @@ internal class McpHostSnapshot(val owner: PresetHost, val revision: Long?, val r
 /** Dynamic server paths are not editable scalar fields in the generic Engine editor. */
 internal class McpHostSettings(private val host: PresetHost) {
     private val serial = Mutex()
-    suspend fun read(): McpHostSnapshot? {
+    suspend fun read(retryStartup: Boolean = true): McpHostSnapshot? {
         if (!host.allows("settings/describe")) return null
-        val root = host.request("settings/describe").presetObject()
+        val root = (if (retryStartup) host.read("settings/describe") else host.request("settings/describe")).presetObject()
         val namespaces = root["namespaces"] as? JsonArray ?: invalidMcp()
         val matches = namespaces.filterIsInstance<JsonObject>().filter { it["ns"].textValue() == MCP_NS }
         if (matches.isEmpty()) return null
@@ -50,7 +50,7 @@ internal class McpHostSettings(private val host: PresetHost) {
         if (before.owner !== host || before.revision == null) presetFail(PresetIssue.Unavailable)
         if (!serverName.matches(name) || !validEngineKey(name)) presetFail(PresetIssue.Malformed)
         val original = before.rows.singleOrNull { it.name == name }
-        val fresh = read() ?: presetFail(PresetIssue.Changed)
+        val fresh = read(retryStartup = false) ?: presetFail(PresetIssue.Changed)
         val revision = fresh.revision ?: presetFail(PresetIssue.Unavailable)
         val now = fresh.rows.singleOrNull { it.name == name }
         if (original?.entry != now?.entry || original?.own != now?.own ||

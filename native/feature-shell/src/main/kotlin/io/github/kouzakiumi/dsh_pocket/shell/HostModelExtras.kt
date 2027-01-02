@@ -13,6 +13,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -44,7 +45,9 @@ internal class HostModelExtras(
         checkVisit()
         if (!root(sessionId) || !carrier.allowsEndpoint("agentTeams/setEnabled") ||
             !carrier.allowsEndpoint(SessionDirectory.ENDPOINT_SESSION_PROJECTIONS)) return null
-        val snapshot = optionalEndpoint(SessionDirectory.ENDPOINT_SESSION_PROJECTIONS) { directory.projections(sessionId) }
+        val snapshot = optionalEndpoint(SessionDirectory.ENDPOINT_SESSION_PROJECTIONS) {
+            readWhenReady(active) { directory.projections(sessionId) }
+        }
         checkVisit()
         if (snapshot == null || !root(sessionId) || snapshot.kind != null && snapshot.kind != "sequenced" ||
             snapshot.values["subagent"] is JsonObject) return null
@@ -103,7 +106,9 @@ internal class HostModelExtras(
     override suspend fun readWindow(provider: String, model: String): PersonalWindow {
         checkVisit()
         require(validModelKey(provider) && validModelKey(model))
-        val base = if (carrier.allowsEndpoint(READ_WINDOW)) optionalEndpoint(READ_WINDOW) { bridge(provider, model) } else null
+        val base = if (carrier.allowsEndpoint(READ_WINDOW)) optionalEndpoint(READ_WINDOW) {
+            readWhenReady(active, optionalRoute = true) { bridge(provider, model) }
+        } else null
         checkVisit()
         val route = RouterModelRoute.forProvider(provider)
         if (route == null) {
@@ -114,7 +119,9 @@ internal class HostModelExtras(
         // SSH can only display the window. A confirmed size needs no second plugin
         // lookup for write capabilities, which may be unavailable on that host.
         if (carrier !is HttpWsCarrier || !local && info.tokens != null) return info
-        val view = optionalEndpoint("unified-router") { route.read(provider, model, info, ::router) }
+        val view = optionalEndpoint("unified-router") {
+            readWhenReady(active, optionalRoute = true) { route.read(provider, model, info, ::router) }
+        }
         checkVisit()
         return view ?: info
     }

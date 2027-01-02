@@ -117,11 +117,11 @@ class PhoneOperatorCatalog(
         verify()
         val preferred = only?.let { Json.parseToJsonElement(it).jsonObject }
         val directory = SessionDirectory.from(carrier) { verify() }
-        check(carrier.allowsEndpoint("session/projections") && directory.projections(session) != null)
+        check(carrier.allowsEndpoint("session/projections") && readWhenReady({ true }) { directory.projections(session) } != null)
         verify()
         check(carrier.allowsEndpoint("models/catalog"))
-        val listed = directory.listModels().models
-        val settings = rpc("settings/describe")
+        val listed = readWhenReady({ true }) { directory.listModels() }.models
+        val settings = readWhenReady({ true }) { rpc("settings/describe") }
         val providers = settings.section("llm-pi-ai")?.get("providers") as? JsonObject
         val result = mutableListOf<PhoneOperatorModel>()
         for ((provider, rows) in listed.groupBy { it.provider }) {

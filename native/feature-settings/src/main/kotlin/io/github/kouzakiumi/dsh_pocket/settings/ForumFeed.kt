@@ -197,7 +197,7 @@ internal fun ForumFeedPage(
             DshSettingsSection { DshSettingsRow(s.commonRetry, subtitle = reason, danger = true, onClick = { load() }) }
         } }
         val entries = state.results.orEmpty()
-        if (!loading && error == null && entries.isEmpty()) item {
+        if (!loading && error == null && state.results != null && entries.isEmpty()) item {
             Text(when {
                 notifications -> s.remoteForumNoNotifications
                 route.search != null -> s.remoteForumNoSearchResults(route.search)

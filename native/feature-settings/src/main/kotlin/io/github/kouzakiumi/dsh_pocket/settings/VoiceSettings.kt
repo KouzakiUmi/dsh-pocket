@@ -206,20 +206,24 @@ fun VoiceSettings(
                                 })
                         }
                     }
-                    if (source == "system" || source == "deepseek") DshSettingsSection(
-                        title = speechVoiceVoice, footer = speechVoiceDeepseekFooter.takeIf { source == "deepseek" },
-                    ) {
-                        if (source == "system") DshSettingsRow(speechVoiceVoice, subtitle = commonSettings,
-                            onClick = { systemSettings(Intent("com.android.settings.TTS_SETTINGS")) })
-                        if (source == "deepseek") {
-                            VoiceChoice(speechVoiceStella, null, deepVoice == "stella", enabled) {
-                                field(OUTPUT_KEY, "deepseekVoice", JsonPrimitive("stella"))
-                            }
-                            VoiceChoice(speechVoiceTide, null, deepVoice == "tide", enabled) {
-                                field(OUTPUT_KEY, "deepseekVoice", JsonPrimitive("tide"))
+                    if (source == "system" || source == "deepseek") {
+                        Spacer(Modifier.height(DshSpace.lg))
+                        DshSettingsSection(
+                            title = speechVoiceVoice, footer = speechVoiceDeepseekFooter.takeIf { source == "deepseek" },
+                        ) {
+                            if (source == "system") DshSettingsRow(speechVoiceVoice, subtitle = commonSettings,
+                                onClick = { systemSettings(Intent("com.android.settings.TTS_SETTINGS")) })
+                            if (source == "deepseek") {
+                                VoiceChoice(speechVoiceStella, null, deepVoice == "stella", enabled) {
+                                    field(OUTPUT_KEY, "deepseekVoice", JsonPrimitive("stella"))
+                                }
+                                VoiceChoice(speechVoiceTide, null, deepVoice == "tide", enabled) {
+                                    field(OUTPUT_KEY, "deepseekVoice", JsonPrimitive("tide"))
+                                }
                             }
                         }
                     }
+                    Spacer(Modifier.height(DshSpace.lg))
                     DshSettingsSection(footer = speechVoicePrivacy.takeUnless { source == "system" }) {
                         DshSettingsRow(if (player.reading) speechReadAloudStop else speechVoicePreview,
                             Modifier.testTag("voice-preview"), enabled = enabled && source != null,

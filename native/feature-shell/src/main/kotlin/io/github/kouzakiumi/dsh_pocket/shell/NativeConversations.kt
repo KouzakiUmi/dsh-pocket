@@ -3033,7 +3033,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         tools = {
             val local = LocalContext.current.applicationContext as? StandaloneChatHost
             fun available() = picking && writable()
-            DshSettingsSection(Modifier.padding(horizontal = 16.dp), title = strings.nearbyThisChat) {
+            DshSettingsSection(title = strings.nearbyThisChat) {
                 SessionUsageChoice(frame, strings) {
                     if (available()) {
                         picking = false
@@ -3363,7 +3363,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     })
     val riskPill: (@Composable () -> Unit)? = if (riskBesideStrip || !hasRiskPill) null else when {
         chat.grant != null -> ({
-            ChatAutoApprovePill(strings, onDisable = { chat.grant = null })
+            ChatAutoApprovePill(strings, compact = modePill != null, onDisable = { chat.grant = null })
         })
         riskyPreset != null -> ({
             ChatPermissionPill(

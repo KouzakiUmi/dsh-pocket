@@ -45,7 +45,7 @@ fun WorkspaceBackupPage(
                     val live = checkNotNull(relay)
                     val rows = withTimeoutOrNull(15_000) { workspaceFeed(live).first().workspaces }
                         ?: throw DshTransportException("WORKSPACE_TIMEOUT")
-                    BackupDirectory(rows, SessionDirectory.from(live).listSessions())
+                    BackupDirectory(rows, readWhenReady({ owns() }) { SessionDirectory.from(live).listSessions() })
                 })
         }
         WorkspaceBackupContent(page, strings, onBack)

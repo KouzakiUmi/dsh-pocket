@@ -100,7 +100,6 @@ private fun ProgressContent(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
-                dialog = null
                 failure = error.progressMessage(s)
             }
         }
@@ -275,11 +274,13 @@ private fun GoalEditor(s: L10n, initial: String, close: () -> Unit, save: (Strin
         onDismissRequest = close,
         title = { Text(s.chatEditGoal, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
-            OutlinedTextField(
-                value, { value = it },
-                Modifier.fillMaxWidth().focusRequester(focus).testTag("progress-objective"),
-                minLines = 2, maxLines = 6, placeholder = { Text(s.chatGoalHint) },
-            )
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value, { value = it },
+                    Modifier.fillMaxWidth().focusRequester(focus).testTag("progress-objective"),
+                    minLines = 2, maxLines = 6, placeholder = { Text(s.chatGoalHint) },
+                )
+            }
             LaunchedEffect(focus) { focus.requestFocus() }
         },
         dismissButton = { TextButton(onClick = close) { Text(s.commonCancel) } },

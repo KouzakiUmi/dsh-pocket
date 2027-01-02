@@ -1070,32 +1070,63 @@ private fun AttachmentRow(
     labels: ChatComposerLabels,
     onRemove: (String) -> Unit,
 ) {
-    LazyRow(Modifier.preferHorizontalChild().fillMaxWidth().padding(start = 12.dp, top = 6.dp, end = 6.dp)) {
+    LazyRow(
+        Modifier.preferHorizontalChild().fillMaxWidth().padding(start = 12.dp, top = 6.dp, end = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         items(attachments, key = { it.id }) { attachment ->
-            Row(
-                Modifier
-                    .padding(end = 6.dp)
-                    .clip(MaterialTheme.shapes.small)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .padding(start = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Box(Modifier.height(64.dp)) {
                 if (attachment.preview != null) {
                     AsyncImage(
                         model = attachment.preview,
-                        contentDescription = null,
-                        modifier = Modifier.size(32.dp).clip(MaterialTheme.shapes.extraSmall),
+                        contentDescription = attachment.name,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(end = 6.dp)
+                            .size(56.dp)
+                            .clip(MaterialTheme.shapes.medium),
                         contentScale = ContentScale.Crop,
                     )
+                } else {
+                    Row(
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(end = 6.dp)
+                            .height(56.dp)
+                            .widthIn(max = 200.dp)
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ChatGlyph(0xe08f, size = 20, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            attachment.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                Text(
-                    attachment.name,
-                    modifier = Modifier.padding(start = 6.dp).widthIn(max = 160.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                RemoveMark(labels.removeAttachment(attachment.name)) { onRemove(attachment.id) }
+                Surface(
+                    onClick = { onRemove(attachment.id) },
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(24.dp)
+                        .semantics { contentDescription = labels.removeAttachment(attachment.name) },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            DshIcons.Close,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
             }
         }
     }

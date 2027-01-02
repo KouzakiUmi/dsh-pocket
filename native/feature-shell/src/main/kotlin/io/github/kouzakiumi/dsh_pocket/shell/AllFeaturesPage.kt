@@ -9,8 +9,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 /** Original feature_catalog.dart order, labels, session requirements and AppIcons from 147aa2cb0. */
@@ -86,9 +88,13 @@ internal fun AllFeaturesPage(
     PluginEntryHost(plugins?.page) {
         SettingsFrame(strings.catalogAllFeatures, strings, back, "all-features") {
             LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("feature-list"), state = scroll,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+                verticalArrangement = Arrangement.spacedBy(DshSpace.lg),
+                contentPadding = PaddingValues(bottom = 24.dp)) {
                 item(key = "conversation") {
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
                         Text(strings.catalogAllFeaturesSubtitle, Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         // A standalone manual login has no engine page for disconnecting.
@@ -109,19 +115,22 @@ internal fun AllFeaturesPage(
                 sections.forEach { (heading, features) ->
                     item(key = "group-" + features.first().id) {
                         DshSettingsSection(title = heading) {
-                            for (feature in features) {
+                            features.forEachIndexed { index, feature ->
+                                if (index > 0) DshSettingsDivider()
                                 val enabled = !feature.needsSession || hasChat
                                 DshSettingsRow(featureLabel(feature, botUnread), Modifier.testTag("feature-" + feature.id),
                                     subtitle = if (enabled) feature.hint else strings.catalogOpenChatFirst,
                                     leading = { ChatGlyph(feature.icon) }, enabled = enabled,
                                     onClick = if (enabled) ({ open(feature.id) }) else null)
                                 if (feature.id == "voice-input") {
+                                    DshSettingsDivider()
                                     DshSettingsRow(feature.title + " · " + strings.commonOpenInWeb,
                                         Modifier.testTag("feature-voice-input-web"), leading = { ChatGlyph(0xe07c) },
                                         onClick = { open("voice-input-web") })
                                 }
                             }
                             if (features.any { it.id == "models" }) {
+                                DshSettingsDivider()
                                 DshSettingsRow(strings.catalogAllSettings, Modifier.testTag("all-settings"),
                                     leading = { ChatGlyph(0xe03a) }, onClick = { open("settings-search") })
                             }

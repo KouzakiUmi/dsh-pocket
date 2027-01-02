@@ -175,7 +175,7 @@ internal fun PeerBubble(
                     }
                 }
                 val wrapper = Modifier.padding(top = 2.dp, end = 16.dp)
-                if (style.pack != null) AssistantSurface(wrapper, inside)
+                if (style.pack != null || DshThemeTokens.surfaces.hasWallpaper) AssistantSurface(wrapper, inside)
                 else {
                     val colors = MaterialTheme.colorScheme
                     val alpha = if (colors.surface.luminance() < .5f) { if (own) .035f else .08f }

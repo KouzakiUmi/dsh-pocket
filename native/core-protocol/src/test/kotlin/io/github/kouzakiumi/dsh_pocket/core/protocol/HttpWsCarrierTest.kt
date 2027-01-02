@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -139,6 +140,48 @@ class HttpWsCarrierTest {
                 inventory = inventory.replace("unloading", "active").replace("dsh-voice-scribe", "another")
                 assertTrue(runCatching { carrier.voiceScribeSettings(id) { active } }.exceptionOrNull() is VoiceScribeInactive)
                 assertEquals(before + 4, server.requestCount)
+            } finally { carrier.close() }
+        }
+    }
+
+    @Test(timeout = 10_000) fun voiceScribeReadRetriesStartingAnd503WithoutRetryingWrites(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val id = "include:voice"
+            var phase = "starting"
+            var calls = 0
+            fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json; charset=utf-8").setBody(body)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    calls++
+                    if (request.path == "/site/api/pluginInventory/list") {
+                        val rpcId = Json.parseToJsonElement(request.body.clone().readUtf8()).jsonObject.string("rpcId")
+                        val p = phase
+                        if (calls == 1) phase = "active"
+                        return json("""{"type":"server-response","rpcId":"$rpcId","result":{"ok":true,"value":{"entries":[{"entryId":"$id","moduleName":"dsh-voice-scribe","enabled":true,"fiberPhase":"$p"}]}}}""")
+                    }
+                    return when (calls) {
+                        3 -> MockResponse().setResponseCode(503)
+                        else -> json("""{"ok":true,"value":{"language":"zh"}}""")
+                    }
+                }
+            }
+            server.start()
+            val carrier = HttpWsCarrier(server.url("/site/").toString(), "dsh-auth-test=fixture")
+            try {
+                val settings = withContext(HostReadDelay { }) {
+                    readWhenReady({ true }) { carrier.voiceScribeSettings(id) { true } }
+                }
+                assertEquals(JsonPrimitive("zh"), settings?.get("language"))
+                assertEquals(5, server.requestCount)
+                // Write path must not retry a transient 503. (Next inventory call bumps calls to 2, POST hits 3 -> 503.)
+                calls = 1
+                val writeError = runCatching {
+                    withContext(HostReadDelay { }) {
+                        readWhenReady({ true }) { carrier.voiceScribeSettings(id, language = "en") { true } }
+                    }
+                }.exceptionOrNull()
+                assertTrue(writeError is DshProtocolException)
+                assertEquals(7, server.requestCount)
             } finally { carrier.close() }
         }
     }

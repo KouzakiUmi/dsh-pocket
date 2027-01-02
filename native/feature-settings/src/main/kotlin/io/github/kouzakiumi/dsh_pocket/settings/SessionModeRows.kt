@@ -138,7 +138,24 @@ internal fun SessionPermissionSheet(
             .padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            problem?.let { DshSettingsRow(s.commonRetry, subtitle = it, onClick = { submit() }) }
+            problem?.let { message ->
+                Surface(
+                    Modifier.fillMaxWidth(),
+                    shape = DshThemeTokens.style.cardShape(),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ChatGlyph(0xe061, size = 18, color = MaterialTheme.colorScheme.error)
+                        Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer)
+                        TextButton({ submit() }) { Text(s.commonRetry) }
+                    }
+                }
+            }
             if (snapshot != null) {
                 DshSettingsSection {
                     for (choice in snapshot.options) {

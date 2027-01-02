@@ -38,10 +38,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
+import io.github.kouzakiumi.dsh_pocket.core.design.DshGlyph
+import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshBackdropOverlay
 import io.github.kouzakiumi.dsh_pocket.core.design.dshBackdrop
+import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -163,17 +171,17 @@ fun TerminalScreen(
         if (state.tabs.any { it.id == tab.id }) RenameTerminal(tab, strings, actions.onRename) { editing = null }
     }
     closing?.takeIf { candidate -> state.tabs.any { it.id == candidate.id } }?.let { tab ->
-        AlertDialog(
-            onDismissRequest = { closing = null },
-            title = { Text(strings.botsTerminalCloseNamed(tab.title.ifEmpty { strings.botsTerminal })) },
-            text = { Text(strings.botsTerminalCloseBody) },
-            confirmButton = {
-                TextButton({
-                    closing = null
-                    actions.onClose(tab.id)
-                }) { Text(strings.botsTerminalClose) }
+        DshConfirmDialog(
+            title = strings.botsTerminalCloseNamed(tab.title.ifEmpty { strings.botsTerminal }),
+            message = strings.botsTerminalCloseBody,
+            confirmLabel = strings.botsTerminalClose,
+            dismissLabel = strings.commonCancel,
+            destructive = true,
+            onConfirm = {
+                closing = null
+                actions.onClose(tab.id)
             },
-            dismissButton = { TextButton({ closing = null }) { Text(strings.commonCancel) } },
+            onDismiss = { closing = null },
         )
     }
 }
@@ -182,11 +190,26 @@ fun TerminalScreen(
 private fun Header(
     state: TerminalUiState, strings: L10n, actions: TerminalScreenActions, onMore: () -> Unit, onClose: () -> Unit,
 ) {
+    val pill = DshThemeTokens.style.pillShape(40f)
+    val chrome = DshThemeTokens.surfaces.chrome
+    @Composable fun roundAction(tag: String, label: String, icon: @Composable () -> Unit, onClick: () -> Unit) {
+        Surface(
+            onClick = onClick,
+            shape = pill,
+            color = Color.Transparent,
+            modifier = Modifier.size(40.dp).dshGlassSurface(pill, chrome).testTag(tag),
+        ) {
+            Box(contentAlignment = Alignment.Center) { icon() }
+        }
+    }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TextButton(actions.onBack, Modifier.testTag(TerminalTags.Back)) { Text(strings.commonBack) }
+        roundAction(TerminalTags.Back, strings.commonBack, {
+            Icon(DshIcons.ArrowBack, strings.commonBack, modifier = Modifier.size(20.dp))
+        }, actions.onBack)
         Column(Modifier.weight(1f)) {
             Text(strings.botsTerminal, style = MaterialTheme.typography.titleMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -195,8 +218,12 @@ private fun Header(
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (state.current != null) {
-            TextButton(onMore, Modifier.testTag("terminal-more")) { Text(strings.commonMore) }
-            TextButton(onClose, Modifier.testTag(TerminalTags.Close)) { Text(strings.commonClose) }
+            roundAction("terminal-more", strings.commonMore, {
+                DshGlyph(0xe004, strings.commonMore, size = 20)
+            }, onMore)
+            roundAction(TerminalTags.Close, strings.commonClose, {
+                Icon(DshIcons.Close, strings.commonClose, modifier = Modifier.size(20.dp))
+            }, onClose)
         } else if (!state.unsupported && !state.loading) {
             AddTerminalButton(strings) { actions.onCreate(null) }
         }
@@ -243,8 +270,17 @@ private fun Status(tab: TerminalTab, strings: L10n, actions: TerminalScreenActio
             else -> return
         }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f).padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
-        if (action != null) TextButton(action.second) { Text(action.first) }
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        shape = DshThemeTokens.style.cardShape(),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text, Modifier.weight(1f).padding(vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
+            if (action != null) TextButton(action.second) { Text(action.first) }
+        }
     }
 }

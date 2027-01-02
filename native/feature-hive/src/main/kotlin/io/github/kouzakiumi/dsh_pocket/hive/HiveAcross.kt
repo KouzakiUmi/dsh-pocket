@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSwitch
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
@@ -105,6 +106,6 @@ internal fun HiveAcrossRow(mesh: HiveAcrossState, s: L10n) {
             if (mesh.failed) Text(s.commonSaveFailed, style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.error)
         }
-        Switch(checked = mesh.enabled, onCheckedChange = null, enabled = editable)
+        DshSwitch(checked = mesh.enabled, onCheckedChange = null, enabled = editable)
     }
 }

@@ -300,24 +300,27 @@ internal fun AgentBackendSettings(
                 defaultsSaving = true
                 defaultsFailed = false
                 scope.launch {
-                    val ok = when (kind) {
-                        "model", "pair" -> if (pairOptions.any { it.id == picked }) {
-                            store.savePick(id, model = picked, effort = null, route = route, current = ::ownsDefaults)
-                        } else store.savePick(id, model = picked, route = route, current = ::ownsDefaults)
-                        "effort" -> store.savePick(id, effort = picked, route = route, current = ::ownsDefaults)
-                        "busySend" -> store.savePick(id, busySend = picked, current = ::ownsDefaults)
-                        else -> store.savePick(id, mode = picked, current = ::ownsDefaults)
+                    try {
+                        val ok = when (kind) {
+                            "model", "pair" -> if (pairOptions.any { it.id == picked }) {
+                                store.savePick(id, model = picked, effort = null, route = route, current = ::ownsDefaults)
+                            } else store.savePick(id, model = picked, route = route, current = ::ownsDefaults)
+                            "effort" -> store.savePick(id, effort = picked, route = route, current = ::ownsDefaults)
+                            "busySend" -> store.savePick(id, busySend = picked, current = ::ownsDefaults)
+                            else -> store.savePick(id, mode = picked, current = ::ownsDefaults)
+                        }
+                        val read = if (ok && ownsDefaults()) store.load(id, route) else null
+                        if (read != null && ownsDefaults()) displayDefaults(read)
+                        defaultsFailed = read == null || read.unreadable || when (kind) {
+                            "model", "pair" -> read.model != picked
+                            "effort" -> read.effort != picked
+                            "busySend" -> read.busySend != picked
+                            else -> read.mode != picked
+                        }
+                    } finally {
+                        defaultsSaving = false
+                        if (route != latestRoute) defaultsRevision++
                     }
-                    val read = if (ok && ownsDefaults()) store.load(id, route) else null
-                    if (read != null && ownsDefaults()) displayDefaults(read)
-                    defaultsFailed = read == null || read.unreadable || when (kind) {
-                        "model", "pair" -> read.model != picked
-                        "effort" -> read.effort != picked
-                        "busySend" -> read.busySend != picked
-                        else -> read.mode != picked
-                    }
-                    defaultsSaving = false
-                    if (route != latestRoute) defaultsRevision++
                 }
             },
             onDismiss = { defaultsPicker = null },

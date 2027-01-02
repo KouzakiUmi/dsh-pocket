@@ -68,21 +68,22 @@ internal class PermissionSettingsApi(
     private val local: PermissionLocalHost?,
     private val onCommand: (String) -> Unit = {},
 ) {
-    private suspend fun projections(): String? {
+    private suspend fun projections(retryStartup: Boolean): String? {
         if (session.isNullOrBlank() || !host.allows("session/projections")) return null
         host.verify()
-        val value = SessionDirectory.from(host.carrier).projections(session)?.permissionPreset
+        val call: suspend () -> SessionProjections? = { SessionDirectory.from(host.carrier).projections(session) }
+        val value = (if (retryStartup) readWhenReady(host::live, read = call) else call())?.permissionPreset
         host.verify()
         return value
     }
 
-    suspend fun read(): PermissionSnapshot {
+    suspend fun read(retryStartup: Boolean = true): PermissionSnapshot {
         host.verify()
         val device = local?.let { host.optional { it.read() } }
-        val section = host.optional { host.namespace("permission", "defaultPreset") }
+        val section = host.optional { host.namespace("permission", "defaultPreset", retryStartup = retryStartup) }
         val revision = section?.revision?.takeIf { host.allows("settings/mutate") }
         val catalog = try {
-            host.request("permissionPresets/catalog").presetObject()
+            (if (retryStartup) host.read("permissionPresets/catalog") else host.request("permissionPresets/catalog")).presetObject()
         } catch (error: Exception) {
             val invalid = section?.selected == "auto" && error is DshRemoteException &&
                 error.message.contains("permission: unknown default preset")
@@ -95,7 +96,7 @@ internal class PermissionSettingsApi(
         val offered = if ("defaultOptions" in catalog) choices(catalog["defaultOptions"]) else all
         // Auto is a session-only command, even when an old Host mistakenly lists it as a default.
         val defaults = offered.filter { it.id != "auto" }
-        val selected = host.optional { projections() }
+        val selected = host.optional { projections(retryStartup) }
         host.verify()
         return PermissionSnapshot(
             this, all, defaults, selected, section?.selected ?: catalog["defaultPreset"].presetString(),
@@ -112,7 +113,7 @@ internal class PermissionSettingsApi(
         if (expected.owner !== this) presetFail(PresetIssue.Changed)
         val job = currentCoroutineContext()[Job]
         val valid = { job?.isActive != false && host.live() }
-        val before = read()
+        val before = read(retryStartup = false)
         if (local != null && before.device == null) presetFail(PresetIssue.Changed)
         when (action) {
             is PermissionAction.Session -> {
@@ -168,7 +169,7 @@ internal class PermissionSettingsApi(
         }
         host.verify()
         return try {
-            var after = read()
+            var after = read(retryStartup = false)
             val confirmed = when (action) {
                 is PermissionAction.Session -> after.selected == action.choice.id
                 is PermissionAction.Default -> after.revision != null && after.defaultId == action.choice.id

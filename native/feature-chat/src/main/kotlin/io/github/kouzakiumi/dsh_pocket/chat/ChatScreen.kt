@@ -733,8 +733,13 @@ fun ChatTopBar(
         Row(Modifier.widthIn(max = DshSpace.floatingWidth).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             when {
-                onNavigateBack != null -> IconButton(onClick = onNavigateBack, modifier = Modifier.testTag(ChatScreenTags.Back)) {
-                    Icon(DshIcons.ArrowBack, strings.commonBack)
+                onNavigateBack != null -> Surface(
+                    onClick = onNavigateBack,
+                    shape = pillShape,
+                    color = Color.Transparent,
+                    modifier = Modifier.size(44.dp).dshGlassSurface(pillShape, chrome, surfaces.blurEnabled).testTag(ChatScreenTags.Back),
+                ) {
+                    Box(contentAlignment = Alignment.Center) { Icon(DshIcons.ArrowBack, strings.commonBack) }
                 }
                 onOpenDrawer != null -> roundKey(menuTag, 0xe003, strings.chatChats, onOpenDrawer)
             }
@@ -825,14 +830,27 @@ private fun ChatStatusBanner(
     }
 
     val surfaces = DshThemeTokens.surfaces
-    val resolvedContainerColor = if (surfaces.hasWallpaper) containerColor.copy(alpha = 0.85f) else containerColor
+    val resolvedContainerColor = if (surfaces.hasWallpaper) containerColor.copy(alpha = 0.90f) else containerColor
+    val borderColor = when (banner.tone) {
+        ChatBannerTone.Error -> colors.error.copy(alpha = 0.28f)
+        ChatBannerTone.Warning -> dshColors.warning.copy(alpha = 0.28f)
+        ChatBannerTone.Info -> colors.outlineVariant.copy(alpha = 0.45f)
+    }
 
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DshSpace.floatInset, vertical = DshSpace.xs)
+            .testTag(ChatScreenTags.StatusBanner),
+        shape = DshThemeTokens.style.cardShape(),
+        color = resolvedContainerColor,
+        border = BorderStroke(0.5.dp, borderColor),
+        tonalElevation = 0.dp,
+    ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(resolvedContainerColor)
-            .padding(horizontal = DshSpace.gutter, vertical = DshSpace.sm)
-            .testTag(ChatScreenTags.StatusBanner),
+            .padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
     ) {
@@ -895,6 +913,7 @@ private fun ChatStatusBanner(
                 )
             }
         }
+    }
     }
 }
 

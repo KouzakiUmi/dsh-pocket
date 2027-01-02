@@ -15,9 +15,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSwitch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -309,7 +309,7 @@ private fun Toggle(
 ) {
     DshSettingsRow(
         title, Modifier.testTag("ssh-$tag"), subtitle = hint, enabled = !page.busy,
-        trailing = { Switch(checked = value, onCheckedChange = null) },
+        trailing = { DshSwitch(checked = value, onCheckedChange = null) },
         onClick = { page.change { change(!value) } },
     )
 }

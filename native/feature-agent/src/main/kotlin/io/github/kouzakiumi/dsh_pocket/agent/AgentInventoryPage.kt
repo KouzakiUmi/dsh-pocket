@@ -403,7 +403,8 @@ private fun InstructionEditor(
         shape = DshThemeTokens.style.groupShape(),
         confirmButton = { TextButton({ if (current()) close() }) { Text(s.pluginConfigDiscard) } },
         dismissButton = { TextButton({ discard = false }) { Text(s.commonCancel) } })
-    DshSettingsScaffold(file.name, onNavigateBack = ::back, backContentDescription = s.commonBack, actions = {
+    DshSettingsScaffold(file.name, modifier = Modifier.imePadding(), onNavigateBack = ::back,
+        backEnabled = !saving, backContentDescription = s.commonBack, actions = {
         TextButton(::save, enabled = !saving && loaded != null && loaded != value) { Text(s.commonSave) }
     }) {
         item { Text(file.path, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelMedium) }

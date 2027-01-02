@@ -34,7 +34,7 @@ suspend fun restoreNewChatPreset(carrier: DshCarrier, sessionId: String, preset:
     val host = PresetHost(carrier, current)
     host.verify()
     check(preset !in hidden && host.allows("session/projections"))
-    val catalog = PresetSettingsApi(host, null).read()
+    val catalog = PresetSettingsApi(host, null).read(retryStartup = false)
     check(catalog.entries.any { it.id == preset && it.broken == null })
     val state = checkNotNull(SessionDirectory.from(carrier).projections(sessionId))
     host.verify()
@@ -68,7 +68,7 @@ suspend fun applyNewChatPermission(
 ) {
     val host = PresetHost(carrier, current)
     val api = PermissionSettingsApi(host, sessionId, null, onCommand)
-    val snapshot = api.read()
+    val snapshot = api.read(retryStartup = false)
     val wanted = checkNotNull(choice.permission)
     check(wanted in snapshot.options)
     if (snapshot.selected != wanted.id) {

@@ -34,11 +34,11 @@ internal suspend fun SubagentVisitRoute.readTerminalOwner(
     checkVisit()
     check(id != HOST_TERMINAL_OWNER && carrier.allowsEndpoint("session/list") && carrier.sessionTerminalEndpoints())
     val directory = SessionDirectory.from(carrier) { checkVisit() }
-    val rows = directory.listSessions()
+    val rows = readWhenReady(current) { directory.listSessions() }
     checkVisit()
     val team = if (teamMember) {
         check(carrier.allowsEndpoint("session/projections"))
-        checkNotNull(directory.projections(rootId)).values
+        checkNotNull(readWhenReady(current) { directory.projections(rootId) }).values
     } else null
     checkVisit()
     val child = checkNotNull(verifiedSubagentOwner(rootId, subagentAddress(), rows, team))

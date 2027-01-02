@@ -102,10 +102,10 @@ internal class McpRuntime(
                 throw cancelled
             } catch (_: Exception) {
                 if (isActive && current()) {
-                    rows = emptyMap()
                     failed = true
-                    loading = false
                 }
+            } finally {
+                if (current()) loading = false
             }
         }
     }

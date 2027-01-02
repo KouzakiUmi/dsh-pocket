@@ -10,6 +10,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCommands
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
@@ -298,7 +299,9 @@ class HiveWatchClient internal constructor(
                 }
             }
         }
-        val result = transport.request(if (document is HiveDocument.Said) "room-file" else "room-made", args)
+        val result = readWhenReady({ true }) {
+            transport.request(if (document is HiveDocument.Said) "room-file" else "room-made", args)
+        }
         val file = withContext(Dispatchers.Default) { document.decode(result) }
         check(current(owner).containsDocument(room, document))
         return file

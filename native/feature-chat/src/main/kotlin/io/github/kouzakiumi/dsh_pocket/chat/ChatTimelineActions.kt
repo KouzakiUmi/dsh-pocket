@@ -43,6 +43,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
@@ -216,62 +217,82 @@ internal fun MessageMenu(
                     onQuote?.invoke(passage)
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(strings.chatSelectText, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = copy) { Text(strings.chatCopyAll) }
-                if (onQuote != null) TextButton(onClick = ::quoteSelection, enabled = !selection.collapsed,
-                    modifier = Modifier.testTag("$tag-quote-selection")) { Text(labels.quote) }
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(strings.chatSelectText, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = copy) { Text(strings.chatCopyAll) }
+                    if (onQuote != null) TextButton(onClick = ::quoteSelection, enabled = !selection.collapsed,
+                        modifier = Modifier.testTag("$tag-quote-selection")) { Text(labels.quote) }
+                }
+                BasicTextField(
+                    state = field, readOnly = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 16),
+                    modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("$tag-selection")
+                        .appendTextContextMenuComponents {
+                            if (onQuote != null && !field.selection.collapsed) {
+                                item(MessageAction.Quote, labels.quote) { close(); quoteSelection() }
+                            }
+                        },
+                )
+                if (!selection.collapsed) MessageExtensions(messageId,
+                    text.substring(selection.min, selection.max), onClose)
             }
-            BasicTextField(
-                state = field, readOnly = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 16),
-                modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("$tag-selection")
-                    .appendTextContextMenuComponents {
-                        if (onQuote != null && !field.selection.collapsed) {
-                            item(MessageAction.Quote, labels.quote) { close(); quoteSelection() }
-                        }
-                    },
-            )
-            if (!selection.collapsed) MessageExtensions(messageId,
-                text.substring(selection.min, selection.max), onClose)
         } else {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(remember(text) { chatQuotePreview(text) }, Modifier.padding(horizontal = 20.dp),
                     maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 DshSheetGroup {
-                    if (strings != null) {
-                        DshSettingsRow(strings.commonCopy, Modifier.testTag("$tag-menu-copy"), showChevron = false, onClick = copy)
-                        if (!needsMessageReader(text)) DshSettingsRow(strings.chatSelectText,
-                            Modifier.testTag("$tag-select"), showChevron = false, onClick = { selecting = true })
-                        if (reader != null) DshSettingsRow(strings.nativeReaderTitle,
-                            Modifier.testTag("$tag-reader"), showChevron = false, onClick = { onClose(); reader() })
+                    var added = false
+                    @Composable fun itemRow(
+                        label: String, rowTag: String, icon: Int,
+                        subtitle: String? = null, enabled: Boolean = true, onClick: () -> Unit,
+                    ) {
+                        if (added) DshSettingsDivider()
+                        added = true
+                        DshSettingsRow(label, Modifier.testTag(rowTag), subtitle = subtitle,
+                            leading = { ChatGlyph(icon) }, showChevron = false, enabled = enabled, onClick = onClick)
                     }
-                    if (onQuote != null && wholeQuote.isNotBlank()) DshSettingsRow(labels.quote,
-                        Modifier.testTag("$tag-quote"), showChevron = false, onClick = { onClose(); onQuote(wholeQuote) })
-                    if (onShare != null && strings != null) DshSettingsRow(strings.commonShare,
-                        Modifier.testTag("$tag-menu-share"), showChevron = false, onClick = { onClose(); onShare() })
-                    if (onRead != null && strings != null) DshSettingsRow(
+                    if (strings != null) {
+                        itemRow(strings.commonCopy, "$tag-menu-copy", 0xe01e, onClick = copy)
+                        if (!needsMessageReader(text)) itemRow(strings.chatSelectText,
+                            "$tag-select", 0xe022) { selecting = true }
+                        if (reader != null) itemRow(strings.nativeReaderTitle,
+                            "$tag-reader", 0xe0a2) { onClose(); reader() }
+                    }
+                    if (onQuote != null && wholeQuote.isNotBlank()) itemRow(labels.quote,
+                        "$tag-quote", 0xe01f) { onClose(); onQuote(wholeQuote) }
+                    if (onShare != null && strings != null) itemRow(strings.commonShare,
+                        "$tag-menu-share", 0xe020) { onClose(); onShare() }
+                    if (onRead != null && strings != null) itemRow(
                         if (reading) strings.speechReadAloudStop else strings.speechReadAloud,
-                        Modifier.testTag("$tag-menu-read"), showChevron = false, onClick = { onClose(); onRead() })
-                    if (onSecondLook != null && strings != null) DshSettingsRow(strings.hiveLook,
-                        Modifier.testTag("$tag-menu-second-look"), subtitle = strings.hiveLookHint, showChevron = false,
-                        onClick = { onClose(); onSecondLook() })
+                        "$tag-menu-read", if (reading) 0xe0e7 else 0xe0e8) { onClose(); onRead() }
+                    if (onSecondLook != null && strings != null) itemRow(strings.hiveLook,
+                        "$tag-menu-second-look", 0xe09c, subtitle = strings.hiveLookHint) { onClose(); onSecondLook() }
                 }
                 MessageExtensions(messageId, pluginText, onClose)
                 if (onEdit != null || onFork != null || regenerate != null) DshSheetGroup {
-                    if (regenerate != null && strings != null) DshSettingsRow(strings.chatRegenerate,
-                        Modifier.testTag("$tag-menu-regenerate"), subtitle = strings.chatRegenerateHint,
-                        showChevron = false, enabled = !regenerate.regenerating,
-                        onClick = { onClose(); regenerate.onRegenerate() })
-                    if (onFork != null) DshSettingsRow(labels.fork, Modifier.testTag("$tag-menu-fork"),
-                        subtitle = strings?.chatBranchHint, showChevron = false, onClick = { onClose(); onFork() })
-                    if (onEdit != null) DshSettingsRow(strings?.chatEditAndResend ?: labels.edit,
-                        Modifier.testTag("$tag-edit"),
-                        subtitle = if (labels.editAsDraft) strings?.chatRestoreDraft else strings?.chatEditResendHint,
-                        showChevron = false,
-                        onClick = { onClose(); onEdit() })
+                    var addedFork = false
+                    @Composable fun forkRow(
+                        label: String, rowTag: String, icon: Int,
+                        subtitle: String? = null, enabled: Boolean = true, onClick: () -> Unit,
+                    ) {
+                        if (addedFork) DshSettingsDivider()
+                        addedFork = true
+                        DshSettingsRow(label, Modifier.testTag(rowTag), subtitle = subtitle,
+                            leading = { ChatGlyph(icon) }, showChevron = false, enabled = enabled, onClick = onClick)
+                    }
+                    if (regenerate != null && strings != null) forkRow(strings.chatRegenerate,
+                        "$tag-menu-regenerate", 0xe024, subtitle = strings.chatRegenerateHint,
+                        enabled = !regenerate.regenerating) { onClose(); regenerate.onRegenerate() }
+                    if (onFork != null) forkRow(labels.fork, "$tag-menu-fork", 0xe023,
+                        subtitle = strings?.chatBranchHint) { onClose(); onFork() }
+                    if (onEdit != null) forkRow(strings?.chatEditAndResend ?: labels.edit,
+                        "$tag-edit", 0xe025,
+                        subtitle = if (labels.editAsDraft) strings?.chatRestoreDraft else strings?.chatEditResendHint) {
+                        onClose(); onEdit()
+                    }
                 }
             }
         }

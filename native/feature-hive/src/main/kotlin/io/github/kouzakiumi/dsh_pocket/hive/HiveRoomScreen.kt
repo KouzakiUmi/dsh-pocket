@@ -425,7 +425,7 @@ private fun HiveRoomComposer(
     val colors = MaterialTheme.colorScheme
     val attach = files?.limits != null
     val typed = MaterialTheme.typography.bodyLarge
-    @Composable fun recipient() {
+    @Composable fun recipient(separate: Boolean) {
         if (name == null) return
         val shape = DshThemeTokens.style.pillShape(28f)
         Box(
@@ -477,10 +477,10 @@ private fun HiveRoomComposer(
         }
         Column {
             HiveFileTray(s, enabled = !state.sending)
-            if (separate) recipient()
+            if (separate) recipient(true)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 HiveAttachKey(s, enabled = !state.sending)
-                if (!separate) recipient()
+                if (!separate) recipient(false)
                 BasicTextField(
                     value = state.messageDraft,
                     onValueChange = { text -> callbacks.onMessageDraftChange(room, text) },

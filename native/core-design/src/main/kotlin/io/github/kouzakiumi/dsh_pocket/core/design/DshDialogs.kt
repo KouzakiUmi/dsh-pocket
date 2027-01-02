@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -253,6 +254,12 @@ fun DshHoldToConfirmDialog(
                             .heightIn(min = 48.dp)
                             .clip(buttonShape)
                             .background(accentContainer)
+                            .drawBehind {
+                                val fraction = progress.coerceIn(0f, 1f)
+                                if (fraction > 0f) {
+                                    drawRect(accentFill, size = size.copy(width = size.width * fraction))
+                                }
+                            }
                             .testTag(confirmButtonTag)
                             .semantics(mergeDescendants = true) {
                                 role = Role.Button
@@ -286,13 +293,6 @@ fun DshHoldToConfirmDialog(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .fillMaxWidth(progress.coerceIn(0f, 1f))
-                                .fillMaxHeight()
-                                .background(accentFill),
-                        )
                         Text(
                             text = currentText,
                             style = MaterialTheme.typography.labelLarge,
@@ -350,7 +350,10 @@ fun DshSecretInputDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(DshSpace.md)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(DshSpace.md),
+            ) {
                 if (!message.isNullOrBlank()) {
                     Text(
                         text = message,
@@ -446,7 +449,10 @@ fun DshMultilineTextDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(DshSpace.md)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(DshSpace.md),
+            ) {
                 if (!message.isNullOrBlank()) {
                     Text(
                         text = message,

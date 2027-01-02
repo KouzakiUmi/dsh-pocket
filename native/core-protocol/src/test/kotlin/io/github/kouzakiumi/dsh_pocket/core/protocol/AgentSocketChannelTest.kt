@@ -129,6 +129,16 @@ class AgentSocketChannelTest {
             val write = runCatching { channel.request("mode", keyResult("s")) }.exceptionOrNull()
             assertEquals("agent-backends/unsupported", (write as DshRemoteException).code)
             assertEquals(5, carrier.calls.size)
+            val patchWrite = runCatching {
+                channel.request("agy-settings", buildJsonObject { put("model", "m1") })
+            }.exceptionOrNull()
+            assertEquals("agent-backends/unsupported", (patchWrite as DshRemoteException).code)
+            assertEquals(6, carrier.calls.size)
+            for (readOp in listOf("channels", "agy-settings", "settings", "sessions", "inventory")) {
+                val readErr = runCatching { channel.request(readOp, JsonObject(emptyMap())) }.exceptionOrNull()
+                assertEquals("gateway/invocation-unavailable", (readErr as DshRemoteException).code)
+            }
+            assertEquals(11, carrier.calls.size)
         } finally {
             channel.close()
         }

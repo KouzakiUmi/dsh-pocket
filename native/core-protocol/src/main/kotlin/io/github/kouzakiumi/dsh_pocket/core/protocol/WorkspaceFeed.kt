@@ -127,8 +127,12 @@ private suspend fun followWorkspaceLink(
     }
 }
 
+private val TRANSIENT_STARTUP_REMOTE_CODES = setOf(
+    "gateway/not-ready", "gateway/service-unavailable", "gateway/unavailable", "unavailable", "not-ready",
+)
+
 private fun DshException.isFatalWorkspaceFeedFailure(): Boolean = when {
-    this is DshRemoteException -> true
+    this is DshRemoteException -> code !in TRANSIENT_STARTUP_REMOTE_CODES
     this is DshCarrierRefusedException -> true
     this is DshClosedException -> true
     this is DshHttpException -> requiresSignIn

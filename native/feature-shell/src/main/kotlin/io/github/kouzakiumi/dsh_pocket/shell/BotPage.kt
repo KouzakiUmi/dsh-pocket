@@ -412,13 +412,26 @@ private fun BotSession(
                 return@BotContent
             }
             if (failure != null || refreshError != null || actionError != null) {
-                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(failure ?: refreshError ?: actionError.orEmpty(), Modifier.weight(1f))
-                    TextButton({
-                        actionError = null
-                        refreshError = null
-                        if (failure != null) attempt++ else refresh()
-                    }) { Text(s.commonRetry) }
+                Surface(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    shape = DshThemeTokens.style.cardShape(),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ChatGlyph(0xe061, size = 18, color = MaterialTheme.colorScheme.error)
+                        Text(failure ?: refreshError ?: actionError.orEmpty(), Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer)
+                        TextButton({
+                            actionError = null
+                            refreshError = null
+                            if (failure != null) attempt++ else refresh()
+                        }) { Text(s.commonRetry) }
+                    }
                 }
             }
             if (data == null) {

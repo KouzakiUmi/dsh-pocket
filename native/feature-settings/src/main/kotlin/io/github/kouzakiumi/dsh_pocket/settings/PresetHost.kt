@@ -70,9 +70,14 @@ internal class PresetHost(val carrier: DshCarrier, private val current: () -> Bo
         }
     }
 
-    suspend fun namespace(ns: String, field: String): PresetNamespace {
+    suspend fun read(
+        endpoint: String, args: JsonObject = JsonObject(emptyMap()), timeout: Duration? = null,
+        optionalRoute: Boolean = false,
+    ): JsonElement? = readWhenReady(::live, optionalRoute) { request(endpoint, args, timeout) }
+
+    suspend fun namespace(ns: String, field: String, retryStartup: Boolean = false): PresetNamespace {
         if (!allows("settings/describe")) return PresetNamespace(null, null)
-        val description = request("settings/describe").presetObject()
+        val description = (if (retryStartup) read("settings/describe") else request("settings/describe")).presetObject()
         val rows = description["namespaces"] as? JsonArray ?: presetFail(PresetIssue.Malformed)
         val section = rows.mapNotNull { it as? JsonObject }.singleOrNull { it["ns"].presetString() == ns }
             ?: return PresetNamespace(null, null)

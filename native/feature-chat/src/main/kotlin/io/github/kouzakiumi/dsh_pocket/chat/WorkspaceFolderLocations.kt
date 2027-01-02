@@ -70,11 +70,16 @@ internal fun WorkspaceFolderLocations(
     val currentPlaces by rememberUpdatedState(places)
     var typing by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var execBusy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    fun ready() = scope.isActive && !saving && !typing
+    fun ready() = scope.isActive && !saving && !typing && !execBusy
     fun close() { if (ready()) dismiss() }
+    val canDismiss by rememberUpdatedState(ready())
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true, confirmValueChange = { canDismiss || it != SheetValue.Hidden },
+    )
     DshBottomSheet(onDismissRequest = ::close, title = s.remoteDirectoryPickerTitle,
-        modifier = Modifier.testTag("folder-locations")) {
+        sheetState = sheetState, modifier = Modifier.testTag("folder-locations")) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = DshSheetGutter)) {
             if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -96,7 +101,8 @@ internal fun WorkspaceFolderLocations(
                 }
             }
             if (!local && listOf("execHostOption/watchHosts", "execHostOption/connect", "execHostOption/listDirectories", "execHostOption/createWorkspace").all(carrier::allowsEndpoint)) {
-                WorkspaceExecHosts(carrier, s, { path -> onPick(path).also { if (it == null) dismiss() } })
+                WorkspaceExecHosts(carrier, s, { path -> onPick(path).also { if (it == null) dismiss() } },
+                    onBusyChange = { execBusy = it })
             }
             LocationRow(s.remoteDirectoryEnterPath, null, "folder-type", !saving) { if (ready()) typing = true }
         }

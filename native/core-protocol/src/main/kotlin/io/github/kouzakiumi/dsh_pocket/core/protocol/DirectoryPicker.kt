@@ -58,7 +58,7 @@ class DirectoryPicker(private val carrier: DshCarrier) {
         }
         // Omitting path asks the Host for its home. Paths are never joined on the phone.
         val args = buildJsonObject { if (path != null) put("path", path) }
-        val level = when (val result = carrier.call(LIST, args)) {
+        val level = when (val result = readWhenReady({ true }) { carrier.call(LIST, args) }) {
             is DshRpcResult.Error -> throw result.error
             is DshRpcResult.Ok -> result.value as? JsonObject ?: invalidListing()
         }

@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,6 +63,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -769,10 +772,13 @@ private fun BoxWithConstraintsScope.ChatPage(
     val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
     val typingLandscape = keyboard > 0.dp && config.screenHeightDp < 480
     val modelInHeader = !typingLandscape && (!narrow || welcome)
+    val context = LocalContext.current
     val uris = LocalUriHandler.current
     fun openWebPage(url: String) {
         if ((url.startsWith("https://") || url.startsWith("http://")) && ChatMarkdownParser.isSafeLinkUrl(url)) {
-            runCatching { uris.openUri(url) }
+            runCatching { uris.openUri(url) }.onFailure {
+                Toast.makeText(context, strings.stateLinkOpenFailed, Toast.LENGTH_SHORT).show()
+            }
         }
     }
     var handoff by remember(chat.activity.visit) { mutableStateOf<AgentWorkId?>(null) }
@@ -1638,10 +1644,21 @@ private fun QuestionCard(
                 }
                 for (option in item.options) {
                     val chosen = option.label in selected[index]
+                    val scheme = MaterialTheme.colorScheme
+                    val optionShape = DshShapeTokens.radiusMd
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
+                            .background(
+                                if (chosen) scheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent,
+                                optionShape,
+                            )
+                            .border(
+                                width = if (chosen) 1.dp else 0.5.dp,
+                                color = if (chosen) scheme.primary else scheme.outlineVariant.copy(alpha = 0.7f),
+                                shape = optionShape,
+                            )
                             .selectable(
                                 selected = chosen,
                                 enabled = enabled,
@@ -1653,7 +1670,8 @@ private fun QuestionCard(
                                     else -> selected[index] + option.label
                                 }
                                 selected = selected.mapIndexed { i, old -> if (i == index) next else old }
-                            },
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (item.multiSelect) {

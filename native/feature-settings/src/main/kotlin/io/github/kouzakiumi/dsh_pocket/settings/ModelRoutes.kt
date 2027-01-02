@@ -114,7 +114,9 @@ internal class ModelRoutes(
 
     suspend fun restartCandidates(row: ChannelSummary, backend: String, target: ChannelTarget, lang: String): List<AgentLiveSession> {
         if (target.many) return emptyList()
-        val live = AgentOperations(channel).list(lang, only = emptyList()).live.filter { it.backendId == backend && it.status != "disposed" }
+        val live = readWhenReady(current) {
+            AgentOperations(channel).list(lang, only = emptyList())
+        }.live.filter { it.backendId == backend && it.status != "disposed" }
         if (live.distinctBy { it.key }.size != live.size || live.any { it.sessionId.isBlank() ||
                 it.key != "${it.backendId}/${it.sessionId}" }) invalid()
         val hot = !target.uses(backend, row) && backend != "acp:pi" && row.transport == "gateway" && live.all { it.viaGateway == true }

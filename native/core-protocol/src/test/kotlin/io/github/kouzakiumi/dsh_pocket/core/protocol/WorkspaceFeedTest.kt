@@ -310,6 +310,25 @@ class WorkspaceFeedTest {
     }
 
     @Test(timeout = 30_000)
+    fun transientStartupRemoteErrorResubscribesInsteadOfFailingTheFeed(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val result = async { workspaceFeedWithResubscribeDelay(carrier, 5L).take(1).toList() }
+        val first = carrier.awaitLink()
+        val firstOpen = first.awaitOpen()
+        first.error(firstOpen.streamId, "gateway/not-ready", "starting")
+
+        val second = carrier.awaitLink()
+        val secondOpen = second.awaitOpen()
+        second.item(secondOpen.streamId, json("""
+            {"type":"baseline","value":{"items":[],"archivedSessionIds":[],"pinnedSessionIds":[]}}
+        """))
+
+        val snapshots = withTimeout(TEST_TIMEOUT_MS) { result.await() }
+        assertEquals(1, snapshots.size)
+        assertEquals(1, first.closed.size)
+    }
+
+    @Test(timeout = 30_000)
     fun streamEndResubscribesAndTreatsTheNextBaselineAsAFreshGeneration(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val result = async { workspaceFeedWithResubscribeDelay(carrier, 5L).take(2).toList() }

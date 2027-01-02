@@ -65,7 +65,11 @@ internal fun RenameTerminal(tab: TerminalTab, s: L10n, submit: suspend (String, 
                 if (!busy) {
                     busy = true
                     scope.launch {
-                        if (submit(tab.id, title)) dismiss() else { busy = false; failed = true }
+                        try {
+                            if (submit(tab.id, title)) dismiss() else failed = true
+                        } finally {
+                            busy = false
+                        }
                     }
                 }
             }, Modifier.testTag("terminal-rename-save"),

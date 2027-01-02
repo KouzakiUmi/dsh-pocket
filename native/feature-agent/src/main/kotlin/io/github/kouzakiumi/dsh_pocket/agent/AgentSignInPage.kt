@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
@@ -7,6 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -54,6 +56,7 @@ private fun AgentSignInContent(
             }
         }
     }
+    val context = LocalContext.current
     val uris = LocalUriHandler.current
     val clipboard = LocalClipboardManager.current
     var status by remember { mutableStateOf<AgentLogin?>(null) }
@@ -118,7 +121,9 @@ private fun AgentSignInContent(
             val page = result.page
             if (page != null && opened != page && (backend.id != "acp:pi" || result.code == null)) {
                 opened = page
-                runCatching { uris.openUri(page) }
+                runCatching { uris.openUri(page) }.onFailure {
+                    Toast.makeText(context, s.stateLinkOpenFailed, Toast.LENGTH_SHORT).show()
+                }
             }
         } else {
             job = null
@@ -444,7 +449,9 @@ private fun AgentSignInContent(
                 }
                 waiting.page?.let { page ->
                     DshSettingsRow(s.agentLoginOpenPage, onClick = {
-                        if (job === waiting && client.active()) runCatching { uris.openUri(page) }
+                        if (job === waiting && client.active()) runCatching { uris.openUri(page) }.onFailure {
+                            Toast.makeText(context, s.stateLinkOpenFailed, Toast.LENGTH_SHORT).show()
+                        }
                     })
                     if (backend.id == "acp:kiro") {
                         DshSettingsRow(s.commonCopy, subtitle = agentEndpointHost(page), onClick = {

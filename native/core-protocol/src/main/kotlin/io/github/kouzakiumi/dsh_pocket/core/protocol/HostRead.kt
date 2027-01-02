@@ -45,10 +45,11 @@ private fun Exception.retryLimit(optionalRoute: Boolean): Int {
         is DshRemoteException -> when (failure.code) {
             "gateway/invocation-unavailable" ->
                 if (optionalRoute && failure.details?.containsKey("endpoint") == true) 0 else pauses.size
-            "gateway/service-unavailable", "gateway/not-ready", "unavailable", "not-ready",
+            "gateway/service-unavailable", "gateway/unavailable", "gateway/not-ready", "unavailable", "not-ready",
             "agent-backends/unavailable", "agent-backends/not-ready" -> pauses.size
             else -> 0
         }
+        is DshCarrierLostException -> 2
         is java.net.ConnectException, is java.net.NoRouteToHostException -> pauses.size
         is javax.net.ssl.SSLException, is java.io.InterruptedIOException -> 0
         else -> if (this is DshTransportException && failure is java.io.IOException) 2 else 0

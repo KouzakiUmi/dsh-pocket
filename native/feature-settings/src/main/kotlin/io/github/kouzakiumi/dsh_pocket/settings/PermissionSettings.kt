@@ -83,9 +83,9 @@ fun PermissionSettings(
                 val why = failure.presetIssue()
                 if (host.live()) {
                     issue = why
-                    // Retire stale choices after a failed write. Only the explicit refresh
-                    // can expose a new revision, and never repeats the mutation.
-                    value = null
+                    // Retire stale choices after a failed write or lost login, keeping
+                    // loaded choices visible across transient read refreshes.
+                    if (request != null || why == PresetIssue.Changed) value = null
                 }
             } finally {
                 busy = false

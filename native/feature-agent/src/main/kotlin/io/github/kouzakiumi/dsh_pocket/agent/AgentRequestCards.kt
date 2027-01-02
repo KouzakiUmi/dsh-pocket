@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
@@ -145,8 +147,11 @@ internal fun AgentAuthCard(
         val button = style.pillShape(44f)
         item.detail?.trim()?.takeIf { it.isNotEmpty() }?.let { SelectionContainer { Text(it) } }
         request.link?.takeIf { it.startsWith("https://") && ChatMarkdownParser.isSafeLinkUrl(it) }?.let { link ->
+            val context = LocalContext.current
             OutlinedButton({
-                if (current()) runCatching { urls.openUri(link) }
+                if (current()) runCatching { urls.openUri(link) }.onFailure {
+                    Toast.makeText(context, s.stateLinkOpenFailed, Toast.LENGTH_SHORT).show()
+                }
             }, Modifier.fillMaxWidth(), enabled, shape = button) { Text(s.agentAuthOpenLink) }
         }
         for (option in item.options) {

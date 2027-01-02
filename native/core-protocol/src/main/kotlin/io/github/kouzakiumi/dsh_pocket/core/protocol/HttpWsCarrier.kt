@@ -73,6 +73,7 @@ class HttpWsCarrier(
 
     private val client = OkHttpClient.Builder()
         .apply { if (host.loopback) proxy(java.net.Proxy.NO_PROXY) }
+        .connectionPool(ConnectionPool(5, 4, TimeUnit.SECONDS))
         .retryOnConnectionFailure(false)
         .followRedirects(false)
         .followSslRedirects(false)
@@ -163,14 +164,24 @@ class HttpWsCarrier(
             check(credential != null && current()) { "Voice settings login changed" }
         }
         verify()
+        val readOnly = language == null && prompt == null
         val endpoint = "pluginInventory/list"
         check(allowsEndpoint(endpoint))
-        val inventory = (call(endpoint, JsonObject(emptyMap()), 15.seconds) as? DshRpcResult.Ok)?.value as? JsonObject
+        val inventoryResult = call(endpoint, JsonObject(emptyMap()), 15.seconds)
+        if (readOnly && inventoryResult is DshRpcResult.Error &&
+            inventoryResult.error.code in STARTUP_RETRY_CODES) {
+            throw inventoryResult.error
+        }
+        val inventory = (inventoryResult as? DshRpcResult.Ok)?.value as? JsonObject
         verify()
         // A failed roster RPC does not establish that the selected plugin was removed.
         val entries = inventory?.get("entries") as? JsonArray
             ?: throw DshProtocolException("Voice plugin inventory unavailable")
         val entry = entries.filterIsInstance<JsonObject>().singleOrNull { it["entryId"] == JsonPrimitive(entryId) }
+        if (readOnly && entry != null && entry["moduleName"] == JsonPrimitive("dsh-voice-scribe") &&
+            entry["enabled"] == JsonPrimitive(true) && entry["fiberPhase"] == JsonPrimitive("starting")) {
+            throw DshRemoteException("not-ready", "Voice plugin starting")
+        }
         if (entry == null || entry["moduleName"] != JsonPrimitive("dsh-voice-scribe") ||
             entry["enabled"] != JsonPrimitive(true) || entry["fiberPhase"] != JsonPrimitive("active")) {
             throw VoiceScribeInactive()
@@ -592,16 +603,7 @@ internal class HttpUnary(
         // A 503 Retry-After response must never replay a write.
         val bytes = DshWire.rpcRequest(rpcId, endpoint, args).toString().encodeToByteArray()
         val request = host.request("api/$endpoint", credential).post(oneShot(bytes, DshWire.JSON)).build()
-        try {
-            return exchange(request, endpoint, timeout, enqueue) { readRpcResponse(it, rpcId, endpoint) }
-        } catch (failure: Exception) {
-            if (failure.isInterruptedRead()) {
-                // Parallel calls can leave several sockets that the host retires together.
-                // Evict only idle sockets of this login; never replay a write automatically.
-                withContext(Dispatchers.IO) { client.connectionPool.evictAll() }
-            }
-            throw failure
-        }
+        return exchange(request, endpoint, timeout, enqueue) { readRpcResponse(it, rpcId, endpoint) }
     }
 
     suspend fun sessionRelease(enqueue: (Call, Callback) -> Unit): String? {
@@ -744,6 +746,9 @@ internal class HttpUnary(
         val result = exchange(request, "voice-input", 15.seconds, enqueue) { response ->
             response.use {
                 val body = it.body
+                if (read && it.code in 502..504) {
+                    throw DshHttpException(it.code, "Voice settings unavailable")
+                }
                 if (it.code != 200 || body == null || body.contentType()?.type != "application" ||
                     body.contentType()?.subtype != "json" || body.source().request(256L * 1024 + 1)) {
                     throw DshProtocolException("Voice settings response unavailable")
@@ -844,46 +849,52 @@ internal class HttpUnary(
         enqueue: (Call, Callback) -> Unit,
         decode: (Response) -> DshRpcResult,
     ): DshRpcResult {
-        return withOptionalTimeout(timeout, endpoint) {
-            suspendCancellableCoroutine<DshRpcResult> { continuation ->
-                val call = try {
-                    val transport = when (endpoint) {
-                        "agentBackends/call", "session/prompt", "session/cancel",
-                        "session/attachment", "session/resumeQueue" -> delivery
-                        else -> client
+        val usesSharedPool = endpoint !in DELIVERY_ENDPOINTS
+        val transport = if (usesSharedPool) client else delivery
+        try {
+            return withOptionalTimeout(timeout, endpoint) {
+                suspendCancellableCoroutine<DshRpcResult> { continuation ->
+                    val call = try {
+                        transport.newCall(request)
+                    } catch (e: Exception) {
+                        continuation.resumeWith(Result.failure(DshTransportException("$endpoint: cannot create call", e)))
+                        return@suspendCancellableCoroutine
                     }
-                    transport.newCall(request)
-                } catch (e: Exception) {
-                    continuation.resumeWith(Result.failure(DshTransportException("$endpoint: cannot create call", e)))
-                    return@suspendCancellableCoroutine
-                }
-                if (timeout != null) {
-                    call.timeout().timeout(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
-                }
-                continuation.invokeOnCancellation { call.cancel() }
-                try {
-                    enqueue(call, object : Callback {
-                        override fun onFailure(call: Call, e: java.io.IOException) {
-                            continuation.resumeWith(Result.failure(
-                                DshTransportException("$endpoint: ${e.message ?: "transport failure"}", e),
-                            ))
-                        }
+                    if (timeout != null) {
+                        call.timeout().timeout(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                    }
+                    continuation.invokeOnCancellation { call.cancel() }
+                    try {
+                        enqueue(call, object : Callback {
+                            override fun onFailure(call: Call, e: java.io.IOException) {
+                                continuation.resumeWith(Result.failure(
+                                    DshTransportException("$endpoint: ${e.message ?: "transport failure"}", e),
+                                ))
+                            }
 
-                        override fun onResponse(call: Call, response: Response) {
-                            val result = runCatching { decode(response) }
-                            continuation.resumeWith(result)
-                        }
-                    })
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    continuation.resumeWith(Result.failure(e))
-                } catch (e: DshException) {
-                    continuation.resumeWith(Result.failure(e))
-                } catch (e: Exception) {
-                    continuation.resumeWith(Result.failure(
-                        DshTransportException("$endpoint: cannot enqueue call", e),
-                    ))
+                            override fun onResponse(call: Call, response: Response) {
+                                val result = runCatching { decode(response) }
+                                continuation.resumeWith(result)
+                            }
+                        })
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        continuation.resumeWith(Result.failure(e))
+                    } catch (e: DshException) {
+                        continuation.resumeWith(Result.failure(e))
+                    } catch (e: Exception) {
+                        continuation.resumeWith(Result.failure(
+                            DshTransportException("$endpoint: cannot enqueue call", e),
+                        ))
+                    }
                 }
             }
+        } catch (failure: Exception) {
+            if (usesSharedPool && failure.isInterruptedRead()) {
+                // Parallel calls can leave several sockets that the host retires together.
+                // Evict only idle sockets of this login; never replay a write automatically.
+                withContext(Dispatchers.IO) { client.connectionPool.evictAll() }
+            }
+            throw failure
         }
     }
 
@@ -899,6 +910,16 @@ internal class HttpUnary(
             DshWire.decodeRpcResponse(it.body?.string().orEmpty(), rpcId, endpoint)
         }
 }
+
+private val DELIVERY_ENDPOINTS = setOf(
+    "agentBackends/call", "session/prompt", "session/cancel",
+    "session/attachment", "session/resumeQueue",
+)
+
+private val STARTUP_RETRY_CODES = setOf(
+    "gateway/invocation-unavailable", "gateway/service-unavailable", "gateway/unavailable",
+    "gateway/not-ready", "unavailable", "not-ready",
+)
 
 private suspend fun <T : Any> withOptionalTimeout(
     timeout: Duration?,

@@ -104,9 +104,11 @@ private fun AuxiliaryView.checkSelection(fresh: ModelCatalog, ns: String, level:
 }
 
 private suspend fun loadAuxiliary(carrier: DshCarrier, locale: String, current: () -> Boolean): AuxiliaryView {
-    val catalog = SessionDirectory.from(carrier) {
-        if (!current()) engineFailure(EngineIssue.Host)
-    }.listModels()
+    val catalog = readWhenReady(current) {
+        SessionDirectory.from(carrier) {
+            if (!current()) engineFailure(EngineIssue.Host)
+        }.listModels()
+    }
     val slots = catalog.auxiliarySlots ?: engineFailure(EngineIssue.Malformed)
     val api = EngineSettingsApi(carrier, locale, scoped = slots.map { it.settingsNs }.toSet() + SHARED, current = current)
     val settings = api.load()

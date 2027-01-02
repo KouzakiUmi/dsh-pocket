@@ -518,7 +518,7 @@ private fun WorkspacePageSurface(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WorkspaceEntrySheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    DshBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()), content = content)
     }
 }

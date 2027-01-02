@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
@@ -106,7 +107,9 @@ internal class CustomAgentStore(private val channel: AgentChannel, private val a
         check(active())
         val read = ++revision
         shown = null
-        val raw = channel.request("custom-agents", JsonObject(emptyMap())) as? JsonObject
+        val raw = readWhenReady({ active() && read == revision }) {
+            channel.request("custom-agents", JsonObject(emptyMap()))
+        } as? JsonObject
         currentCoroutineContext().ensureActive()
         check(active() && read == revision)
         val rows = checkNotNull(raw?.get("agents") as? JsonArray).map { CustomAgent.read(it) }

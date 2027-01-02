@@ -30,9 +30,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdown
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownLabels
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.CancellationException
@@ -82,7 +87,7 @@ internal fun HiveFileTray(s: L10n, enabled: Boolean) {
                     onClick = { if (binding.valid()) binding.change(binding.files - file) }, enabled = enabled,
                     modifier = Modifier.align(Alignment.TopEnd).minimumInteractiveComponentSize().size(24.dp).testTag("hive-remove-$index")
                         .semantics { contentDescription = s.hiveFilesRemove(file.name) },
-                ) { Text("×", style = MaterialTheme.typography.labelMedium) }
+                ) { Icon(DshIcons.Close, contentDescription = null, modifier = Modifier.size(14.dp)) }
             }
         }
     }
@@ -151,9 +156,12 @@ internal fun HiveAttachKey(s: L10n, enabled: Boolean) {
         else panel = true
     }) else null)
     if (panel) DshBottomSheet(onDismissRequest = { panel = false }, title = s.hiveFilesAdd) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            TextButton({ pick(true) }, Modifier.fillMaxWidth().testTag("hive-pictures")) { Text(s.hiveFilesPictures) }
-            TextButton({ pick(false) }, Modifier.fillMaxWidth().testTag("hive-files")) { Text(s.hiveFilesFiles) }
+        DshSheetGroup {
+            DshSettingsRow(s.hiveFilesPictures, Modifier.testTag("hive-pictures"),
+                leading = { ChatGlyph(0xe01b) }, showChevron = false, onClick = { pick(true) })
+            DshSettingsDivider()
+            DshSettingsRow(s.hiveFilesFiles, Modifier.testTag("hive-files"),
+                leading = { ChatGlyph(0xe01c) }, showChevron = false, onClick = { pick(false) })
         }
     }
     error?.let { message ->

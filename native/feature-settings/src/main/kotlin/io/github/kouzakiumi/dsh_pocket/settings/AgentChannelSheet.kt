@@ -89,8 +89,13 @@ internal fun AgentChannelChoices(
             } finally { busy = false }
         }
     }
+    val canDismiss by rememberUpdatedState(!busy)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true, confirmValueChange = { canDismiss || it != SheetValue.Hidden },
+    )
     DshBottomSheet(
-        onDismissRequest = { if (updated && active()) changed() else onDismiss() },
+        onDismissRequest = { if (!busy) { if (updated && active()) changed() else onDismiss() } },
+        sheetState = sheetState,
         modifier = Modifier.testTag("agent-channel-sheet"),
         title = target?.let { s.channelSheetTitleOf(it.label) } ?: s.channelSheetTitle,
         closeContentDescription = s.commonClose,
@@ -177,7 +182,6 @@ internal fun AgentChannelChoices(
                     throw cancelled
                 } catch (_: Exception) {
                     if (active()) {
-                        data = null
                         error = s.commonSaveFailed
                     }
                 } finally { busy = false }

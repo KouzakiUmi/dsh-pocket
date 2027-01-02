@@ -226,6 +226,10 @@ class DshThemeAndComponentsTest {
             }
         }
         rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithText("Hold to confirm reset.").assertIsDisplayed()
+        assertTrue(
+            rule.onNodeWithText("Hold to confirm reset.").fetchSemanticsNode().size.height > 0,
+        )
 
         val button = rule.onNodeWithTag("dsh_hold_confirm_button")
         button.performTouchInput { down(center) }

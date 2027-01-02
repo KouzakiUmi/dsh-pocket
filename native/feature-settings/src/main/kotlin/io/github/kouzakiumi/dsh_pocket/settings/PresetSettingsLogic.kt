@@ -174,8 +174,9 @@ internal fun owns(bundle: PluginBundle, id: String) =
 internal class PresetSettingsApi(val host: PresetHost, private val cwd: String?) {
     private fun allowsCreator() = host.allows("agentPresets/read", "session/create", "agentPresets/select", "session/prompt")
 
-    suspend fun read(): PresetCatalog {
-        val rows = host.request("agentPresets/list").presetObject()["presets"] as? JsonArray
+    suspend fun read(retryStartup: Boolean = true): PresetCatalog {
+        val rows = (if (retryStartup) host.read("agentPresets/list") else host.request("agentPresets/list"))
+            .presetObject()["presets"] as? JsonArray
             ?: presetFail(PresetIssue.Malformed)
         requirePreset(rows.size <= 1024)
         val ids = mutableSetOf<String>()
@@ -192,7 +193,7 @@ internal class PresetSettingsApi(val host: PresetHost, private val cwd: String?)
                 raw["isDefault"].presetFlag() == true)
         }
         requirePreset(entries.count { it.isDefault } <= 1)
-        val section = host.optional { host.namespace("agent-preset-registry", "selectedDefault") }
+        val section = host.optional { host.namespace("agent-preset-registry", "selectedDefault", retryStartup = retryStartup) }
         host.verify()
         return PresetCatalog(
             this, entries, section?.copy(revision = section.revision?.takeIf { host.allows("settings/update") }),
@@ -201,23 +202,25 @@ internal class PresetSettingsApi(val host: PresetHost, private val cwd: String?)
         )
     }
 
-    suspend fun document(source: PresetEntry): PresetDocument {
-        val raw = host.request("agentPresets/read", buildJsonObject { put("agentPreset", source.id) }).presetObject()
+    suspend fun document(source: PresetEntry, retryStartup: Boolean = true): PresetDocument {
+        val args = buildJsonObject { put("agentPreset", source.id) }
+        val raw = (if (retryStartup) host.read("agentPresets/read", args) else host.request("agentPresets/read", args)).presetObject()
         if ("agentPreset" in raw && raw["agentPreset"].presetString() != source.id) presetFail(PresetIssue.Conflict)
         val text = raw["content"].presetString() ?: presetFail(PresetIssue.Malformed)
         requirePreset(text.length <= PRESET_YAML_LIMIT && text.encodeToByteArray().size <= PRESET_YAML_LIMIT)
         return PresetDocument(source, text)
     }
 
-    private suspend fun bundles(): List<PluginBundle> {
-        val rows = host.request("pluginManager/listBundles") as? JsonArray ?: presetFail(PresetIssue.Malformed)
+    private suspend fun bundles(retryStartup: Boolean = false): List<PluginBundle> {
+        val rows = (if (retryStartup) host.read("pluginManager/listBundles") else host.request("pluginManager/listBundles"))
+            as? JsonArray ?: presetFail(PresetIssue.Malformed)
         requirePreset(rows.size <= 2048)
         return rows.map { PluginBundle.fromJson(it.presetObject()) }
     }
 
-    suspend fun owner(source: PresetEntry): PluginBundle? {
+    suspend fun owner(source: PresetEntry, retryStartup: Boolean = true): PluginBundle? {
         if (source.builtIn || !host.allows("pluginManager/listBundles")) return null
-        val installed = bundles()
+        val installed = bundles(retryStartup = retryStartup)
         val match = installed.singleOrNull { owns(it, source.id) } ?: return null
         return match.takeIf { installed.count { it.name == match.name } == 1 }
     }
@@ -225,7 +228,7 @@ internal class PresetSettingsApi(val host: PresetHost, private val cwd: String?)
     suspend fun setDefault(catalog: PresetCatalog, source: PresetEntry): PresetCatalog {
         if (catalog.owner !== this) presetFail(PresetIssue.Changed)
         if (!catalog.canSetDefault(source) || source !in catalog.entries) presetFail(PresetIssue.Unavailable)
-        val fresh = read()
+        val fresh = read(retryStartup = false)
         if (fresh.registry != catalog.registry || !fresh.canSetDefault(source) || source !in fresh.entries ||
             catalog.default != fresh.default) presetFail(PresetIssue.Conflict)
         val revision = fresh.registry?.revision ?: presetFail(PresetIssue.Unavailable)
@@ -234,7 +237,7 @@ internal class PresetSettingsApi(val host: PresetHost, private val cwd: String?)
             put("expectedRevision", revision)
             putJsonObject("patch") { put("selectedDefault", source.id) }
         })
-        val updated = host.optional { read() }
+        val updated = host.optional { read(retryStartup = false) }
         if (updated == null || updated.default != source.id || updated.registry?.selected != source.id) {
             presetFail(PresetIssue.Unconfirmed)
         }
@@ -248,14 +251,14 @@ internal class PresetSettingsApi(val host: PresetHost, private val cwd: String?)
         if (!catalog.canRemove || source !in catalog.entries || catalog.isProtected(source) || !owns(bundle, source.id)) {
             presetFail(PresetIssue.Unavailable)
         }
-        if (owner(source) != bundle) presetFail(PresetIssue.Conflict)
-        val fresh = read()
+        if (owner(source, retryStartup = false) != bundle) presetFail(PresetIssue.Conflict)
+        val fresh = read(retryStartup = false)
         if (source !in fresh.entries || fresh.isProtected(source) || !fresh.canRemove) presetFail(PresetIssue.Conflict)
         val result = PluginOperationResult.fromJson(host.request("pluginManager/removeBundle",
             buildJsonObject { put("name", bundle.name) }, 10.minutes))
         if (!result.succeeded || result.error != null) presetFail(PresetIssue.Denied)
-        val remaining = host.optional { bundles() } ?: presetFail(PresetIssue.Unconfirmed)
-        val updated = host.optional { read() } ?: presetFail(PresetIssue.Unconfirmed)
+        val remaining = host.optional { bundles(retryStartup = false) } ?: presetFail(PresetIssue.Unconfirmed)
+        val updated = host.optional { read(retryStartup = false) } ?: presetFail(PresetIssue.Unconfirmed)
         if (remaining.any { it.name == bundle.name && owns(it, source.id) } ||
             (!result.needsRestart && source.id in updated.ids)) presetFail(PresetIssue.Unconfirmed)
         return updated to result.needsRestart
@@ -267,10 +270,10 @@ internal class PresetSettingsApi(val host: PresetHost, private val cwd: String?)
         proposal.consume()
         val draft = proposal.draft
         val source = draft.source
-        val current = read()
+        val current = read(retryStartup = false)
         if (!current.creator || proposal.catalog.entries != current.entries) presetFail(PresetIssue.Conflict)
-        if (draft.owner != null && owner(source) != draft.owner) presetFail(PresetIssue.Conflict)
-        if (document(source).content != draft.composition.source) presetFail(PresetIssue.Conflict)
+        if (draft.owner != null && owner(source, retryStartup = false) != draft.owner) presetFail(PresetIssue.Conflict)
+        if (document(source, retryStartup = false).content != draft.composition.source) presetFail(PresetIssue.Conflict)
         host.verify()
         if (!allowsCreator()) presetFail(PresetIssue.Unavailable)
         val directory = SessionDirectory.from(host.carrier)

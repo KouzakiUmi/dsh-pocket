@@ -263,12 +263,17 @@ private fun LazyListScope.inventoryGroup(
         }
     }
     if (open) itemsIndexed(group.rows, key = { index, row -> group.id + "/" + row.entryId + "/" + index }) { index, row ->
-        Column(Modifier.padding(horizontal = DshSettingsMetrics.inset)) {
-            if (index != 0) DshSettingsDivider(indented = true)
-            DshSettingsRow(row.title, Modifier.testTag("inventory-row-" + row.entryId).semantics {
-                contentDescription = s.pluginsInventorySemantics(row.title, row.state.label(s))
-            }, leading = { PluginAvatar(row.module, row.title, row.icon) },
-                trailing = { InventoryState(s, row.state) }, enabled = enabled, onClick = { select(row) })
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = DshSettingsMetrics.inset),
+            color = DshThemeTokens.surfaces.card.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
+        ) {
+            Column {
+                if (index != 0) DshSettingsDivider(indented = true)
+                DshSettingsRow(row.title, Modifier.testTag("inventory-row-" + row.entryId).semantics {
+                    contentDescription = s.pluginsInventorySemantics(row.title, row.state.label(s))
+                }, leading = { PluginAvatar(row.module, row.title, row.icon) },
+                    trailing = { InventoryState(s, row.state) }, enabled = enabled, onClick = { select(row) })
+            }
         }
     }
 }

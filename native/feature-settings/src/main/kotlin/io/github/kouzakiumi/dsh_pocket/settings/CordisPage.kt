@@ -51,6 +51,7 @@ private fun CordisPageBody(
     val scope = rememberCoroutineScope()
     var rows by remember { mutableStateOf(emptyList<CordisPlugin>()) }
     var loading by remember { mutableStateOf(false) }
+    var loaded by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var selection by remember { mutableStateOf<CordisVisit?>(null) }
     var web by remember { mutableStateOf<CordisVisit?>(null) }
@@ -67,6 +68,7 @@ private fun CordisPageBody(
             try {
                 val inventory = client.inventory()
                 rows = inventory
+                loaded = true
                 failed = false
                 if (selection != null && inventory.none { it.id == selection?.id }) {
                     selection = null
@@ -77,7 +79,10 @@ private fun CordisPageBody(
             } catch (_: Exception) {
                 if (isActive && source.live()) failed = true
             } finally {
-                if (isActive && source.live()) loading = false
+                if (isActive && source.live()) {
+                    loading = false
+                    loaded = true
+                }
             }
         }
     }
@@ -181,12 +186,12 @@ private fun CordisInventory(
             Text(s.featuresCordisSubtitle, Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                 style = MaterialTheme.typography.bodyMedium, color = DshThemeTokens.colors.textTertiary)
             if (notice != null) Text(notice, Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (loading || !loaded && supported && !failed) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (!supported) DshSettingsSection {
                 DshSettingsRow(s.featuresCordisUnavailable, subtitle = s.featuresCordisRemoteUnavailable)
             } else if (failed) DshSettingsSection {
                 DshSettingsRow(s.featuresCordisReadFailed, value = s.commonRetry, enabled = !loading, onClick = reload)
-            } else if (rows.isEmpty() && !loading) DshSettingsSection {
+            } else if (loaded && rows.isEmpty() && !loading) DshSettingsSection {
                 DshSettingsRow(s.featuresCordisEmpty, subtitle = s.featuresCordisEmptyHint)
             }
         }

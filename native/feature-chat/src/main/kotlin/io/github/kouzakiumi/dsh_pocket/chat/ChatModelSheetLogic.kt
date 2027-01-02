@@ -16,6 +16,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderGroup
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ReasoningEffort
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionModelSnapshot
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -49,10 +50,10 @@ internal fun SessionActions.modelGateway(): ChatModelGateway = object : ChatMode
     override val sessionId: String get() = this@modelGateway.sessionId
     override val liveModel get() = this@modelGateway.currentModel.value
 
-    override suspend fun listModels(): ModelCatalog = directory.listModels()
+    override suspend fun listModels(): ModelCatalog = readWhenReady({ true }) { directory.listModels() }
 
     override suspend fun readModelSelection(): ModelSelection? =
-        directory.readModelSelection(sessionId)
+        readWhenReady({ true }) { directory.readModelSelection(sessionId) }
 
     override suspend fun setModelResult(
         provider: String,
