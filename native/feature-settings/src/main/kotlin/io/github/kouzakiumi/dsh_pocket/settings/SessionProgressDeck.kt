@@ -46,6 +46,7 @@ internal fun ProgressDeck(
     busy: Boolean, reducedMotion: Boolean, onGoal: () -> Unit, onTrajectory: () -> Unit,
     sameClock: Boolean = false, running: Boolean = activity != null, showWhale: Boolean = true,
     showTokens: Boolean = true,
+    accessory: (@Composable () -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val stacked = folded && cards.size > 1
@@ -89,43 +90,78 @@ internal fun ProgressDeck(
     val limit = (available * 0.5f).coerceAtLeast(56.dp)
     val surfaces = DshThemeTokens.surfaces
     val fill = surface.effectiveFill(surfaces.blurEnabled)
-    Box(Modifier.fillMaxWidth().animateContentSize().then(action)) {
-        for (index in peeks downTo 1) {
-            Box(Modifier.align(Alignment.TopCenter).padding(top = (6 * (peeks - index)).dp)
-                .fillMaxWidth(1f - 0.05f * index).height(36.dp)
-                .background(fill.copy(alpha = fill.alpha * (1f - 0.18f * index)), pill)
-                .border(surface.hairlineWidthDp.dp, surface.hairline, pill))
-        }
-        val sizing = if (stacked) Modifier else Modifier.heightIn(max = limit).verticalScroll(rememberScrollState())
-        Column(Modifier.fillMaxWidth().padding(top = (6 * peeks).dp).then(sizing),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((index, card) in shown.withIndex()) key(card) {
-                Row(verticalAlignment = Alignment.Top) {
-                    val expanded = card == DockCard.Todos && todoOpen && !stacked
-                    val shape = if (expanded) DshThemeTokens.style.cardShape() else pill
-                    Column(Modifier.weight(1f).dshGlassSurface(shape, if (expanded) surfaces.card else surface)) {
-                        when (card) {
-                            DockCard.Timeline -> TimelinePill(s, progress, stacked)
-                            DockCard.Todos -> if (todos != null) {
-                                TodoPill(s, todos, stacked, todoOpen && !stacked) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    todoOpen = !todoOpen
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val maxAccessory = maxWidth / 2
+        if (stacked) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Box(Modifier.weight(1f).animateContentSize().then(action)) {
+                    for (index in peeks downTo 1) {
+                        Box(Modifier.align(Alignment.TopCenter).padding(top = (6 * (peeks - index)).dp)
+                            .fillMaxWidth(1f - 0.05f * index).height(36.dp)
+                            .background(fill.copy(alpha = fill.alpha * (1f - 0.18f * index)), pill)
+                            .border(surface.hairlineWidthDp.dp, surface.hairline, pill))
+                    }
+                    Column(Modifier.fillMaxWidth().padding(top = (6 * peeks).dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (card in shown) key(card) {
+                            Column(Modifier.fillMaxWidth().dshGlassSurface(pill, surface)) {
+                                when (card) {
+                                    DockCard.Timeline -> TimelinePill(s, progress, stacked = true)
+                                    DockCard.Todos -> if (todos != null) {
+                                        TodoPill(s, todos, stacked = true, open = false) {}
+                                    }
+                                    DockCard.Goal -> if (goal != null) GoalPill(s, goal, stacked = true, busy, onGoal)
+                                    DockCard.Activity -> if (activity != null) ActivityPill(
+                                        s, progress, activity, todos.takeIf { folded && running }, stacked = true,
+                                        reducedMotion, sameClock, showWhale, showTokens, onTrajectory,
+                                    )
                                 }
                             }
-                            DockCard.Goal -> if (goal != null) GoalPill(s, goal, stacked, busy, onGoal)
-                            DockCard.Activity -> if (activity != null) ActivityPill(
-                                s, progress, activity, todos.takeIf { folded && running }, stacked, reducedMotion,
-                                sameClock, showWhale, showTokens, onTrajectory,
-                            )
                         }
                     }
-                    if (!stacked && cards.size > 1 && index == 0) {
-                        Spacer(Modifier.width(8.dp))
-                        Box(Modifier.size(36.dp).dshGlassSurface(pill, surface, surfaces.blurEnabled)
-                            .clickable(role = Role.Button) { fold(true) }
-                            .semantics { contentDescription = s.chatDockFold },
-                            contentAlignment = Alignment.Center) {
-                            ProgressGlyph(Glyph.Fold)
+                }
+                if (accessory != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.widthIn(max = maxAccessory)) { accessory() }
+                }
+            }
+        } else {
+            Box(Modifier.fillMaxWidth().animateContentSize()) {
+                Column(Modifier.fillMaxWidth().heightIn(max = limit).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((index, card) in shown.withIndex()) key(card) {
+                        val expanded = card == DockCard.Todos && todoOpen
+                        Row(verticalAlignment = if (accessory != null && index == shown.lastIndex) Alignment.Bottom else Alignment.Top) {
+                            val shape = if (expanded) DshThemeTokens.style.cardShape() else pill
+                            Column(Modifier.weight(1f).dshGlassSurface(shape, if (expanded) surfaces.card else surface)) {
+                                when (card) {
+                                    DockCard.Timeline -> TimelinePill(s, progress, stacked = false)
+                                    DockCard.Todos -> if (todos != null) {
+                                        TodoPill(s, todos, stacked = false, open = todoOpen) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            todoOpen = !todoOpen
+                                        }
+                                    }
+                                    DockCard.Goal -> if (goal != null) GoalPill(s, goal, stacked = false, busy, onGoal)
+                                    DockCard.Activity -> if (activity != null) ActivityPill(
+                                        s, progress, activity, todos.takeIf { folded && running }, stacked = false,
+                                        reducedMotion, sameClock, showWhale, showTokens, onTrajectory,
+                                    )
+                                }
+                            }
+                            if (cards.size > 1 && index == 0) {
+                                Spacer(Modifier.width(8.dp))
+                                Box(Modifier.size(36.dp).dshGlassSurface(pill, surface, surfaces.blurEnabled)
+                                    .clickable(role = Role.Button) { fold(true) }
+                                    .semantics { contentDescription = s.chatDockFold },
+                                    contentAlignment = Alignment.Center) {
+                                    ProgressGlyph(Glyph.Fold)
+                                }
+                            }
+                            if (accessory != null && index == shown.lastIndex) {
+                                Spacer(Modifier.width(8.dp))
+                                Box(Modifier.widthIn(max = maxAccessory)) { accessory() }
+                            }
                         }
                     }
                 }

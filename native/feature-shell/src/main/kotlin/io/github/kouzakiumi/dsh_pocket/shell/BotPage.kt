@@ -512,7 +512,26 @@ private fun BotThread(
     var modelPicker by remember { mutableStateOf<BotProfile?>(null) }
     var answered by remember(pending) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().imePadding()) {
-        if (failed) TextButton({ refresh++ }) { Text(s.botsMessagesReadFailed + " · " + s.commonRetry) }
+        if (failed) Surface(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            shape = DshThemeTokens.style.cardShape(),
+            color = MaterialTheme.colorScheme.errorContainer,
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChatGlyph(0xe060, size = 18, color = MaterialTheme.colorScheme.error)
+                Text(
+                    s.botsMessagesReadFailed,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                TextButton({ refresh++ }) { Text(s.commonRetry) }
+            }
+        }
         else if (!loaded) LinearProgressIndicator(Modifier.fillMaxWidth())
         else if (more) TextButton({ pages++ }) { Text(s.hubSessionLoadEarlier) }
         val history = feed.displayRows(!address.room && running)

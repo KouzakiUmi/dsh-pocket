@@ -107,8 +107,25 @@ internal fun rememberAutoResumeBanner(
         )
     }
     if (failed) return {
-        TextButton({ if (scope.isActive && current()) attempt++ }, Modifier.fillMaxWidth()) {
-            Text(s.autoResumeTitle + " · " + s.commonRetry)
+        val colors = MaterialTheme.colorScheme
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 8.dp),
+            color = colors.errorContainer.copy(alpha = 0.85f).compositeOver(colors.surface),
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(0.6.dp, colors.error.copy(alpha = 0.25f)),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChatGlyph(0xe060, size = 18, color = colors.error)
+                Text(s.autoResumeTitle, Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall, color = colors.onErrorContainer)
+                TextButton({ if (scope.isActive && current()) attempt++ }) {
+                    Text(s.commonRetry)
+                }
+            }
         }
     }
     if (view?.visible != true) return null

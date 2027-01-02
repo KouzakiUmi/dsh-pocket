@@ -44,6 +44,7 @@ fun SessionProgressDock(
     sameClock: Boolean = false,
     hide: Set<String> = emptySet(),
     worktree: WorktreeSession? = null,
+    accessory: (@Composable () -> Unit)? = null,
 ) {
     val actions = frame.actions ?: return
     if (frame.phase != NativeChatFrame.Phase.READY || actions.sessionId != frame.session || !current()) return
@@ -87,6 +88,7 @@ fun SessionProgressDock(
                 worktree = worktree,
                 showWhale = "whaleTail" !in hide,
                 showTokens = "tokenCount" !in hide,
+                accessory = accessory,
             )
         }
     }
@@ -112,6 +114,7 @@ internal fun SessionProgressDockContent(
     showWhale: Boolean = true,
     showTokens: Boolean = true,
     worktree: WorktreeSession? = null,
+    accessory: (@Composable () -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val raw = remember(progress.goal) { progress.goal?.toDockGoal() }
@@ -186,6 +189,7 @@ internal fun SessionProgressDockContent(
                 showTokens = showTokens,
                 onGoal = { error = null; dialog = GoalDialog.Actions },
                 onTrajectory = onTrajectory,
+                accessory = accessory,
             )
         }
     }

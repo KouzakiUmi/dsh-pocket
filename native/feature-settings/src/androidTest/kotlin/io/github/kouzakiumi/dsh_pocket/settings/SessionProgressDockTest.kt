@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.kouzakiumi.dsh_pocket.chat.ChatStripAutoApproveChip
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatProgress
@@ -176,5 +177,36 @@ class SessionProgressDockTest {
         rule.runOnIdle { progress = progress.copy(goal = goal.copy(revision = 3, phase = "complete")) }
         rule.onNodeWithTag("progress-dock-goal").assertDoesNotExist()
         rule.runOnIdle { assertEquals(0, carrier.calls.size) }
+    }
+
+    @Test fun dockAccessoryRemainsDirectlyClickableWhenFoldedAndSpread() {
+        val client = SessionProgressClient(PresetHost(carrier) { true }, "s")
+        var disabled = 0
+        progress = NativeChatProgress(todos = todos)
+        running = true
+        folded = true
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                SessionProgressDockContent(
+                    s, "s", client, progress, null, DockActivity(s.activityWriting),
+                    folded, onFold = { folded = it },
+                    onTrajectory = { openedTrajectory++ },
+                    reducedMotion = true,
+                    accessory = { ChatStripAutoApproveChip(s, onDisable = { disabled++ }) },
+                )
+            }
+        }
+        rule.onNodeWithTag("progress-deck").assertIsDisplayed()
+        rule.onNodeWithTag("chat-revoke-approval").assertIsDisplayed().performClick()
+        rule.runOnIdle {
+            assertEquals(1, disabled)
+            assertEquals(true, folded)
+        }
+        rule.onNodeWithTag("progress-deck").assertIsDisplayed().performClick()
+        rule.onNodeWithTag("chat-revoke-approval").assertIsDisplayed().performClick()
+        rule.runOnIdle {
+            assertEquals(2, disabled)
+            assertEquals(false, folded)
+        }
     }
 }

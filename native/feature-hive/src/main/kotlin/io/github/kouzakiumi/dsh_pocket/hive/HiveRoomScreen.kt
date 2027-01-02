@@ -1,15 +1,19 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.WindowInsets
@@ -20,6 +24,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -421,11 +427,41 @@ private fun HiveRoomComposer(
     val typed = MaterialTheme.typography.bodyLarge
     @Composable fun recipient() {
         if (name == null) return
-        TextButton({ callbacks.onClearRecipient?.invoke(room) },
-            Modifier.widthIn(max = 112.dp).testTag("hive-recipient-clear")
-                .semantics { contentDescription = s.hiveRecipientKey(name) },
-            contentPadding = PaddingValues(horizontal = 8.dp)) {
-            Text("@$name ×", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val shape = DshThemeTokens.style.pillShape(28f)
+        Box(
+            Modifier.padding(
+                start = if (separate) 10.dp else 6.dp,
+                top = 6.dp,
+                bottom = if (separate) 0.dp else 6.dp,
+            )
+                .widthIn(max = 112.dp)
+                .height(28.dp)
+                .background(colors.primary.copy(alpha = 0.12f), shape)
+                .border(0.5.dp, colors.primary.copy(alpha = 0.24f), shape)
+                .clip(shape)
+                .testTag("hive-recipient-clear")
+                .semantics { contentDescription = s.hiveRecipientKey(name) }
+                .clickable(role = Role.Button) { callbacks.onClearRecipient?.invoke(room) }
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "@$name",
+                    modifier = Modifier.weight(1f, fill = false),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.primary,
+                )
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    Modifier.size(14.dp).background(colors.primary.copy(alpha = 0.16f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ChatGlyph(0xe002, size = 10, color = colors.primary)
+                }
+            }
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding()

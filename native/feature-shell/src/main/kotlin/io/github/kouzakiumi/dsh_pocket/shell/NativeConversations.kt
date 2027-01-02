@@ -1678,6 +1678,10 @@ private fun BackgroundNoticeRow(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (error) {
+                ChatGlyph(0xe060, size = 18, color = colors.error)
+                Spacer(Modifier.width(8.dp))
+            }
             Text(
                 message,
                 modifier = Modifier.weight(1f).testTag(messageTag)
@@ -2268,16 +2272,15 @@ private fun ChatListContent(
                         Column(Modifier.weight(1f).fillMaxHeight().then(swipe)
                             .testTag(if (model.status == ChatHomeStatus.Ready) "directory-ready" else "directory-waiting")) {
                             if (model.status == ChatHomeStatus.Failed) {
-                                TextButton(onClick = { if (model.drawer === shell) model.retryDirectory() },
-                                    modifier = Modifier.testTag("directory-retry")) {
-                                    Text(strings.shellChatsLoadFailed + " · " + strings.commonRetry)
-                                }
+                                BackgroundNoticeRow(
+                                    strings.shellChatsLoadFailed, "directory-retry-message",
+                                    strings.commonRetry, "directory-retry", error = true,
+                                ) { if (model.drawer === shell) model.retryDirectory() }
                             } else if (model.workspaceFailed) {
-                                TextButton(onClick = {
-                                    if (model.drawer === shell && model.workspaceFailed) model.followWorkspace()
-                                }, modifier = Modifier.testTag("workspace-retry")) {
-                                    Text(strings.remoteWorkspaceErrLoad + " · " + strings.commonRetry)
-                                }
+                                BackgroundNoticeRow(
+                                    strings.remoteWorkspaceErrLoad, "workspace-retry-message",
+                                    strings.commonRetry, "workspace-retry", error = true,
+                                ) { if (model.drawer === shell && model.workspaceFailed) model.followWorkspace() }
                             }
                             if (view.failed) {
                                 BackgroundNoticeRow(
@@ -3336,6 +3339,64 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val localFiles = remember(host, model.managedLocal, model.safeMode) {
         if (model.managedLocal && !model.safeMode) application?.localPermissions else null
     }
+    val readOnly = row?.isSubagent == true
+    val viewport = currentChatViewport(narrow)
+    var openPermissions by remember(chat, actions) { mutableStateOf(false) }
+    var confirmedPermission by remember(chat, actions, frame.progress.permissionPreset) { mutableStateOf<String?>(null) }
+    val activePreset = confirmedPermission ?: frame.progress.permissionPreset ?: row?.projections?.permissionPreset
+    val riskyPreset = activePreset?.takeIf(::isRiskyPermissionPreset)
+    val canOpenPermissions = actions != null && frame.phase == Phase.READY && !readOnly &&
+        host.allowsEndpoint("permissionPresets/catalog")
+    val hasRiskPill = actions != null && (chat.grant != null || riskyPreset != null)
+    val riskBesideStrip = actions != null && actions.sessionId == frame.session &&
+        frame.phase == Phase.READY && frame.running && !viewport.hideHeader && hasRiskPill &&
+        "activityStrip" !in LocalHostUiConfig.current.hide
+    val modePill: (@Composable () -> Unit)? = if (readOnly || generation == null) null else ({
+        ChatGenerateCapsule(
+            summary = generation.summary(strings),
+            video = generation.video,
+            strings = strings,
+            enabled = !chat.busy,
+            onOpen = { chooseMedia = true },
+            onExit = { chat.generation = null },
+        )
+    })
+    val riskPill: (@Composable () -> Unit)? = if (riskBesideStrip || !hasRiskPill) null else when {
+        chat.grant != null -> ({
+            ChatAutoApprovePill(strings, onDisable = { chat.grant = null })
+        })
+        riskyPreset != null -> ({
+            ChatPermissionPill(
+                preset = riskyPreset,
+                strings = strings,
+                compact = modePill != null,
+                enabled = canOpenPermissions,
+                onClick = { if (stillCurrent() && canOpenPermissions) openPermissions = true },
+            )
+        })
+        else -> null
+    }
+    val composerLeading: (@Composable () -> Unit)? = if (riskPill == null && modePill == null) null else ({
+        Row(
+            Modifier.padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            riskPill?.invoke()
+            modePill?.invoke()
+        }
+    })
+    if (openPermissions && actions != null && canOpenPermissions) {
+        io.github.kouzakiumi.dsh_pocket.settings.SessionPermissionModal(
+            carrier = host,
+            sessionId = chat.id,
+            local = localFiles,
+            strings = strings,
+            current = { openPermissions && stillCurrent() && canOpenPermissions },
+            onSelected = { confirmedPermission = it },
+            onDismiss = { openPermissions = false },
+        )
+    }
     val artifactCards = io.github.kouzakiumi.dsh_pocket.settings.rememberTurnArtifactCards(
         host, frame, chat.id, strings, model.chatView?.hostId ?: model.loginIdentity, localFiles,
         active = front && actions != null && frame.inbox.isEmpty(), current = {
@@ -3419,7 +3480,19 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                     host, frame, strings, worktree = worktree, onOpenTrajectory = { onTrajectory(null) }, reducedMotion = reducedMotion,
                     current = { chat === model.selection && model.owns(host) && chat.owns(actions) },
                     stopping = chat.stopping, pending = manualRequests, sameClock = model.managedLocal,
-                    hide = LocalHostUiConfig.current.hide)
+                    hide = LocalHostUiConfig.current.hide,
+                    accessory = if (!riskBesideStrip) null else ({
+                        if (chat.grant != null) {
+                            ChatStripAutoApproveChip(strings, onDisable = { chat.grant = null })
+                        } else if (riskyPreset != null) {
+                            ChatStripPermissionChip(
+                                preset = riskyPreset,
+                                strings = strings,
+                                enabled = canOpenPermissions,
+                                onClick = { if (stillCurrent() && canOpenPermissions) openPermissions = true },
+                            )
+                        }
+                    }))
             },
             queuedPrompts = {
                 chat.phoneRoute?.let { route ->
@@ -3437,6 +3510,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 val compactShelf = actions != null && !frame.running && frame.inbox.isEmpty() &&
                     chat.queuedRecovery.isEmpty() && chat.visibleHeldPrompts.none { it.uncertain }
                 if (actions != null && !frame.running) ComposerExtensions(chat, strings, openPlugins,
+                    leading = if (compactShelf) composerLeading else null,
                     draftActions = if (!compactShelf) null else ({
                         ChatDraftShelfBar(model, chat, frame, editor, images, strings,
                             available = draftAvailable, canRefresh = false)
@@ -3445,20 +3519,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                     actions != null && generation == null && !chat.busy && manualRequests.isEmpty() && !callOpen) { name ->
                     execute("/$name", ChatDraftSubmission(chat.draft))
                 }
-                if (actions != null && chat.grant != null) {
-                    TextButton(onClick = { chat.grant = null }, modifier = Modifier.testTag("chat-revoke-approval")) {
-                        Text(strings.chatAllowSessionBypass + " · " + strings.commonClose)
-                    }
-                }
-                generation?.let { selected ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { chooseMedia = true }, enabled = !chat.busy, modifier = Modifier.weight(1f)) {
-                            Text(selected.summary(strings), maxLines = 2)
-                        }
-                        TextButton(onClick = { chat.generation = null }, enabled = !chat.busy) { Text(strings.mediaModeExit) }
-                    }
-                }
-                if (!compactShelf) ChatComposerActions {
+                if (!compactShelf) ChatComposerActions(leading = { composerLeading?.invoke() }) {
                     ChatDraftShelfBar(model, chat, frame, editor, images, strings,
                         available = draftAvailable, canRefresh = requests.isEmpty() && continued.isEmpty() &&
                             frame.phase != Phase.SIGN_IN_REQUIRED && frame.phase != Phase.LOADING)

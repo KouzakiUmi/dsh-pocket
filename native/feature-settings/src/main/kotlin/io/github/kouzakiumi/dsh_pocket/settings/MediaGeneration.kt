@@ -21,7 +21,7 @@ import kotlinx.serialization.json.*
 
 /** The selected plugin adds a v1 header to the existing chat prompt. No separate submit path. */
 class MediaGeneration internal constructor(
-    val header: String, private val references: Int, internal val video: Boolean, private val lastFrame: Boolean,
+    val header: String, private val references: Int, val video: Boolean, private val lastFrame: Boolean,
     internal val ratio: String?, internal val amount: Int?, internal val detail: String?,
     internal val service: String?, internal val model: String?, private val needsModel: Boolean = false,
 ) {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -21,6 +22,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
@@ -193,13 +195,28 @@ fun WorkspaceManager(
                 if (pending == null) Column {
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     error?.let { WorkspaceError(it, Modifier.navigationBarsPadding().padding(DshSpace.lg)) }
-                    if (onRetry != null && !busy) TextButton(
-                        onClick = onRetry,
-                        modifier = Modifier.fillMaxWidth().navigationBarsPadding().testTag("workspaces-retry"),
+                    if (onRetry != null && !busy) Surface(
+                        Modifier.fillMaxWidth().navigationBarsPadding()
+                            .padding(horizontal = DshSpace.lg, vertical = DshSpace.sm),
+                        shape = DshThemeTokens.style.cardShape(),
+                        color = MaterialTheme.colorScheme.errorContainer,
                     ) {
-                        Text(if (enabled) strings.shellChatsLoadFailed else strings.remoteWorkspaceErrLoad,
-                            Modifier.testTag("workspaces-failed"))
-                        Text(" · " + strings.commonRetry)
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ChatGlyph(0xe060, size = 18, color = MaterialTheme.colorScheme.error)
+                            Text(
+                                if (enabled) strings.shellChatsLoadFailed else strings.remoteWorkspaceErrLoad,
+                                Modifier.weight(1f).testTag("workspaces-failed"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            TextButton(onClick = onRetry, modifier = Modifier.testTag("workspaces-retry")) {
+                                Text(strings.commonRetry)
+                            }
+                        }
                     }
                 }
             },

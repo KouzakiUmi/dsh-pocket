@@ -132,7 +132,9 @@ internal fun WithChatExtensions(
 @Composable
 internal fun ComposerExtensions(
     chat: Conversation?, strings: L10n, plugins: (() -> Unit)?,
-    enabled: Boolean = chat?.busy == false, draftActions: (@Composable () -> Unit)? = null,
+    enabled: Boolean = chat?.busy == false,
+    leading: (@Composable () -> Unit)? = null,
+    draftActions: (@Composable () -> Unit)? = null,
     draft: () -> String = { chat?.draft.orEmpty() },
 ) {
     val extensions = LocalConversationExtensions.current
@@ -141,8 +143,8 @@ internal fun ComposerExtensions(
     val invoke = LocalHostUiAction.current
     val custom = ui.quickActions.orEmpty().filter { chat != null || it.action?.type != "command" }
     val actions = extensions?.composerActions.orEmpty()
-    if (actions.isEmpty() && custom.isEmpty() && draftActions == null) return
-    ChatComposerActions {
+    if (leading == null && actions.isEmpty() && custom.isEmpty() && draftActions == null) return
+    ChatComposerActions(leading = { leading?.invoke() }) {
         draftActions?.invoke()
         for (item in custom) {
             val action = item.action ?: continue

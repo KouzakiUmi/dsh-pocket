@@ -22,7 +22,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -45,8 +47,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -616,5 +617,111 @@ class ChatComposerTest {
         primary().assertContentDescriptionEquals(labels.stopVoiceInput).performClick()
         compose.onNodeWithTag(ChatComposerTags.CancelVoice).performClick()
         assertEquals(listOf("voiceStop", "voiceCancel"), userEvents())
+    }
+
+    @Test fun autoApproveAndPermissionPillsMatchMetricsAndActions() {
+        val s = L10n.of(L10nLocale.Zh)
+        val compact = mutableStateOf(false)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Column {
+                    ChatAutoApprovePill(s, onDisable = { events += "disable" })
+                    ChatPermissionPill(
+                        preset = if (compact.value) "auto" else "danger-full-access",
+                        strings = s,
+                        compact = compact.value,
+                        onClick = { events += "permission" },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("chat-revoke-approval")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals(s.chatAutoApproveCommands)
+            .assertHeightIsEqualTo(34.dp)
+            .performClick()
+        compose.onNodeWithTag("chat-permission-pill")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals(s.nearbyPermissionPill(s.featuresPermissionFullAccess))
+            .assertHeightIsEqualTo(34.dp)
+            .performClick()
+        compose.runOnIdle { compact.value = true }
+        compose.onNodeWithTag("chat-permission-pill")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals(s.nearbyPermissionPill(s.featuresPermissionAutoReview))
+            .assertWidthIsEqualTo(34.dp)
+            .assertHeightIsEqualTo(34.dp)
+            .performClick()
+        assertEquals(listOf("disable", "permission", "permission"), events)
+    }
+
+    @Test fun stripRiskChipsCollapseWordsAfterTimeoutAndStayClickable() {
+        val s = L10n.of(L10nLocale.Zh)
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.setContent {
+                DshTheme(darkTheme = false) {
+                    androidx.compose.foundation.layout.Row {
+                        ChatStripAutoApproveChip(s, onDisable = { events += "disable" })
+                        ChatStripPermissionChip("danger-full-access", s, onClick = { events += "permission" })
+                    }
+                }
+            }
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            val autoNode = compose.onNodeWithTag("chat-revoke-approval").assertIsDisplayed().assertHeightIsEqualTo(36.dp)
+            val permNode = compose.onNodeWithTag("chat-permission-pill").assertIsDisplayed().assertHeightIsEqualTo(36.dp)
+            val autoBefore = autoNode.getUnclippedBoundsInRoot().let { it.right - it.left }
+            val permBefore = permNode.getUnclippedBoundsInRoot().let { it.right - it.left }
+            compose.mainClock.advanceTimeBy(3100L)
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.advanceTimeBy(600L)
+            compose.waitForIdle()
+            val autoAfter = autoNode.assertIsDisplayed().getUnclippedBoundsInRoot().let { it.right - it.left }
+            val permAfter = permNode.assertIsDisplayed().getUnclippedBoundsInRoot().let { it.right - it.left }
+            assertTrue("auto chip should shrink after label timeout: $autoBefore -> $autoAfter", autoAfter < autoBefore)
+            assertTrue("permission chip should shrink after label timeout: $permBefore -> $permAfter", permAfter < permBefore)
+            autoNode.performClick()
+            compose.mainClock.advanceTimeByFrame()
+            permNode.performClick()
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnIdle { assertEquals(listOf("disable", "permission"), events) }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun generateCapsuleAndReadOnlyBarHandleActionsAndDisabledState() {
+        val s = L10n.of(L10nLocale.Zh)
+        val enabled = mutableStateOf(true)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Column {
+                    ChatGenerateCapsule(
+                        summary = "16:9 · 5s",
+                        video = true,
+                        strings = s,
+                        enabled = enabled.value,
+                        onOpen = { events += "open" },
+                        onExit = { events += "exit" },
+                    )
+                    ChatReadOnlyBar(s.chatReadOnlySubagent)
+                }
+            }
+        }
+        compose.onNodeWithTag("generate-capsule")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals(s.mediaModeLabel("16:9 · 5s"))
+            .performClick()
+        compose.onNodeWithTag("generate-exit")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals(s.mediaModeExit)
+            .performClick()
+        compose.onNodeWithTag("chat-read-only-bar").assertIsDisplayed()
+        compose.onNodeWithText(s.chatReadOnlySubagent).assertIsDisplayed()
+        compose.runOnIdle { enabled.value = false }
+        compose.onNodeWithTag("generate-capsule").assertIsNotEnabled()
+        compose.onNodeWithTag("generate-exit").assertIsNotEnabled()
+        assertEquals(listOf("open", "exit"), events)
     }
 }

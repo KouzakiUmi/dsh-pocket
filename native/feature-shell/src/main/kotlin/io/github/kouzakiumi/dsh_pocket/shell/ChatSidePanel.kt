@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -148,10 +149,38 @@ private fun ConversationSummary(chat: Conversation, strings: L10n, row: SessionS
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (actions != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(strings.chatAllowSessionBypass, Modifier.weight(1f))
-                DshSwitch(checked = chat.grant != null, modifier = Modifier.testTag("chat-auto-approve"),
-                    onCheckedChange = { if (it) confirm = true else chat.grant = null })
+            val colors = DshThemeTokens.colors
+            val active = chat.grant != null
+            val cardShape = DshThemeTokens.style.cardShape()
+            val fill = if (active) {
+                colors.warningContainer.copy(alpha = 0.94f).compositeOver(MaterialTheme.colorScheme.surface)
+            } else MaterialTheme.colorScheme.surfaceContainerLow
+            val stroke = if (active) BorderStroke(0.5.dp, colors.warning.copy(alpha = 0.35f)) else null
+            val contentTint = if (active) colors.onWarningContainer else MaterialTheme.colorScheme.onSurface
+            val subtitleTint = if (active) colors.onWarningContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+            Surface(
+                shape = cardShape,
+                color = fill,
+                border = stroke,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ChatGlyph(0xe050, size = 18, color = if (active) colors.onWarningContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(strings.chatAutoApproveCommands, style = MaterialTheme.typography.bodyMedium, color = contentTint)
+                        Text(
+                            if (active) strings.chatAutoApproving else strings.chatAllowSessionBypass,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = subtitleTint,
+                        )
+                    }
+                    DshSwitch(checked = active, modifier = Modifier.testTag("chat-auto-approve"),
+                        onCheckedChange = { if (it) confirm = true else chat.grant = null })
+                }
             }
             if (confirm) DshHoldToConfirmDialog(
                 strings.riskAllowForChatTitle, strings.riskAllowForChatBody,

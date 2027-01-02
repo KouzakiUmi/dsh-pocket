@@ -271,17 +271,15 @@ internal fun HiveMapMemberPanel(
     }
     if (manage != null && room != null && seat != null) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton({ manage(room, seat, HiveSeatPanel.Mode) }, Modifier.testTag("hive-map-mode")
-                .semantics { contentDescription = s.hiveModeSemantics(member.name, s.hiveModeBadge(mode)) },
-                contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text(s.hiveModeBadge(mode), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (skipsHiveApproval(mode)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-            }
-            TextButton({ manage(room, seat, HiveSeatPanel.Model) }, Modifier.testTag("hive-map-model")
-                .semantics { contentDescription = member.name + " · " + s.shellPanelModel },
-                contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text(s.shellPanelModel + " ⌄", maxLines = 1)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            HiveModePill(
+                mode, s,
+                Modifier.testTag("hive-map-mode")
+                    .semantics { contentDescription = s.hiveModeSemantics(member.name, s.hiveModeBadge(mode)) },
+                compact = true,
+            ) { manage(room, seat, HiveSeatPanel.Mode) }
+            HiveSeatModelPill(member.name, s, Modifier.testTag("hive-map-model")) {
+                manage(room, seat, HiveSeatPanel.Model)
             }
             TextButton({ actions.onSelectRoom(room) }, Modifier.weight(1f).testTag("hive-map-room"),
                 contentPadding = PaddingValues(horizontal = 6.dp)) {
@@ -311,7 +309,11 @@ internal fun HiveMapMemberPanel(
         }
         if (failed) Text(s.botsTeamModeFailed, color = MaterialTheme.colorScheme.error)
     } else if (mode != null) {
-        Text(s.hiveModeSemantics(member.name, s.hiveModeName(mode)), style = MaterialTheme.typography.bodySmall)
+        HiveModePill(
+            mode, s,
+            Modifier.semantics { contentDescription = s.hiveModeSemantics(member.name, s.hiveModeName(mode)) },
+            compact = true,
+        )
     }
     if (live && session?.syntheticBypass == true) Text(s.agentControlModeSyntheticNote, style = MaterialTheme.typography.bodySmall)
     if (live && session != null) {

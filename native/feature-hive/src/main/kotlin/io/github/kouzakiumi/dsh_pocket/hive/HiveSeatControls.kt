@@ -1,9 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
+import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,8 +18,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -64,6 +74,135 @@ internal fun HiveRiskDialog(name: String, strings: L10n, dismiss: () -> Unit, fu
     )
 }
 
+@Composable
+internal fun HiveModePill(
+    mode: String?,
+    strings: L10n,
+    modifier: Modifier = Modifier,
+    compact: Boolean = true,
+    onClick: (() -> Unit)? = null,
+) {
+    val dark = DshThemeTokens.isDark
+    val style = DshThemeTokens.style
+    val themed = style.pack != null
+    val pill = DshThemeTokens.surfaces.pill
+    val scheme = MaterialTheme.colorScheme
+    val dsh = DshThemeTokens.colors
+    val bypass = skipsHiveApproval(mode)
+    val auto = mode == "acceptEdits" || mode == "accept-edits" || mode == "auto"
+    val plan = mode == "plan"
+    val readOnly = mode == "read-only"
+    val icon: Int
+    val bg: Color
+    val fg: Color
+    val rim: Color?
+    when {
+        bypass -> {
+            icon = 0xe061
+            bg = dsh.warningContainer.copy(alpha = if (dark) 0.72f else 0.92f).compositeOver(scheme.surface)
+            fg = dsh.onWarningContainer
+            rim = dsh.warning.copy(alpha = 0.38f)
+        }
+        auto -> {
+            icon = 0xe050
+            bg = scheme.primary.copy(alpha = if (dark) 0.20f else 0.10f)
+            fg = scheme.primary
+            rim = null
+        }
+        plan -> {
+            icon = 0xe0a6
+            bg = dsh.info.copy(alpha = if (dark) 0.20f else 0.10f)
+            fg = dsh.info
+            rim = null
+        }
+        readOnly -> {
+            icon = 0xe073
+            bg = if (themed) pill.fill else scheme.onSurface.copy(alpha = if (dark) 0.10f else 0.06f)
+            fg = scheme.onSurfaceVariant
+            rim = if (themed) pill.hairline else null
+        }
+        else -> {
+            icon = 0xe083
+            bg = if (themed) pill.fill else scheme.onSurface.copy(alpha = if (dark) 0.08f else 0.055f)
+            fg = scheme.onSurfaceVariant
+            rim = if (themed) pill.hairline else null
+        }
+    }
+    val height = if (compact) 22.dp else 26.dp
+    val shape = style.pillShape(if (compact) 22f else 26f)
+    val strokeWidth = if (themed) style.borderWidth else 0.5.dp
+    Row(
+        modifier
+            .height(height)
+            .background(bg, shape)
+            .then(if (rim != null) Modifier.border(strokeWidth, rim, shape) else Modifier)
+            .clip(shape)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(horizontal = if (compact) 7.dp else 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        ChatGlyph(icon, size = if (compact) 12 else 13, color = fg)
+        Text(
+            strings.hiveModeBadge(mode),
+            modifier = Modifier.weight(1f, fill = false),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            style = (if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium).copy(
+                color = fg,
+                fontWeight = if (bypass) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+        )
+        if (onClick != null) {
+            ChatGlyph(0xe007, size = if (compact) 10 else 11, color = fg.copy(alpha = 0.78f))
+        }
+    }
+}
+
+@Composable
+internal fun HiveSeatModelPill(
+    memberName: String,
+    strings: L10n,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val dark = DshThemeTokens.isDark
+    val style = DshThemeTokens.style
+    val themed = style.pack != null
+    val pill = DshThemeTokens.surfaces.pill
+    val scheme = MaterialTheme.colorScheme
+    val fg = scheme.onSurfaceVariant
+    val bg = if (themed) pill.fill else scheme.onSurface.copy(alpha = if (dark) 0.08f else 0.055f)
+    val shape = style.pillShape(22f)
+    Row(
+        modifier
+            .height(22.dp)
+            .background(bg, shape)
+            .then(if (themed) Modifier.border(pill.hairlineWidthDp.dp, pill.hairline, shape) else Modifier)
+            .clip(shape)
+            .semantics { contentDescription = "$memberName · ${strings.shellPanelModel}" }
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        ChatGlyph(0xe077, size = 12, color = fg)
+        Text(
+            strings.shellPanelModel,
+            modifier = Modifier.weight(1f, fill = false),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = fg,
+                fontWeight = FontWeight.Medium,
+            ),
+        )
+        ChatGlyph(0xe007, size = 10, color = fg.copy(alpha = 0.78f))
+    }
+}
+
 /** Shared by the ordered roster and the live room. Confirmation belongs to this exact pick. */
 @Composable
 internal fun HiveModeButton(
@@ -79,7 +218,6 @@ internal fun HiveModeButton(
     onPick: (mode: String, riskAccepted: Boolean) -> Unit,
 ) {
     var showModes by remember(tag, current, enabled) { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().testTag(tag).clickable(enabled = enabled) { showModes = true }
             .heightIn(min = 44.dp).padding(vertical = 4.dp),
@@ -87,12 +225,7 @@ internal fun HiveModeButton(
     ) {
         ChatAgentMark(agent, name, 22)
         Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        val badge = strings.hiveModeBadge(current ?: hiveDefaultMode(agent))
-        val tint = if (skipsHiveApproval(current)) DshThemeTokens.colors.warning else colors.primary
-        Surface(color = tint.copy(alpha = .1f), shape = CircleShape) {
-            Text(badge, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), color = tint,
-                style = MaterialTheme.typography.labelMedium)
-        }
+        HiveModePill(current ?: hiveDefaultMode(agent), strings, compact = false)
     }
     if (showModes) HiveSeatModeSheet(
         name, agent, current, localDsh, strings, enabled, advertised,

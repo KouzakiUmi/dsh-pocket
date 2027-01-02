@@ -213,15 +213,23 @@ internal fun NewChatPage(
                     model.submitFirst(draft, images, strings)
                 }
             }
-        } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton({ picker = Picker.Media }, enabled = enabled, modifier = Modifier.weight(1f)) {
-                    Text(draft.generation?.summary(strings).orEmpty(), maxLines = 2)
-                }
-                TextButton({ draft.generation = null }, enabled = enabled) { Text(strings.mediaModeExit) }
-            }
         }
-        ComposerExtensions(null, strings, plugins = null, enabled = enabled, draftActions = {
+        ComposerExtensions(null, strings, plugins = null, enabled = enabled,
+            leading = draft.generation?.let { selected ->
+                {
+                    Box(Modifier.padding(vertical = 2.dp)) {
+                        ChatGenerateCapsule(
+                            summary = selected.summary(strings),
+                            video = selected.video,
+                            strings = strings,
+                            enabled = enabled,
+                            onOpen = { picker = Picker.Media },
+                            onExit = { draft.generation = null },
+                        )
+                    }
+                }
+            },
+            draftActions = {
             NewChatDraftActions(model, draft, images, strings) {
                 current() && picker == null && voice.phase == VoicePhase.Idle
             }

@@ -75,6 +75,20 @@ fun SessionModeRows(
     }
 }
 
+@Composable
+fun SessionPermissionModal(
+    carrier: DshCarrier,
+    sessionId: String,
+    local: PermissionLocalHost?,
+    strings: L10n,
+    current: () -> Boolean,
+    onSelected: (String) -> Unit,
+    onDismiss: () -> Unit,
+) = key(PresetOwnerKey(carrier, local), sessionId) {
+    val host = rememberPaneHost(carrier, current)
+    SessionPermissionSheet(host, sessionId, local, strings, onSelected = onSelected, close = onDismiss)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SessionPermissionSheet(

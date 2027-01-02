@@ -89,6 +89,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.SecondLookSheet
 import io.github.kouzakiumi.dsh_pocket.chat.secondLookAgents
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposer
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerAction
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerActions
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerLabels
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerStatus
@@ -124,7 +125,9 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.GuideTopic
+import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
 import io.github.kouzakiumi.dsh_pocket.chat.withChatQuote
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -1162,9 +1165,17 @@ private fun BoxWithConstraintsScope.ChatPage(
             Column(Modifier.fillMaxWidth().testTag("agent-bottom-bar")) {
                 val disconnected = chat.connection == AgentConnection.Disconnected
                 if (failedHistory && log.items.isNotEmpty()) {
-                    Text(strings.agentBackendHistory + " · " + strings.agentModeReadOnly,
-                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        Modifier.padding(horizontal = DshSpace.floatInset, vertical = 4.dp)
+                            .dshGlassSurface(DshThemeTokens.style.pillShape(30f), DshThemeTokens.surfaces.pill)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ChatGlyph(0xe073, size = 14, color = DshThemeTokens.colors.textTertiary)
+                        Text(strings.agentBackendHistory + " · " + strings.agentModeReadOnly,
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 val unknownRow = if (notice == AgentNotice.SubmitUnsure) {
                     val pending = drafts.outbox.pending(chat).filter {
@@ -1216,15 +1227,22 @@ private fun BoxWithConstraintsScope.ChatPage(
                     },
                 )
                 if (disconnected && chat.sessionId == null && chat.createTooManySessions && actions.onManageLiveSessions != null) {
-                    TextButton(actions.onManageLiveSessions, Modifier.padding(horizontal = 12.dp).testTag("agent-manage-live")) {
-                        Text(strings.agentLiveTitle)
+                    Box(Modifier.padding(horizontal = DshSpace.floatInset, vertical = 4.dp)) {
+                        ChatComposerAction(
+                            strings.agentLiveTitle, 0xe0a3,
+                            Modifier.testTag("agent-manage-live"),
+                            onClick = actions.onManageLiveSessions,
+                        )
                     }
                 }
                 if (disconnected && chat.codexCopy != null) {
                     CodexCopyBar(chat, chat.codexCopy, strings, actions, minOf(280.dp, available * 0.45f))
                 } else if (disconnected && !chat.previewExpired && notice == AgentNotice.SessionChanged && actions.sessionNavigation) {
-                    TextButton({ actions.onHistory(chat.backendId) }, Modifier.testTag("agent-refresh-history")) {
-                        Text(strings.agentBackendHistory)
+                    Box(Modifier.padding(horizontal = DshSpace.floatInset, vertical = 4.dp)) {
+                        ChatComposerAction(
+                            strings.agentBackendHistory, 0xe0ae,
+                            Modifier.testTag("agent-refresh-history"),
+                        ) { actions.onHistory(chat.backendId) }
                     }
                 } else if (disconnected && !chat.previewExpired && notice !is AgentNotice.Failed) {
                     AgentReadError(if (failedHistory) strings.chatReadFailed else strings.agentBackendOffline, strings, actions.onReconnect)

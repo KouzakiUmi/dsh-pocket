@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelGesture
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelSlide
+import io.github.kouzakiumi.dsh_pocket.chat.ChatReadOnlyBar
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenState
 import io.github.kouzakiumi.dsh_pocket.chat.chatBackdrop
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTopBar
@@ -54,6 +55,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.modelRouteLabel
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatPanelSlide
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshBackdropOverlay
 import io.github.kouzakiumi.dsh_pocket.core.design.dshBackdrop
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
@@ -348,6 +350,10 @@ internal fun ChildConversation(
                             window = transcript.olderWindow()
                         }
                     }
+                    ChatReadOnlyBar(
+                        strings.chatReadOnlySubagent,
+                        Modifier.padding(horizontal = DshSpace.floatInset, vertical = DshSpace.sm),
+                    )
                 }
             }
         }

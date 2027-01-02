@@ -301,8 +301,30 @@ private fun EmptyModelPicker(
             Text(strings.viewModelManageProviders)
         }
         if (failed) {
-            TextButton(onClick = { failed = false; attempt++ }, Modifier.testTag("chat-model-setup-retry")) {
-                Text("${strings.engineProviderReadFailed} · ${strings.commonRetry}")
+            Surface(
+                Modifier.fillMaxWidth(),
+                shape = DshThemeTokens.style.cardShape(),
+                color = MaterialTheme.colorScheme.errorContainer,
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ChatGlyph(0xe060, size = 18, color = MaterialTheme.colorScheme.error)
+                    Text(
+                        strings.engineProviderReadFailed,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    TextButton(
+                        onClick = { failed = false; attempt++ },
+                        modifier = Modifier.testTag("chat-model-setup-retry"),
+                    ) {
+                        Text(strings.commonRetry)
+                    }
+                }
             }
         } else if (access != null) {
             Text(strings.viewModelProvidersHint, style = MaterialTheme.typography.bodyMedium)

@@ -152,16 +152,14 @@ private fun HiveMemberRow(
                 if (callbacks.onManageSeat != null) callbacks.onManageSeat.invoke(room, seat.id, panel)
                 else callbacks.onManageMember?.invoke(room, seat.id)
             }
-            Row(Modifier.padding(start = 28.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton({ inspect(HiveSeatPanel.Mode) }, Modifier.testTag("hive-side-mode-" + seat.id),
-                    contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Text(s.hiveModeBadge(mode), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = if (skipsHiveApproval(mode)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            Row(Modifier.padding(start = 28.dp, top = 2.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                HiveModePill(mode, s, Modifier.testTag("hive-side-mode-" + seat.id), compact = true) {
+                    inspect(HiveSeatPanel.Mode)
                 }
-                TextButton({ inspect(HiveSeatPanel.Model) }, Modifier.testTag("hive-side-model-" + seat.id)
-                    .semantics { contentDescription = seat.displayName + " · " + s.shellPanelModel },
-                    contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Text(s.shellPanelModel + " ⌄", maxLines = 1)
+                HiveSeatModelPill(seat.displayName, s, Modifier.testTag("hive-side-model-" + seat.id)) {
+                    inspect(HiveSeatPanel.Model)
                 }
             }
         }

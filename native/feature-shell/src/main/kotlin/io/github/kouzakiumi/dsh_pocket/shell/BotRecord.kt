@@ -56,8 +56,25 @@ private fun BotReader(
     val reader = session
     when {
         failed || data?.phase in listOf(NativeChatFrame.Phase.SIGN_IN_REQUIRED, NativeChatFrame.Phase.REFUSED,
-            NativeChatFrame.Phase.CHILD, NativeChatFrame.Phase.CLOSED) -> TextButton({ attempt++ }) {
-            Text(s.botsMessagesReadFailed + " · " + s.commonRetry)
+            NativeChatFrame.Phase.CHILD, NativeChatFrame.Phase.CLOSED) -> Surface(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            shape = DshThemeTokens.style.cardShape(),
+            color = MaterialTheme.colorScheme.errorContainer,
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChatGlyph(0xe060, size = 18, color = MaterialTheme.colorScheme.error)
+                Text(
+                    s.botsMessagesReadFailed,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                TextButton({ attempt++ }) { Text(s.commonRetry) }
+            }
         }
         data == null || data.phase != NativeChatFrame.Phase.READY -> LinearProgressIndicator(Modifier.fillMaxWidth())
         record && data.hasMore && reader != null && actions != null && before != null -> TextButton({
