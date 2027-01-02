@@ -76,7 +76,7 @@ internal class McpHostSettings(private val host: PresetHost) {
             val issue = error.presetIssue()
             presetFail(if (issue == PresetIssue.Failed) PresetIssue.Unconfirmed else issue)
         }
-        val after = host.optional { read() } ?: presetFail(PresetIssue.Unconfirmed)
+        val after = host.optional { read(retryStartup = false) } ?: presetFail(PresetIssue.Unconfirmed)
         val seen = after.rows.singleOrNull { it.name == name }
         val confirmed = when (value) {
             null -> seen == null

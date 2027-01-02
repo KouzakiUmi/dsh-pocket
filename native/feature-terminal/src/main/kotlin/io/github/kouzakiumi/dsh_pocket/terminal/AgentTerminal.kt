@@ -56,10 +56,12 @@ suspend fun agentTerminal(
     if (!carrier.allowsEndpoint("hostTerminal/capabilities")) {
         throw DshRemoteException("TERMINAL_DISABLED", "Host terminal unavailable")
     }
-    val available = when (val result = readWhenReady(current) { carrier.call("hostTerminal/capabilities", JsonObject(emptyMap())) }) {
-        is DshRpcResult.Ok -> (result.value as? JsonObject)?.flag("hostTerminal")
-            ?: throw DshProtocolException("Invalid Host terminal capability")
-        is DshRpcResult.Error -> if (result.error.code in missingCapability) false else throw result.error
+    val available = readWhenReady(current) {
+        when (val result = carrier.call("hostTerminal/capabilities", JsonObject(emptyMap()))) {
+            is DshRpcResult.Ok -> (result.value as? JsonObject)?.flag("hostTerminal")
+                ?: throw DshProtocolException("Invalid Host terminal capability")
+            is DshRpcResult.Error -> if (result.error.code in missingCapability) false else throw result.error
+        }
     }
     checkOwner()
     if (available) {

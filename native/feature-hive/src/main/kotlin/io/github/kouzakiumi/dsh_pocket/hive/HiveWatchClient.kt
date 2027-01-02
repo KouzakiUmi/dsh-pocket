@@ -299,7 +299,7 @@ class HiveWatchClient internal constructor(
                 }
             }
         }
-        val result = readWhenReady({ true }) {
+        val result = readWhenReady({ runCatching { current(owner).containsDocument(room, document) }.getOrDefault(false) }) {
             transport.request(if (document is HiveDocument.Said) "room-file" else "room-made", args)
         }
         val file = withContext(Dispatchers.Default) { document.decode(result) }

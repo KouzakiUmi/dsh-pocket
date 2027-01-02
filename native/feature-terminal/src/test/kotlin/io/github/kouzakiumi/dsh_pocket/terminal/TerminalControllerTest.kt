@@ -8,12 +8,14 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLossHandler
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HostReadDelay
 import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -549,5 +551,26 @@ class TerminalControllerTest {
         assertEquals("$ last", controller.state.value.lines.first().text)
         assertEquals(null, controller.state.value.cursor)
         assertFalse(controller.input("lost"))
+    }
+
+    @Test fun agentTerminalRetriesStartupUnavailableCapabilityCheck(): Unit = runBlocking {
+        var calls = 0
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                assertEquals("hostTerminal/capabilities", endpoint)
+                return if (++calls == 1) {
+                    DshRpcResult.Error(DshRemoteException("gateway/not-ready", "starting"))
+                } else {
+                    DshRpcResult.Ok(buildJsonObject { put("hostTerminal", true) })
+                }
+            }
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected stream")
+        }
+        val terminal = withContext(HostReadDelay { }) {
+            agentTerminal(carrier, "/work", current = { true }) { error("unneeded") }
+        }
+        assertEquals(HOST_TERMINAL_OWNER, terminal.owner)
+        assertEquals(2, calls)
     }
 }

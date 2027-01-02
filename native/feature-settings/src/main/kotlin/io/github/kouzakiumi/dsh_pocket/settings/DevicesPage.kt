@@ -135,6 +135,7 @@ private fun DevicesContent(
                 ensureActive()
                 if (owns() && directory === ticket.list) {
                     if (outcome == DeviceSignOut.Completed) removed = removed + row.id
+                    if (signingOut === row) signingOut = null
                     // An issuer may have revoked part of the login even on a failed receipt.
                     // Always re-read. Never replay the sign-out itself.
                     revision++
@@ -158,6 +159,14 @@ private fun DevicesContent(
         item {
             Text(s.devicesHint, Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (failed) item {
+            DshSettingsSection {
+                DshSettingsRow(s.commonRetry, modifier = Modifier.testTag("devices-retry"),
+                    subtitle = s.devicesLoadFailed, onClick = {
+                        if (active() && failed && !loading) { loading = true; failed = false; revision++ }
+                    })
+            }
         }
         when {
             snapshot != null -> {
@@ -197,21 +206,13 @@ private fun DevicesContent(
                     }
                 }
             }
-            failed -> item {
-                DshSettingsSection {
-                    DshSettingsRow(s.commonRetry, modifier = Modifier.testTag("devices-retry"),
-                        subtitle = s.devicesLoadFailed, onClick = {
-                            if (active() && failed && !loading) { loading = true; failed = false; revision++ }
-                        })
-                }
-            }
             loading -> item {
                 DshSettingsSection(title = host) {
                     DshSettingsRow(s.stateLoading, Modifier.testTag("devices-loading"))
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
-            else -> item {
+            !failed -> item {
                 DshSettingsSection {
                     DshSettingsRow(s.devicesUnavailable, Modifier.testTag("devices-unavailable"))
                 }

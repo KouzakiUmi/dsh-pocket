@@ -189,7 +189,7 @@ class WorkspaceFolderPickerTest {
                 listing("""{"path":"/","entries":[{"name":"child","path":"/child"}]}""")
             } else {
                 assertEquals("/child", path)
-                if (++attempts == 1) throw DshHttpException(503, "private server detail")
+                if (++attempts == 1) throw DshHttpException(500, "private server detail")
                 listing("""{"path":"/child"}""")
             }
         }

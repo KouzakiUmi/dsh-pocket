@@ -451,7 +451,7 @@ class NativeChatDeviceTest {
                                 check(host.release.await(20, java.util.concurrent.TimeUnit.SECONDS))
                                 return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
                             }
-                            if (host.fail.get()) return MockResponse().setResponseCode(503)
+                            if (host.fail.get()) return MockResponse().setResponseCode(500)
                             JSONObject("""{"default":{"provider":"fixture","model":"p"},
                                 "groups":[{"id":"fixture","models":[{"id":"p","name":"First"},
                                 {"id":"alt","name":"Alternate $count"}]}]}""").apply {
@@ -496,7 +496,7 @@ class NativeChatDeviceTest {
                         "/api/session/create" -> {
                             draftCreates.add(rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request"))
                             createdDraft.set(true)
-                            if (failAfterCreate.getAndSet(false)) listStatus.set(503)
+                            if (failAfterCreate.getAndSet(false)) listStatus.set(500)
                             JSONObject().put("sessionId", "shared")
                         }
                         "/api/schedule/catalog" -> if (withSchedule.get()) JSONArray()
@@ -723,7 +723,7 @@ class NativeChatDeviceTest {
                 .putString("flutter.last_session_id", "main").commit())
             val fixture = RestoreHost()
             withChatHost(1, restore = fixture) { port ->
-                if (retryList) listStatus.set(503)
+                if (retryList) listStatus.set(500)
                 signIn(port)
                 val identity = take(fixture.identities)
                 assertEquals("deviceHub/list", identity.getString("method"))
@@ -1324,7 +1324,7 @@ class NativeChatDeviceTest {
         node("session-title").performTextReplacement("Saved title")
         compose.waitUntil(10_000) { gone("session-edit-error") }
         val reads = listRequests.get()
-        listStatus.set(503)
+        listStatus.set(500)
         val saved = workspaceRpc("session-rename", "session/rename", JSONObject().put("title", "Saved title"))
         assertRename(saved, "Saved title")
         compose.waitUntil(10_000) { gone("session-cancel") && listRequests.get() > reads }
@@ -1408,7 +1408,7 @@ class NativeChatDeviceTest {
     }
 
     @Test fun aSessionListFailureStillAllowsWorkspaceManagementAndRetriesOnlyTheList() = withChatHost(0) { port ->
-        listStatus.set(503)
+        listStatus.set(500)
         signIn(port)
         node("directory-retry").assertExists()
         val publish = workspacePublisher()
@@ -2973,7 +2973,7 @@ class NativeChatDeviceTest {
     }
 
     @Test fun temporaryDirectoryFailureRetriesAndAnOpenChatKeepsItsDraft() = withChatHost(1) { port ->
-        listStatus.set(503)
+        listStatus.set(500)
         signIn(port)
         node("directory-retry").assertIsEnabled()
         compose.onNodeWithTag("directory-sign-in").assertDoesNotExist()
@@ -3011,7 +3011,7 @@ class NativeChatDeviceTest {
             compose.waitUntil(10_000) { listRequests.get() > before }
         }
 
-        refreshWith(503)
+        refreshWith(500)
         for (refusal in listOf(401, 403)) {
             node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
             node("home-session-main").assertIsSelected().performSemanticsAction(SemanticsActions.OnLongClick)

@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.core.protocol
 
 import kotlin.time.Duration
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -124,5 +125,24 @@ class DirectoryPickerTest {
         host.result = DshRpcResult.Error(refusal)
         assertSame(refusal, runCatching { picker.list() }.exceptionOrNull())
         assertEquals(1, host.requests.size)
+    }
+
+    @Test fun listRetriesStartupUnavailableErrorFromRpcEnvelope(): Unit = runBlocking {
+        var calls = 0
+        val host = object : DshCarrier {
+            override val kind = "test"
+            override fun allowsEndpoint(endpoint: String) = endpoint == "directoryPicker/list"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                return if (++calls == 1) {
+                    DshRpcResult.Error(DshRemoteException("gateway/not-ready", "starting"))
+                } else {
+                    DshRpcResult.Ok(Json.parseToJsonElement("""{"path":"/home/u"}"""))
+                }
+            }
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No directory stream")
+        }
+        val level = withContext(HostReadDelay { }) { DirectoryPicker(host).list() }
+        assertEquals("/home/u", level.path)
+        assertEquals(2, calls)
     }
 }

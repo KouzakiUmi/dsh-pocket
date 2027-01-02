@@ -108,7 +108,7 @@ private fun CordisPageBody(
     }
 
     BackHandler(onBack = onBack)
-    CordisInventory(strings, client.supported, sessionId, rows, loading, failed,
+    CordisInventory(strings, client.supported, sessionId, rows, loading, loaded, failed,
         if (selection == null) notice else null, onBack, ::refresh) { plugin ->
         if (selection == null && busy == null && !loading && source.live() && plugin in rows) {
             notice = null
@@ -176,7 +176,7 @@ private fun CordisPageBody(
 
 @Composable
 private fun CordisInventory(
-    s: L10n, supported: Boolean, session: String?, rows: List<CordisPlugin>, loading: Boolean,
+    s: L10n, supported: Boolean, session: String?, rows: List<CordisPlugin>, loading: Boolean, loaded: Boolean,
     failed: Boolean, notice: String?, back: () -> Unit, reload: () -> Unit, select: (CordisPlugin) -> Unit,
 ) {
     val groups = remember(rows, session) { cordisGroups(rows, session) }

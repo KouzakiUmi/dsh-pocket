@@ -380,7 +380,8 @@ internal class CarrierMcpSettingsGateway(
         // Rechecking an uncertain import must be read-only, even if Connectors disappeared.
         val list = if (allowEnable) enable() else listCustomServers()
         if (list?.available != true) invalidMcp()
-        val value = readWhenReady({ current() && canImport }) { call(EP_SCAN, buildJsonObject {}) }
+        val value = if (allowEnable) readWhenReady({ current() && canImport }) { call(EP_SCAN, buildJsonObject {}) }
+            else call(EP_SCAN, buildJsonObject {})
         currentCoroutineContext().ensureActive()
         if (!current() || !canImport) throw DshClosedException()
         return McpImportPlan.fromJson(value).also { preview = it }

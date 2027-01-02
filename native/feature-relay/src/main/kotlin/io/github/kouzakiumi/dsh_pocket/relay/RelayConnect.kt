@@ -86,22 +86,34 @@ internal class PairingAccount(
         put("timezoneOffsetSeconds", TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000)
     }
 
-    private suspend fun call(method: String, args: JsonObject = EMPTY): JsonObject {
+    private suspend fun callRaw(method: String, args: JsonObject = EMPTY): JsonObject {
         if (origin == null || carrier == null) throw RelayFailure("LOCAL_REQUIRED")
         val endpoint = "account/$method"
         if (!carrier.allowsEndpoint(endpoint)) throw RelayFailure("LOCAL_REQUIRED")
         return when (val result = carrier.call(endpoint, args, 12.seconds)) {
             is DshRpcResult.Ok -> result.value.obj()
-            is DshRpcResult.Error -> throw RelayFailure("LOCAL_REQUIRED")
+            is DshRpcResult.Error -> throw result.error
         }
+    }
+
+    private suspend fun call(method: String, args: JsonObject = EMPTY): JsonObject = try {
+        callRaw(method, args)
+    } catch (_: DshRemoteException) {
+        throw RelayFailure("LOCAL_REQUIRED")
+    }
+
+    private suspend fun readCall(method: String, args: JsonObject = EMPTY): JsonObject = try {
+        readWhenReady({ true }) { callRaw(method, args) }
+    } catch (_: DshRemoteException) {
+        throw RelayFailure("LOCAL_REQUIRED")
     }
 
     private fun JsonObject.state() =
         if (this["type"].text() in setOf("snapshot", "credentials-changed")) this["state"].obj() else this
 
     suspend fun profile(): String? {
-        if (readWhenReady({ true }) { call("getState") }.state().str("status") != "credential-stored") return null
-        val result = readWhenReady({ true }) { call("getProfile", buildJsonObject { put("client", metadata) }) }
+        if (readCall("getState").state().str("status") != "credential-stored") return null
+        val result = readCall("getProfile", buildJsonObject { put("client", metadata) })
         if (result["status"].text() != "ready") throw RelayFailure("LOCAL_REQUIRED")
         return result["value"].obj().str("id", 256).trim().takeIf { it.isNotEmpty() }
     }

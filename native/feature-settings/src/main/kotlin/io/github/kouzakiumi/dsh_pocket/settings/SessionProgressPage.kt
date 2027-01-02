@@ -100,6 +100,7 @@ private fun ProgressContent(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
+                dialog = null
                 failure = error.progressMessage(s)
             }
         }

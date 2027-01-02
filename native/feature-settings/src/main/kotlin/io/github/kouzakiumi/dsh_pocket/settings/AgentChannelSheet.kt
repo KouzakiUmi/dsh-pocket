@@ -55,12 +55,14 @@ internal fun AgentChannelChoices(
     val restart by rememberUpdatedState(onRestart)
     var pending by remember { mutableStateOf<ChannelChoice?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var stale by remember { mutableStateOf(false) }
     var updated by remember { mutableStateOf(false) }
     fun active() = scope.isActive && live()
     LaunchedEffect(routes, revision) {
         if (!active()) return@LaunchedEffect
         data = null
         error = null
+        stale = false
         try {
             val fresh = routes.loadWhenReady(::active)
             if (active()) data = fresh
@@ -75,8 +77,9 @@ internal fun AgentChannelChoices(
     val snapshot = data
     val target = snapshot?.targets?.get(backend)
     fun choose(row: ChannelSummary) {
-        if (busy || pending != null || !active() || data !== snapshot || target == null) return
+        if (busy || stale || pending != null || !active() || data !== snapshot || target == null) return
         busy = true
+        error = null
         scope.launch {
             try {
                 val sessions = if (restart == null) emptyList() else
@@ -123,7 +126,7 @@ internal fun AgentChannelChoices(
                     DshSettingsRow(s.channelOfficialTitle, Modifier.testTag("channel-official")
                         .semantics { if (!target.many) selected = official }, subtitle = status,
                         value = if (official) s.channelInUse else null,
-                        enabled = !busy, onClick = when {
+                        enabled = !busy && !stale, onClick = when {
                             !target.many && assigned != null -> ({ choose(assigned) })
                             onLogin != null && (target.many || target.oauth == "missing") ->
                                 ({ if (!busy && active()) onLogin() })
@@ -139,7 +142,7 @@ internal fun AgentChannelChoices(
                             if (target.many) toggleableState = ToggleableState(used) else selected = used
                         }, role = if (target.many) Role.Switch else Role.RadioButton,
                             subtitle = listOf(transport, row.note).filter { it.isNotBlank() }.joinToString(" · "),
-                            enabled = !busy && (!used || target.many),
+                            enabled = !busy && !stale && (!used || target.many),
                             trailing = {
                                 if (target.many) DshSwitch(used, null, mergeWithRowSemantics = true)
                                 else RadioButton(used, null)
@@ -159,9 +162,10 @@ internal fun AgentChannelChoices(
         val name = if (enable || target.many) row.name else s.channelOfficial
         var working by remember(choice) { mutableStateOf(false) }
         fun apply(restartNow: Boolean) {
-            if (busy || pending !== choice || !active() || data !== snapshot) return
+            if (busy || stale || pending !== choice || !active() || data !== snapshot) return
             pending = null
             busy = true
+            error = null
             scope.launch {
                 try {
                     val result = routes.assign(row, backend, enable, snapshot, ::active)
@@ -182,6 +186,7 @@ internal fun AgentChannelChoices(
                     throw cancelled
                 } catch (_: Exception) {
                     if (active()) {
+                        stale = true
                         error = s.commonSaveFailed
                     }
                 } finally { busy = false }

@@ -103,7 +103,7 @@ internal fun WebHomeRoute(
                 }
             }) else null,
             saveFailed = failed,
-            onRetrySave = { if (model.owns(carrier)) shell.change { interfaceMode(false) } },
+            onRetrySave = { if (model.owns(carrier)) shell.retrySave() },
             draft = draft, onDraftResult = { item, error ->
                 if (item === draft) {
                     draft = null

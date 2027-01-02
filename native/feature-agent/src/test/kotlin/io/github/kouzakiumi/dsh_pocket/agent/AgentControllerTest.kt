@@ -510,7 +510,7 @@ class AgentControllerTest {
         assertEquals("review", chat.capabilities.commands.single().name)
         assertTrue(chat.capabilities.commandsDeclared)
         assertFalse(chat.capabilities.commandsPending)
-        replies["commands"] = { throw DshRemoteException("agent-backends/unavailable", "skills not ready") }
+        replies["commands"] = { throw DshRemoteException("agent-backends/failed", "skills not ready") }
         controller.startNew("codex")
         assertEquals(2, ops("commands"))
         assertEquals(AgentConnection.Connected, chat.connection)

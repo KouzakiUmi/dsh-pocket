@@ -9,6 +9,7 @@ import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -208,40 +209,45 @@ class HostModelExtrasTest {
     }
 
     @Test fun missingOptionalMethodsHideOnlyTheirControlsWhileBusyAndAuthFailuresStayRetryable(): Unit = runBlocking {
-        val h = Host()
-        val extras = h.extras()
-        h.barrier = { throw DshRemoteException("gateway/method-not-found", "absent") }
-        assertEquals(PersonalWindow(), extras.readWindow("kiro-native", "m"))
-        assertNull(extras.readTeam("s"))
-        assertNull(extras.readTeamDefault("s"))
-        h.barrier = { throw DshRemoteException("gateway/invocation-unavailable", "absent",
-            buildJsonObject { put("endpoint", "appAuth/modelWindow") }) }
-        assertEquals(PersonalWindow(), extras.readWindow("kiro-native", "m"))
-        assertTrue(runCatching { extras.readTeam("s") }.exceptionOrNull() is DshRemoteException)
-        h.barrier = { throw DshHttpException(503, "busy") }
-        assertTrue(runCatching { extras.readTeam("s") }.exceptionOrNull() is DshHttpException)
-        h.barrier = { throw DshHttpException(403, "expired") }
-        assertTrue(runCatching { extras.readTeamDefault("s") }.exceptionOrNull() is DshHttpException)
-        assertTrue(h.writes.isEmpty())
+        withContext(HostReadDelay { }) {
+            val h = Host()
+            val extras = h.extras()
+            h.barrier = { throw DshRemoteException("gateway/method-not-found", "absent") }
+            assertEquals(PersonalWindow(), extras.readWindow("kiro-native", "m"))
+            assertNull(extras.readTeam("s"))
+            assertNull(extras.readTeamDefault("s"))
+            h.barrier = { throw DshRemoteException("gateway/invocation-unavailable", "absent",
+                buildJsonObject { put("endpoint", "appAuth/modelWindow") }) }
+            assertEquals(PersonalWindow(), extras.readWindow("kiro-native", "m"))
+            assertTrue(runCatching { extras.readTeam("s") }.exceptionOrNull() is DshRemoteException)
+            h.barrier = { throw DshHttpException(503, "busy") }
+            assertTrue(runCatching { extras.readTeam("s") }.exceptionOrNull() is DshHttpException)
+            h.barrier = { throw DshHttpException(403, "expired") }
+            assertTrue(runCatching { extras.readTeamDefault("s") }.exceptionOrNull() is DshHttpException)
+            assertTrue(h.writes.isEmpty())
+        }
     }
 
     @Test fun olderHostCanOmitWindowSupportButAccessFailuresSurfaceForRetry(): Unit = runBlocking {
-        val h = Host()
-        val extras = h.extras()
-        suspend fun read() = extras.readWindow("kiro-native", "m")
-        h.deny = "appAuth/modelWindow"
-        assertEquals(PersonalWindow(), read())
-        assertTrue(h.calls.isEmpty())
-        h.deny = ""
-        h.barrier = { throw DshHttpException(404, "absent") }
-        assertEquals(PersonalWindow(), read())
-        h.barrier = { throw DshRemoteException("METHOD_NOT_FOUND", "absent") }
-        assertEquals(PersonalWindow(), read())
-        h.barrier = { throw DshHttpException(401, "expired") }
-        assertTrue(runCatching { read() }.exceptionOrNull() is DshHttpException)
-        h.barrier = { throw DshTransportException("interrupted") }
-        assertTrue(runCatching { read() }.exceptionOrNull() is DshTransportException)
-        assertEquals(4, h.calls.size)
-        assertTrue(h.writes.isEmpty())
+        withContext(HostReadDelay { }) {
+            val h = Host()
+            val extras = h.extras()
+            suspend fun read() = extras.readWindow("kiro-native", "m")
+            h.deny = "appAuth/modelWindow"
+            assertEquals(PersonalWindow(), read())
+            assertTrue(h.calls.isEmpty())
+            h.deny = ""
+            h.barrier = { throw DshHttpException(404, "absent") }
+            assertEquals(PersonalWindow(), read())
+            h.barrier = { throw DshRemoteException("METHOD_NOT_FOUND", "absent") }
+            assertEquals(PersonalWindow(), read())
+            h.barrier = { throw DshHttpException(401, "expired") }
+            assertTrue(runCatching { read() }.exceptionOrNull() is DshHttpException)
+            h.barrier = { throw DshTransportException("interrupted") }
+            assertTrue(runCatching { read() }.exceptionOrNull() is DshTransportException)
+            // 404 (1) + METHOD_NOT_FOUND (1) + 401 (1) + DshTransportException (1 + 2 retries).
+            assertEquals(6, h.calls.size)
+            assertTrue(h.writes.isEmpty())
+        }
     }
 }

@@ -192,7 +192,7 @@ private fun Header(
 ) {
     val pill = DshThemeTokens.style.pillShape(40f)
     val chrome = DshThemeTokens.surfaces.chrome
-    @Composable fun roundAction(tag: String, label: String, icon: @Composable () -> Unit, onClick: () -> Unit) {
+    @Composable fun roundAction(tag: String, icon: @Composable () -> Unit, onClick: () -> Unit) {
         Surface(
             onClick = onClick,
             shape = pill,
@@ -207,7 +207,7 @@ private fun Header(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        roundAction(TerminalTags.Back, strings.commonBack, {
+        roundAction(TerminalTags.Back, {
             Icon(DshIcons.ArrowBack, strings.commonBack, modifier = Modifier.size(20.dp))
         }, actions.onBack)
         Column(Modifier.weight(1f)) {
@@ -218,10 +218,10 @@ private fun Header(
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (state.current != null) {
-            roundAction("terminal-more", strings.commonMore, {
+            roundAction("terminal-more", {
                 DshGlyph(0xe004, strings.commonMore, size = 20)
             }, onMore)
-            roundAction(TerminalTags.Close, strings.commonClose, {
+            roundAction(TerminalTags.Close, {
                 Icon(DshIcons.Close, strings.commonClose, modifier = Modifier.size(20.dp))
             }, onClose)
         } else if (!state.unsupported && !state.loading) {

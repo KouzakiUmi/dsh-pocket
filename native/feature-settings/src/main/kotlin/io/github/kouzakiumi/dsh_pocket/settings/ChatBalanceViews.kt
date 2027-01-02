@@ -185,7 +185,7 @@ internal fun BalanceCard(s: L10n, title: Boolean = true) {
                         state.loading || state.status == BalanceStatus.Unknown -> s.viewBalanceChecking
                         else -> s.viewBalanceCheckFailed
                     }, Modifier.weight(1f), color = color)
-                    if (state.status == BalanceStatus.Failed && !state.loading) {
+                    if (state.status == BalanceStatus.Unavailable && !state.loading) {
                         TextButton({ owner.refresh() }, Modifier.testTag("balance-retry")) { Text(s.commonRetry) }
                     }
                 }

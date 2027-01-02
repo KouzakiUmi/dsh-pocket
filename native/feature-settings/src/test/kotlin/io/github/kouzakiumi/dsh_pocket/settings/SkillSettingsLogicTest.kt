@@ -5,6 +5,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HostReadDelay
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -12,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -288,5 +290,34 @@ class SkillSettingsLogicTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test(timeout = 10_000)
+    fun carrierGatewayRetriesStartupUnavailableOnListSkills(): Unit = runBlocking {
+        var calls = 0
+        val carrier = object : DshCarrier {
+            override val kind: String = "fake"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                calls++
+                return if (calls == 1) {
+                    DshRpcResult.Error(DshRemoteException("gateway/not-ready", "starting"))
+                } else {
+                    DshRpcResult.Ok(
+                        buildJsonObject {
+                            putJsonArray("skills") {
+                                add(buildJsonObject {
+                                    put("name", "lint")
+                                    put("description", "Run lint")
+                                })
+                            }
+                        },
+                    )
+                }
+            }
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No link expected")
+        }
+        val skills = withContext(HostReadDelay { }) { CarrierHostSkillsGateway(carrier).listSkills("s-1") }
+        assertEquals(listOf("lint"), skills.map { it.name })
+        assertEquals(2, calls)
     }
 }

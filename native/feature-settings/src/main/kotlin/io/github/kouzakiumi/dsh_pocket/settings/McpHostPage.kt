@@ -19,6 +19,7 @@ import kotlinx.serialization.json.*
 internal class McpHostEditor(val before: McpHostSnapshot, val row: McpHostServer?) {
     val initial = McpHostDraft.from(row)
     var draft by mutableStateOf(initial)
+    var needsReload by mutableStateOf(false)
 }
 
 internal class McpHostPage(private val host: PresetHost, private val scope: CoroutineScope) {
@@ -60,7 +61,7 @@ internal class McpHostPage(private val host: PresetHost, private val scope: Coro
 
     fun save(form: McpHostEditor, value: JsonObject?) {
         if (editor !== form || form.before.revision == null || value == null && form.row?.own != true ||
-            issue == PresetIssue.Unconfirmed || issue == PresetIssue.Conflict) return
+            form.needsReload || issue == PresetIssue.Unconfirmed || issue == PresetIssue.Conflict) return
         val name = form.row?.name ?: form.draft.name.trim()
         update { api.write(form.before, name, value) }
     }
@@ -100,6 +101,9 @@ internal class McpHostPage(private val host: PresetHost, private val scope: Coro
             } catch (error: Exception) {
                 val failure = error.presetIssue()
                 if (host.live()) {
+                    if (failure in setOf(PresetIssue.Conflict, PresetIssue.Unconfirmed)) {
+                        editor?.needsReload = true
+                    }
                     if (editor == null && failure == PresetIssue.Changed) snapshot = null
                     if (failure != PresetIssue.Unavailable || editor != null) issue = failure
                 }
@@ -127,7 +131,8 @@ internal fun McpHostForm(
     val draft = editor.draft
     val writable = editor.before.revision != null && original?.supported != false
     val busy = page.busy || original != null && original.name in runtime.busy
-    val enabled = writable && !busy && page.issue !in setOf(PresetIssue.Conflict, PresetIssue.Unconfirmed)
+    val needsReload = editor.needsReload || page.issue in setOf(PresetIssue.Conflict, PresetIssue.Unconfirmed)
+    val enabled = writable && !busy && !needsReload
     var deleting by remember(editor) { mutableStateOf(false) }
     var discard by remember(editor) { mutableStateOf(false) }
     var problem by remember(editor) { mutableStateOf<String?>(null) }
@@ -168,10 +173,9 @@ internal fun McpHostForm(
                     PresetIssue.Conflict -> s.mcpChangedElsewhere
                     PresetIssue.Unconfirmed -> s.hostCardUnconfirmed
                     PresetIssue.Denied, PresetIssue.Malformed -> s.stateSettingsInvalidValue
-                    null -> null
+                    null -> if (needsReload) s.mcpChangedElsewhere else null
                     else -> s.connectorsFailed
                 }
-                val needsReload = page.issue in setOf(PresetIssue.Conflict, PresetIssue.Unconfirmed)
                 error?.let { message ->
                     if (needsReload) Surface(
                         Modifier.fillMaxWidth(),

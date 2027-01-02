@@ -994,7 +994,7 @@ internal class CarrierScheduleSettingsGateway(
         task.usesTargetProtocol && !task.isEnded && carrier.allowsEndpoint("schedule/edit")
 
     override suspend fun listCatalog(): List<ScheduleTask> {
-        val value = unwrapResult(readWhenReady({ true }) { carrier.call("schedule/catalog") })
+        val value = readWhenReady({ true }) { unwrapResult(carrier.call("schedule/catalog")) }
         val list = value as? JsonArray ?: return emptyList()
         return list.mapNotNull(ScheduleTask::fromJson)
     }
@@ -1010,7 +1010,7 @@ internal class CarrierScheduleSettingsGateway(
                 if (before != null) put("before", before)
             }
         }
-        val value = unwrapResult(readWhenReady({ true }) { carrier.call("schedule/history", args) }) as? JsonObject ?: JsonObject(emptyMap())
+        val value = readWhenReady({ true }) { unwrapResult(carrier.call("schedule/history", args)) } as? JsonObject ?: JsonObject(emptyMap())
         val code = value.scheduleStr("code")
         if (code != null) return ScheduleHistory(missing = code)
         val retention = value.scheduleObj("retention")

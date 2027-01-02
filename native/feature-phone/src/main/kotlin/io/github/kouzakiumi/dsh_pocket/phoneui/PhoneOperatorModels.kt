@@ -105,23 +105,27 @@ class PhoneOperatorCatalog(
     }
 
     private suspend fun rpc(method: String, args: JsonObject = JsonObject(emptyMap())): JsonObject {
-        val response = carrier.callWithReadRecovery(method, args, 10.seconds) {
-            verify()
-            check(carrier.allowsEndpoint(method))
+        val value = try {
+            carrier.settingsRpc(method, args, 10.seconds, readyWhile = current) {
+                verify()
+                check(carrier.allowsEndpoint(method))
+            }
+        } catch (_: DshRemoteException) {
+            error("Operator catalog unavailable")
         }
         verify()
-        return (response as? DshRpcResult.Ok)?.value as? JsonObject ?: error("Operator catalog unavailable")
+        return value as? JsonObject ?: error("Operator catalog unavailable")
     }
 
     private suspend fun resolve(only: String?): List<PhoneOperatorModel> {
         verify()
         val preferred = only?.let { Json.parseToJsonElement(it).jsonObject }
         val directory = SessionDirectory.from(carrier) { verify() }
-        check(carrier.allowsEndpoint("session/projections") && readWhenReady({ true }) { directory.projections(session) } != null)
+        check(carrier.allowsEndpoint("session/projections") && readWhenReady(current) { directory.projections(session) } != null)
         verify()
         check(carrier.allowsEndpoint("models/catalog"))
-        val listed = readWhenReady({ true }) { directory.listModels() }.models
-        val settings = readWhenReady({ true }) { rpc("settings/describe") }
+        val listed = readWhenReady(current) { directory.listModels() }.models
+        val settings = rpc("settings/describe")
         val providers = settings.section("llm-pi-ai")?.get("providers") as? JsonObject
         val result = mutableListOf<PhoneOperatorModel>()
         for ((provider, rows) in listed.groupBy { it.provider }) {

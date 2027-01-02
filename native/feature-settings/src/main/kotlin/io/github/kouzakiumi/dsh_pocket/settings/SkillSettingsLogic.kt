@@ -82,9 +82,11 @@ internal class CarrierHostSkillsGateway(
                 put("sessionId", sessionId)
             }
         }
-        return when (val result = readWhenReady({ true }) { carrier.call("skills/list", args) }) {
-            is DshRpcResult.Ok -> parseHostSkills(result.value)
-            is DshRpcResult.Error -> throw result.error
+        return readWhenReady({ true }) {
+            when (val result = carrier.call("skills/list", args)) {
+                is DshRpcResult.Ok -> parseHostSkills(result.value)
+                is DshRpcResult.Error -> throw result.error
+            }
         }
     }
 }

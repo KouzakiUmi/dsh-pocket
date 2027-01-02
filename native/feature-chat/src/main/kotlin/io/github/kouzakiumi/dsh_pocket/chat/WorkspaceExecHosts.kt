@@ -39,6 +39,7 @@ internal fun WorkspaceExecHosts(
     var path by remember { mutableStateOf<String?>(null) }
     var pathStack by remember { mutableStateOf<List<String?>>(emptyList()) }
     var requestedPath by remember { mutableStateOf<String?>(null) }
+    var requestedStack by remember { mutableStateOf<List<String?>>(emptyList()) }
     var hidden by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -87,6 +88,7 @@ internal fun WorkspaceExecHosts(
         val updatedStack = if (pushParent && parentPath != target) nextStack + parentPath else nextStack
         cancelBrowse()
         requestedPath = target
+        requestedStack = updatedStack
         error = null
         directoryError = false
         busy = true
@@ -121,6 +123,8 @@ internal fun WorkspaceExecHosts(
         level = null
         path = null
         pathStack = emptyList()
+        requestedPath = null
+        requestedStack = emptyList()
         error = null
         directoryError = false
         log = emptyList()
@@ -151,6 +155,8 @@ internal fun WorkspaceExecHosts(
         level = null
         path = null
         pathStack = emptyList()
+        requestedPath = null
+        requestedStack = emptyList()
         connecting = false
         error = null
         directoryError = false
@@ -203,7 +209,7 @@ internal fun WorkspaceExecHosts(
             } else if (error != null && level == null) {
                 Text(error!!, color = MaterialTheme.colorScheme.error)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton({ if (directoryError) browse(requestedPath) else connect(selected!!) }, modifier = Modifier.testTag("exec-host-retry")) { Text(s.commonRetry) }
+                    TextButton({ if (directoryError) browse(requestedPath, pushParent = false, nextStack = requestedStack) else connect(selected!!) }, modifier = Modifier.testTag("exec-host-retry")) { Text(s.commonRetry) }
                     TextButton({ leaveHost() }, modifier = Modifier.testTag("exec-host-back")) { Text(s.commonBack) }
                 }
             } else if (level != null) {
@@ -214,7 +220,7 @@ internal fun WorkspaceExecHosts(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton({ browse(null, pushParent = false, nextStack = emptyList()) }, enabled = !busy) { Text(s.execHostHome) }
                     TextButton({ stepBack() }, enabled = !busy, modifier = Modifier.testTag("exec-host-back")) { Text(s.commonBack) }
-                    if (error != null) TextButton({ browse(requestedPath) }, enabled = !busy, modifier = Modifier.testTag("exec-host-retry")) { Text(s.commonRetry) }
+                    if (error != null) TextButton({ browse(requestedPath, pushParent = false, nextStack = requestedStack) }, enabled = !busy, modifier = Modifier.testTag("exec-host-retry")) { Text(s.commonRetry) }
                 }
                 if (hiddenCount > 0) TextButton({ hidden = !hidden }, Modifier.testTag("exec-host-show-hidden")) {
                     Text(s.execHostHiddenCount(hiddenCount.toLong()) + " · " + s.execHostShowHidden)

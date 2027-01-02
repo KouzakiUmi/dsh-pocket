@@ -285,4 +285,43 @@ class RelayAccountTest {
             assertEquals(2, server.requestCount)
         }
     }
+
+    @Test fun pairingAccountProfileRetriesStartupRpcErrorsWithoutRetryingAuthRefusals() = runBlocking {
+        var stateCalls = 0
+        val startupCarrier = object : DshCarrier {
+            override val kind = "http"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected stream")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult = when (endpoint) {
+                "account/getState" -> if (++stateCalls == 1) {
+                    DshRpcResult.Error(DshRemoteException("gateway/not-ready", "starting"))
+                } else {
+                    DshRpcResult.Ok(wireObject("""{"status":"credential-stored"}"""))
+                }
+                "account/getProfile" -> DshRpcResult.Ok(wireObject("""{"status":"ready","value":{"id":"profile"}}"""))
+                else -> error(endpoint)
+            }
+        }
+        val id = withContext(HostReadDelay { }) {
+            PairingAccount(startupCarrier, "http://127.0.0.1:8111", "1", "en").profile()
+        }
+        assertEquals("profile", id)
+        assertEquals(2, stateCalls)
+
+        var deniedCalls = 0
+        val deniedCarrier = object : DshCarrier {
+            override val kind = "http"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected stream")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                deniedCalls++
+                return DshRpcResult.Error(DshRemoteException("account/denied", "denied"))
+            }
+        }
+        val error = withContext(HostReadDelay { }) {
+            runCatching {
+                PairingAccount(deniedCarrier, "http://127.0.0.1:8111", "1", "en").profile()
+            }.exceptionOrNull()
+        }
+        assertEquals("LOCAL_REQUIRED", (error as? RelayFailure)?.code)
+        assertEquals(1, deniedCalls)
+    }
 }
